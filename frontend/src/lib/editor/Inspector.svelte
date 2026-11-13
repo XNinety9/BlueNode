@@ -3,7 +3,7 @@
   import { consoleFilter } from '../stores/console.svelte';
   import { flows } from '../stores/flows.svelte';
   import { ui } from '../stores/ui.svelte';
-  import { typeOf } from '../catalog';
+  import { typeOf } from '../catalog.svelte';
   import SchemaForm from './SchemaForm.svelte';
 
   const node = $derived(flows.selected);

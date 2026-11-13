@@ -3,7 +3,7 @@
 // config, its position/size is stored in the project's dashboard.yaml.
 import { api } from '../api';
 import { flows } from './flows.svelte';
-import { nodeTypeMap } from '../catalog';
+import { nodeTypeMap } from '../catalog.svelte';
 
 export interface Placement {
   id: string; // node id

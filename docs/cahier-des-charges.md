@@ -163,6 +163,27 @@ Objectif : un débutant obtient un widget correct sans écrire de JavaScript, et
 - On garde le **bouton « Deploy »** : tant qu'on ne l'a pas actionné, les modifications n'affectent pas le flow en cours d'exécution.
 - Au déploiement, **seuls les nœuds modifiés sont redémarrés**.
 
+### 10.3 Node Studio : créer un nœud dans l'application
+
+Une troisième vue, à côté de Flows et Dashboard, pour écrire, voir et tester un nœud sans quitter BlueNode.
+
+- **Nœuds du projet** : les nœuds custom vivent dans le dossier du projet (`nodes/<nom>.py`) et sont versionnés
+  avec les flows. Un bouton **« Export as plugin »** produit un paquet pip prêt à partager.
+- **Création guidée** : « New node » propose des modèles (transformation, source avec timer, connexion à un service…).
+- **Éditeur** : Monaco, autocomplétion de l'API BlueNode, erreurs soulignées dans le code à chaque validation.
+- **Preview en direct** : le nœud tel qu'il apparaîtra sur le canvas, et son formulaire de configuration
+  généré depuis `Config`.
+- **Banc de test** : config + suite d'étapes (message d'entrée, attente, interaction widget) → messages émis par
+  sortie, statuts, logs, erreurs avec traceback.
+- **Cas de test sauvegardés** : un résultat validé devient un cas de test (fichier YAML à côté du nœud), rejouable
+  en un clic ; BlueNode en **génère un fichier pytest**.
+- **Isolation** : la validation et le banc de test s'exécutent dans un **processus séparé** avec un délai maximum ;
+  une boucle infinie ou un plantage ne touche pas le runtime.
+- **Rechargement à chaud** : à la sauvegarde, le nœud apparaît dans la palette sans redémarrage ; les nœuds de ce
+  type présents dans les flows redémarrent au prochain Deploy.
+- **Plus tard** : édition des widgets de dashboard dans le Studio ; réservé aux administrateurs une fois
+  l'authentification en place.
+
 ## 11. Langue
 
 - Interface **en anglais uniquement** pour l'instant.

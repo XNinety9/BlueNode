@@ -1,0 +1,428 @@
+"""Node Studio service: project nodes on disk, isolated validation/test runs,
+test cases (+ generated pytest file) and export as a pip plugin.
+
+Project layout:
+    nodes/
+      my_node.py               the node (one or more Node classes)
+      my_node.tests.yaml       saved test cases
+      tests/test_my_node.py    generated pytest file (replays the YAML cases)
+"""
+
+from __future__ import annotations
+
+import asyncio
+import io
+import json
+import keyword
+import logging
+import re
+import sys
+import types
+import zipfile
+from pathlib import Path
+from typing import Any
+
+import yaml
+
+from ..events import EventBus
+from ..node import Node
+from ..registry import Registry
+from .worker import node_classes, typed
+
+log = logging.getLogger("bluenode.studio")
+
+NAME_RE = re.compile(r"^[a-z][a-z0-9_]{0,40}$")
+DEFAULT_TIMEOUT = 10.0
+MODULE_PREFIX = "bluenode_project_nodes"
+
+
+class StudioError(ValueError):
+    pass
+
+
+def check_name(name: str) -> str:
+    if not NAME_RE.match(name) or keyword.iskeyword(name):
+        raise StudioError(
+            "node file name: lowercase letters, digits and _ (e.g. my_node), starting with a letter, not a Python keyword"
+        )
+    return name
+
+
+# ------------------------------------------------------------- the worker
+
+
+async def call_worker(request: dict[str, Any], timeout: float = DEFAULT_TIMEOUT, cwd: Path | None = None) -> dict[str, Any]:
+    """Run the isolated worker; kill it if it exceeds `timeout` seconds."""
+    proc = await asyncio.create_subprocess_exec(
+        sys.executable,
+        "-m",
+        "bluenode.studio.worker",
+        stdin=asyncio.subprocess.PIPE,
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.PIPE,
+        cwd=cwd,
+    )
+    try:
+        out, err = await asyncio.wait_for(proc.communicate(json.dumps(request).encode()), timeout)
+    except TimeoutError:
+        proc.kill()
+        await proc.wait()
+        return {
+            "ok": False,
+            "timeout": True,
+            "problems": [{"message": f"stopped after {timeout:g}s — infinite loop or blocking call?", "line": None, "column": None, "kind": "error"}],
+            "events": [],
+            "logs": [],
+        }
+    if proc.returncode != 0 or not out:
+        text = err.decode(errors="replace").strip().splitlines()
+        return {
+            "ok": False,
+            "problems": [{"message": f"worker crashed: {text[-1] if text else proc.returncode}", "line": None, "column": None, "kind": "error"}],
+            "events": [],
+            "logs": [],
+        }
+    return json.loads(out)
+
+
+# ------------------------------------------------------------- the service
+
+
+class Studio:
+    def __init__(self, project_root: Path, registry: Registry, bus: EventBus) -> None:
+        self.dir = project_root / "nodes"
+        self.root = project_root
+        self.registry = registry
+        self.bus = bus
+        # file name -> node types it registered (to unregister on reload/delete)
+        self.loaded: dict[str, list[str]] = {}
+        self.problems: dict[str, list[dict[str, Any]]] = {}
+
+    # ---- files
+
+    def path(self, name: str) -> Path:
+        return self.dir / f"{check_name(name)}.py"
+
+    def cases_path(self, name: str) -> Path:
+        return self.dir / f"{check_name(name)}.tests.yaml"
+
+    def names(self) -> list[str]:
+        if not self.dir.exists():
+            return []
+        return sorted(p.stem for p in self.dir.glob("*.py") if NAME_RE.match(p.stem))
+
+    def read(self, name: str) -> str:
+        p = self.path(name)
+        if not p.exists():
+            raise FileNotFoundError(name)
+        return p.read_text()
+
+    def list(self) -> list[dict[str, Any]]:
+        return [
+            {
+                "name": n,
+                "types": self.loaded.get(n, []),
+                "ok": n in self.loaded and not any(p["kind"] == "error" for p in self.problems.get(n, [])),
+                "problems": self.problems.get(n, []),
+                "cases": len(self.load_cases(n)),
+            }
+            for n in self.names()
+        ]
+
+    # ---- validation & runs (isolated)
+
+    async def validate(self, name: str, code: str) -> dict[str, Any]:
+        report = await call_worker({"action": "describe", "code": code, "filename": f"{check_name(name)}.py"}, cwd=self.root)
+        # a project node must not shadow a built-in or a plugin node
+        for desc in report.get("nodes", []):
+            src = self.registry.source(desc["type"])
+            if src in ("builtin", "plugin"):
+                report["ok"] = False
+                report.setdefault("problems", []).append(
+                    {"message": f"type {desc['type']!r} is already used by a {src} node — pick another `type`", "line": None, "column": None, "kind": "error"}
+                )
+            for other, types in self.loaded.items():
+                if other != name and desc["type"] in types:
+                    report["ok"] = False
+                    report.setdefault("problems", []).append(
+                        {"message": f"type {desc['type']!r} is already defined in nodes/{other}.py", "line": None, "column": None, "kind": "error"}
+                    )
+        return report
+
+    async def run(self, name: str, code: str, type_: str | None, config: dict[str, Any], steps: list[dict[str, Any]], timeout: float = DEFAULT_TIMEOUT) -> dict[str, Any]:
+        req = {"action": "run", "code": code, "filename": f"{check_name(name)}.py", "type": type_, "config": config, "steps": steps}
+        return await call_worker(req, timeout=timeout, cwd=self.root)
+
+    # ---- save / delete / hot reload
+
+    async def save(self, name: str, code: str) -> dict[str, Any]:
+        """Always write the file (never lose work); register the node only if it is valid."""
+        report = await self.validate(name, code)
+        self.dir.mkdir(parents=True, exist_ok=True)
+        self.path(name).write_text(code)
+        self.problems[name] = report.get("problems", [])
+        if report.get("ok"):
+            try:
+                self._load(name)
+            except Exception as exc:  # noqa: BLE001 - validated in the worker, but stay defensive
+                report["ok"] = False
+                self.problems[name] = [{"message": f"{type(exc).__name__}: {exc}", "line": None, "column": None, "kind": "error"}]
+        else:
+            self._unload(name)
+        self._changed()
+        return report
+
+    def delete(self, name: str) -> None:
+        self._unload(name)
+        for p in (self.path(name), self.cases_path(name), self.dir / "tests" / f"test_{name}.py"):
+            p.unlink(missing_ok=True)
+        self.problems.pop(name, None)
+        self._retry_failed()  # a file blocked by a type clash with this one may load now
+        self._changed()
+
+    def load_all(self) -> None:
+        """Load every project node at startup (broken files are reported, not fatal)."""
+        for name in self.names():
+            try:
+                self._load(name)
+                self.problems[name] = []
+            except Exception as exc:  # noqa: BLE001
+                log.warning("project node nodes/%s.py failed to load: %s", name, exc)
+                self.problems[name] = [{"message": f"{type(exc).__name__}: {exc}", "line": None, "column": None, "kind": "error"}]
+
+    def _retry_failed(self) -> None:
+        for other in self.names():
+            if other not in self.loaded:
+                try:
+                    self._load(other)
+                    self.problems[other] = []
+                except Exception:  # noqa: BLE001 - still broken: keep its problems
+                    pass
+
+    def _load(self, name: str) -> None:
+        mod_name = f"{MODULE_PREFIX}.{name}"
+        path = self.path(name)
+        # compile + exec ourselves: no __pycache__ in the user's project, tracebacks point at the file
+        module = types.ModuleType(mod_name)
+        module.__file__ = str(path)
+        sys.modules[mod_name] = module
+        try:
+            exec(compile(path.read_text(), str(path), "exec"), module.__dict__)  # noqa: S102
+        except BaseException:
+            sys.modules.pop(mod_name, None)
+            raise
+        classes = typed(node_classes(module))
+        if not classes:
+            raise ValueError("no Node subclass found (with a `type`)")
+        clash = [c.type for c in classes if self.registry.source(c.type) in ("builtin", "plugin")]
+        if clash:
+            raise ValueError(f"type(s) {clash} already used by built-in or plugin nodes")
+        for other, types_ in self.loaded.items():
+            dup = [c.type for c in classes if c.type in types_]
+            if other != name and dup:
+                raise ValueError(f"type(s) {dup} already defined in nodes/{other}.py")
+        self._unload(name)
+        for cls in classes:
+            self.registry.register(cls, "project")
+        self.loaded[name] = [c.type for c in classes]
+
+    def _unload(self, name: str) -> None:
+        for t in self.loaded.pop(name, []):
+            if self.registry.source(t) == "project":
+                self.registry.unregister(t)
+        sys.modules.pop(f"{MODULE_PREFIX}.{name}", None)
+
+    def _changed(self) -> None:
+        self.bus.emit({"t": "catalog"})
+
+    # ---- test cases
+
+    def load_cases(self, name: str) -> list[dict[str, Any]]:
+        p = self.cases_path(name)
+        if not p.exists():
+            return []
+        try:
+            data = yaml.safe_load(p.read_text())
+        except yaml.YAMLError:
+            log.warning("nodes/%s.tests.yaml is not valid YAML", name)
+            return []
+        cases = data.get("cases") if isinstance(data, dict) else None
+        return [c for c in cases if isinstance(c, dict)] if isinstance(cases, list) else []
+
+    def save_cases(self, name: str, cases: list[dict[str, Any]]) -> Path | None:
+        if not self.path(name).exists():
+            raise FileNotFoundError(name)  # no orphan cases for a node that doesn't exist
+        self.dir.mkdir(parents=True, exist_ok=True)
+        p = self.cases_path(name)
+        if not cases:
+            p.unlink(missing_ok=True)
+            (self.dir / "tests" / f"test_{name}.py").unlink(missing_ok=True)
+            return None
+        p.write_text(yaml.safe_dump({"cases": cases}, sort_keys=False, allow_unicode=True))
+        return self.write_pytest(name)
+
+    def write_pytest(self, name: str) -> Path:
+        tests = self.dir / "tests"
+        tests.mkdir(parents=True, exist_ok=True)
+        target = tests / f"test_{name}.py"
+        target.write_text(PYTEST_TEMPLATE.format(name=name))
+        return target
+
+    async def run_cases(self, name: str, code: str | None = None) -> list[dict[str, Any]]:
+        code = code if code is not None else self.read(name)
+        results = []
+        for case in self.load_cases(name):
+            report = await self.run(name, code, case.get("type"), case.get("config") or {}, case.get("steps") or [])
+            actual = outcome(report)
+            expected = case.get("expect") or {"outputs": [], "errors": []}
+            results.append({"name": case.get("name", "?"), "passed": actual == normalize(expected), "expected": normalize(expected), "actual": actual})
+        return results
+
+    # ---- export
+
+    def export_plugin(self, name: str) -> bytes:
+        """A pip-installable package (zip) containing the node and its tests."""
+        code = self.read(name)
+        pkg = f"bluenode_{name}"
+        dist = pkg.replace("_", "-")
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+            root = f"{dist}/"
+            z.writestr(root + "pyproject.toml", PYPROJECT_TEMPLATE.format(dist=dist, pkg=pkg, name=name))
+            z.writestr(root + f"src/{pkg}/__init__.py", PLUGIN_INIT_TEMPLATE.format(name=name))
+            z.writestr(root + f"src/{pkg}/{name}.py", code)
+            cases = self.cases_path(name)
+            if cases.exists():
+                z.writestr(root + f"src/{pkg}/{name}.tests.yaml", cases.read_text())
+                z.writestr(root + f"tests/test_{name}.py", PLUGIN_TEST_TEMPLATE.format(name=name, pkg=pkg))
+            z.writestr(root + "README.md", f"# {dist}\n\nA BlueNode node, exported from the Node Studio.\n\n```bash\npip install .\n```\n")
+        return buf.getvalue()
+
+
+# ----------------------------------------------------------- comparisons
+
+
+def _strip(msg: Any) -> Any:
+    if isinstance(msg, dict):
+        return {k: v for k, v in msg.items() if k != "_msgid"}
+    return msg
+
+
+def outcome(report: dict[str, Any]) -> dict[str, Any]:
+    """What a test case asserts: messages per output, in order, and error messages."""
+    events = report.get("events") or []
+    errors = [e["message"] for e in events if e["kind"] == "error"]
+    errors += [p["message"] for p in report.get("problems") or [] if p.get("kind") in ("error", "config")]
+    return {
+        "outputs": [{"output": e["output"], "msg": _strip(e["msg"])} for e in events if e["kind"] == "output"],
+        "errors": errors,
+    }
+
+
+def normalize(expect: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "outputs": [{"output": o.get("output", 0), "msg": _strip(o.get("msg"))} for o in expect.get("outputs") or []],
+        "errors": list(expect.get("errors") or []),
+    }
+
+
+# ------------------------------------------------------------- templates
+
+PYTEST_TEMPLATE = '''\
+"""Generated by the BlueNode Node Studio from ../{name}.tests.yaml — regenerated on save, do not edit.
+
+Run with:  pytest nodes/tests
+"""
+
+import asyncio
+import importlib.util
+from pathlib import Path
+
+import pytest
+import yaml
+
+from bluenode.events import sanitize
+from bluenode.testing import NodeHarness
+from bluenode.studio.worker import node_classes, typed
+
+HERE = Path(__file__).resolve().parent
+_spec = importlib.util.spec_from_file_location("{name}", HERE.parent / "{name}.py")
+_module = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(_module)
+CLASSES = {{c.type: c for c in typed(node_classes(_module))}}
+CASES = (yaml.safe_load((HERE.parent / "{name}.tests.yaml").read_text()) or {{}}).get("cases") or []
+
+
+def _strip(msg):
+    msg = sanitize(msg)  # same normalisation as the Studio (bytes, tuples, long strings)
+    return {{k: v for k, v in msg.items() if k != "_msgid"}} if isinstance(msg, dict) else msg
+
+
+async def _replay(case):
+    cls = CLASSES[case["type"]] if case.get("type") else next(iter(CLASSES.values()))
+    h = NodeHarness(cls, case.get("config") or {{}}, node_id="studio")
+    errors = []
+    try:
+        await h.node.on_start()
+    except Exception as exc:  # noqa: BLE001 - like the Studio: report it, run no step
+        return {{"outputs": [], "errors": [f"{{type(exc).__name__}}: {{exc}}"]}}
+    for i, step in enumerate(case.get("steps") or []):
+        try:
+            if "input" in step:
+                msg = dict(step["input"]) if isinstance(step["input"], dict) else {{"payload": step["input"]}}
+                msg.setdefault("_msgid", f"test{{i}}")
+                await h.input(msg)
+            elif "wait" in step:
+                await asyncio.sleep(float(step["wait"]))
+            elif "widget" in step:
+                await h.widget(step["widget"])
+        except Exception as exc:  # noqa: BLE001
+            errors.append(f"{{type(exc).__name__}}: {{exc}}")
+        await asyncio.sleep(0)
+    await h.stop()
+    errors += [f"{{type(e).__name__}}: {{e}}" for _, e, _ in h.rt.errors]
+    return {{"outputs": [{{"output": o, "msg": _strip(m)}} for o, m in h.sent], "errors": errors}}
+
+
+@pytest.mark.parametrize("case", CASES, ids=[c.get("name", str(i)) for i, c in enumerate(CASES)])
+def test_case(case):
+    expect = case.get("expect") or {{}}
+    expected = {{
+        "outputs": [{{"output": o.get("output", 0), "msg": _strip(o.get("msg"))}} for o in expect.get("outputs") or []],
+        "errors": list(expect.get("errors") or []),
+    }}
+    assert asyncio.run(_replay(case)) == expected
+'''
+
+PYPROJECT_TEMPLATE = """\
+[project]
+name = "{dist}"
+version = "0.1.0"
+description = "BlueNode node: {name}"
+requires-python = ">=3.13"
+dependencies = ["bluenode"]
+
+[project.entry-points."bluenode.nodes"]
+{name} = "{pkg}"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/{pkg}"]
+"""
+
+PLUGIN_INIT_TEMPLATE = """\
+\"\"\"BlueNode plugin generated by the Node Studio.\"\"\"
+
+from bluenode.studio.worker import node_classes, typed
+
+from . import {name} as _module
+
+NODES = typed(node_classes(_module))
+"""
+
+PLUGIN_TEST_TEMPLATE = PYTEST_TEMPLATE.replace(
+    'HERE.parent / "{name}.py"', 'HERE.parent / "src" / "{pkg}" / "{name}.py"'
+).replace('HERE.parent / "{name}.tests.yaml"', 'HERE.parent / "src" / "{pkg}" / "{name}.tests.yaml"')

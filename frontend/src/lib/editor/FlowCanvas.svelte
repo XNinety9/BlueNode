@@ -17,7 +17,7 @@
   import PulseEdge from './PulseEdge.svelte';
   import { flows } from '../stores/flows.svelte';
   import { ui } from '../stores/ui.svelte';
-  import { nodeTypeMap } from '../catalog';
+  import { nodeTypeMap } from '../catalog.svelte';
   import type { BNData } from '../types';
   import { canvas } from './canvas';
   import { autoLayout } from './layout';

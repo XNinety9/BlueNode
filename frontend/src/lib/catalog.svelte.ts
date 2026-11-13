@@ -71,6 +71,7 @@ export interface NodeType {
   widget?: string | null;
   description: string;
   config: JsonSchema;
+  source?: 'builtin' | 'plugin' | 'project';
 }
 
 interface NodeTypeDto extends Omit<NodeType, 'icon'> {
@@ -121,21 +122,52 @@ export const categories: { id: Category; label: string }[] = [
 export const nodeTypes: NodeType[] = [];
 export const nodeTypeMap: Record<string, NodeType> = {};
 
+/** Bumped whenever the catalog changes (a node saved in the Studio…) — read it to react. */
+export const catalog = $state({ rev: 0 });
+
+const pascal = (kebab: string) =>
+  kebab
+    .split('-')
+    .map((w) => w.charAt(0).toUpperCase() + w.slice(1))
+    .join('');
+
+let allIcons: Promise<Record<string, Component>> | null = null;
+
+/** Any lucide icon by name. The full set is one lazy chunk, loaded only when needed. */
+export async function resolveIcon(name: string): Promise<Component> {
+  if (icons[name]) return icons[name];
+  allIcons ??= import('./all-icons').then((m) => m as unknown as Record<string, Component>);
+  const found = (await allIcons)[pascal(name)];
+  if (found) icons[name] = found;
+  return found ?? Box;
+}
+
 export async function loadCatalog(): Promise<void> {
   const list = await api.get<NodeTypeDto[]>('/api/node-types');
   nodeTypes.length = 0;
+  for (const key of Object.keys(nodeTypeMap)) delete nodeTypeMap[key];
+  const pending: Promise<void>[] = [];
   for (const dto of list) {
     const t: NodeType = {
       ...dto,
       icon: icons[dto.icon] ?? Box,
       config: { ...dto.config, properties: dto.config?.properties ?? {} },
     };
+    if (!icons[dto.icon]) pending.push(resolveIcon(dto.icon).then((c) => void (t.icon = c)));
     nodeTypes.push(t);
     nodeTypeMap[t.type] = t;
   }
+  catalog.rev++;
+  if (pending.length) Promise.all(pending).then(() => catalog.rev++);
 }
 
 /** Number of outputs of a node: fixed by its type, or set by an `outputs` config field. */
+/** All node types (reactive: re-reads when the catalog changes). */
+export function allTypes(): NodeType[] {
+  catalog.rev;
+  return nodeTypes;
+}
+
 export function outputCount(t: NodeType, config: Record<string, unknown>): number {
   if (t.config.properties.outputs?.type === 'integer' && typeof config.outputs === 'number') {
     return Math.max(t.outputs, config.outputs);
@@ -145,6 +177,7 @@ export function outputCount(t: NodeType, config: Record<string, unknown>): numbe
 
 /** Fallback for types the runtime doesn't know (e.g. a plugin was uninstalled). */
 export function typeOf(type: string): NodeType {
+  catalog.rev; // reactive dependency for callers inside $derived / templates
   return (
     nodeTypeMap[type] ?? {
       type,

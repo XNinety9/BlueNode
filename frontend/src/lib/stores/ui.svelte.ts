@@ -1,4 +1,4 @@
-export type View = 'editor' | 'dashboard';
+export type View = 'editor' | 'dashboard' | 'studio';
 export type Theme = 'light' | 'dark';
 
 function readTheme(): Theme {
@@ -10,7 +10,9 @@ function readTheme(): Theme {
 }
 
 function readView(): View {
-  return location.hash.startsWith('#/dashboard') ? 'dashboard' : 'editor';
+  if (location.hash.startsWith('#/dashboard')) return 'dashboard';
+  if (location.hash.startsWith('#/studio')) return 'studio';
+  return 'editor';
 }
 
 class UI {
@@ -25,7 +27,7 @@ class UI {
   }
 
   setView(v: View) {
-    location.hash = v === 'dashboard' ? '#/dashboard' : '#/editor';
+    location.hash = `#/${v}`;
   }
 
   toggleTheme() {

@@ -2,7 +2,7 @@
   import type { Component } from 'svelte';
   import { GripVertical, X } from '@lucide/svelte';
   import { flows } from '../stores/flows.svelte';
-  import { typeOf } from '../catalog';
+  import { typeOf } from '../catalog.svelte';
   import ButtonWidget from './widgets/ButtonWidget.svelte';
   import SwitchWidget from './widgets/SwitchWidget.svelte';
   import SliderWidget from './widgets/SliderWidget.svelte';

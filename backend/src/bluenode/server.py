@@ -19,6 +19,8 @@ from .events import sanitize
 from .project import Project
 from .registry import Registry, default_registry
 from .runtime import FlowDef, NodeDef, Runtime
+from .studio import templates as studio_templates
+from .studio.service import Studio, StudioError
 
 log = logging.getLogger("bluenode.server")
 
@@ -54,6 +56,27 @@ class ApiFlows(BaseModel):
 
 class WidgetInput(BaseModel):
     value: Any = None
+
+
+class StudioCode(BaseModel):
+    code: str
+
+
+class StudioRun(BaseModel):
+    code: str
+    type: str | None = None
+    config: dict[str, Any] = Field(default_factory=dict)
+    steps: list[dict[str, Any]] = Field(default_factory=list)
+    timeout: float = Field(default=10, gt=0, le=60)
+
+
+class StudioNew(BaseModel):
+    name: str
+    template: str = "transform"
+
+
+class StudioCases(BaseModel):
+    cases: list[dict[str, Any]]
 
 
 def flows_to_api(flows: list[FlowDef]) -> ApiFlows:
@@ -95,9 +118,11 @@ def create_app(project_dir: Path, ui_dir: Path | None = None, registry: Registry
     registry = registry or default_registry()
     runtime = Runtime(registry)
     project = Project(project_dir, registry)
+    studio = Studio(project_dir, registry, runtime.bus)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):  # noqa: ANN202
+        studio.load_all()  # project nodes must exist before the flows that use them start
         await runtime.deploy(project.load_flows())
         yield
         await runtime.stop()
@@ -105,6 +130,7 @@ def create_app(project_dir: Path, ui_dir: Path | None = None, registry: Registry
     app = FastAPI(title="BlueNode", version=__version__, lifespan=lifespan)
     app.state.runtime = runtime
     app.state.project = project
+    app.state.studio = studio
 
     # ---- user endpoints created by "HTTP in" nodes -------------------------
     @app.middleware("http")
@@ -200,6 +226,77 @@ def create_app(project_dir: Path, ui_dir: Path | None = None, registry: Registry
             pass
         finally:
             runtime.bus.unsubscribe(queue)
+
+    # ---- Node Studio -------------------------------------------------------
+    def studio_call(fn, *args):  # noqa: ANN001, ANN202
+        try:
+            return fn(*args)
+        except StudioError as exc:
+            raise HTTPException(400, str(exc)) from exc
+        except FileNotFoundError as exc:
+            raise HTTPException(404, f"no node file {exc}") from exc
+
+    @app.get("/api/studio/templates")
+    async def studio_list_templates() -> list[dict[str, str]]:
+        return [{k: t[k] for k in ("id", "label", "description")} for t in studio_templates.TEMPLATES]
+
+    @app.get("/api/studio/nodes")
+    async def studio_list() -> list[dict[str, Any]]:
+        return studio.list()
+
+    @app.post("/api/studio/nodes")
+    async def studio_create(data: StudioNew) -> dict[str, Any]:
+        path = studio_call(studio.path, data.name)
+        if path.exists():
+            raise HTTPException(409, f"nodes/{data.name}.py already exists")
+        code = studio_templates.render(data.template, data.name)
+        report = await studio.save(data.name, code)
+        return {"name": data.name, "code": code, "report": report}
+
+    @app.get("/api/studio/nodes/{name}")
+    async def studio_get(name: str) -> dict[str, Any]:
+        code = studio_call(studio.read, name)
+        return {"name": name, "code": code, "cases": studio.load_cases(name)}
+
+    @app.put("/api/studio/nodes/{name}")
+    async def studio_save(name: str, data: StudioCode) -> dict[str, Any]:
+        studio_call(studio.path, name)
+        return await studio.save(name, data.code)
+
+    @app.delete("/api/studio/nodes/{name}")
+    async def studio_delete(name: str) -> dict[str, Any]:
+        studio_call(studio.path, name)
+        studio.delete(name)
+        return {"ok": True}
+
+    @app.post("/api/studio/nodes/{name}/validate")
+    async def studio_validate(name: str, data: StudioCode) -> dict[str, Any]:
+        studio_call(studio.path, name)
+        return await studio.validate(name, data.code)
+
+    @app.post("/api/studio/nodes/{name}/run")
+    async def studio_run(name: str, data: StudioRun) -> dict[str, Any]:
+        studio_call(studio.path, name)
+        return await studio.run(name, data.code, data.type, data.config, data.steps, data.timeout)
+
+    @app.put("/api/studio/nodes/{name}/cases")
+    async def studio_save_cases(name: str, data: StudioCases) -> dict[str, Any]:
+        target = studio_call(studio.save_cases, name, data.cases)
+        return {"ok": True, "pytest": str(target.relative_to(project_dir)) if target else None}
+
+    @app.post("/api/studio/nodes/{name}/cases/run")
+    async def studio_run_cases(name: str, data: StudioCode) -> list[dict[str, Any]]:
+        studio_call(studio.path, name)
+        return await studio.run_cases(name, data.code)
+
+    @app.get("/api/studio/nodes/{name}/export")
+    async def studio_export(name: str) -> Response:
+        blob = studio_call(studio.export_plugin, name)
+        return Response(
+            blob,
+            media_type="application/zip",
+            headers={"Content-Disposition": f'attachment; filename="bluenode-{name.replace("_", "-")}.zip"'},
+        )
 
     # ---- endpoints created by "WebSocket" nodes in server mode --------------
     @app.websocket("/{path:path}")

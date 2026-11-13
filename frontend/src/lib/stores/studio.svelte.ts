@@ -1,0 +1,333 @@
+// Node Studio state: the node file being edited, live validation, the test
+// bench (config + steps → run report) and saved test cases.
+import { api } from '../api';
+import { defaultConfig, type JsonSchema } from '../catalog.svelte';
+import { live } from './live.svelte';
+
+export interface Problem {
+  message: string;
+  line: number | null;
+  column: number | null;
+  kind: 'error' | 'warning' | 'config';
+}
+
+export interface NodeDesc {
+  type: string;
+  label: string;
+  category: string;
+  icon: string;
+  description: string;
+  inputs: number;
+  outputs: number;
+  outputLabels?: string[] | null;
+  widget?: string | null;
+  config: JsonSchema;
+}
+
+export interface Report {
+  ok: boolean;
+  nodes: NodeDesc[];
+  problems: Problem[];
+}
+
+export type RunEvent =
+  | { t: number; kind: 'step'; index: number }
+  | { t: number; kind: 'output'; output: number; msg: Record<string, unknown> }
+  | { t: number; kind: 'status'; status: { color: string; text: string } | null }
+  | { t: number; kind: 'error'; message: string; line: number | null; traceback: string; step?: number; phase?: string }
+  | { t: number; kind: 'widget'; value: unknown }
+  | { t: number; kind: 'point'; value: number }
+  | { t: number; kind: 'toast'; text: string; level: string };
+
+export interface RunReport {
+  ok: boolean;
+  timeout?: boolean;
+  events: RunEvent[];
+  logs: { t: number; level: string; text: string }[];
+  problems?: Problem[];
+  duration_ms?: number;
+}
+
+export type Step = { kind: 'input'; text: string } | { kind: 'wait'; seconds: number } | { kind: 'widget'; text: string };
+
+export interface Expectation {
+  outputs: { output: number; msg: unknown }[];
+  errors: string[];
+}
+
+export interface TestCase {
+  name: string;
+  type?: string | null;
+  config: Record<string, unknown>;
+  steps: ({ input: unknown } | { wait: number } | { widget: unknown })[];
+  expect: Expectation;
+}
+
+export interface CaseResult {
+  name: string;
+  passed: boolean;
+  expected: Expectation;
+  actual: Expectation;
+}
+
+export interface FileItem {
+  name: string;
+  types: string[];
+  ok: boolean;
+  problems: Problem[];
+  cases: number;
+}
+
+const strip = (m: unknown) =>
+  m && typeof m === 'object' && !Array.isArray(m)
+    ? Object.fromEntries(Object.entries(m as Record<string, unknown>).filter(([k]) => k !== '_msgid'))
+    : m;
+
+/** What a test case asserts — must match `outcome()` in the backend service. */
+export function outcome(r: RunReport): Expectation {
+  const errors = r.events.filter((e) => e.kind === 'error').map((e) => (e as { message: string }).message);
+  errors.push(...(r.problems ?? []).filter((p) => p.kind === 'error' || p.kind === 'config').map((p) => p.message));
+  return {
+    outputs: r.events
+      .filter((e) => e.kind === 'output')
+      .map((e) => ({ output: (e as { output: number }).output, msg: strip((e as { msg: unknown }).msg) })),
+    errors,
+  };
+}
+
+let validateTimer: ReturnType<typeof setTimeout> | undefined;
+
+class StudioStore {
+  files = $state<FileItem[]>([]);
+  current = $state<string | null>(null);
+  code = $state('');
+  saved = $state('');
+  report = $state<Report | null>(null);
+  /** last node descriptions that validated — the preview keeps them while the code is broken */
+  lastNodes = $state<NodeDesc[]>([]);
+  validating = $state(false);
+  saving = $state(false);
+  running = $state(false);
+  /** node type tested when a file defines several */
+  selectedType = $state<string | null>(null);
+  config = $state<Record<string, unknown>>({});
+  steps = $state<Step[]>([{ kind: 'input', text: '{\n  "payload": 21\n}' }]);
+  result = $state<RunReport | null>(null);
+  stepError = $state<string | null>(null);
+  cases = $state<TestCase[]>([]);
+  caseResults = $state<Record<string, CaseResult>>({});
+  /** jump the editor to a line: { line, n } (n changes each time) */
+  reveal = $state<{ line: number; n: number } | null>(null);
+
+  dirty = $derived(this.code !== this.saved);
+  node = $derived.by(() => {
+    const nodes = this.report?.nodes.length ? this.report.nodes : this.lastNodes;
+    return nodes.find((n) => n.type === this.selectedType) ?? nodes[0] ?? null;
+  });
+  /** true while the preview shows the last valid version, not the current code */
+  stale = $derived(!!this.report && !this.report.nodes.length && this.lastNodes.length > 0);
+  errors = $derived((this.report?.problems ?? []).filter((p) => p.kind === 'error'));
+
+  // ---------------------------------------------------------------- files
+
+  async refresh() {
+    this.files = await api.get<FileItem[]>('/api/studio/nodes');
+  }
+
+  async open(name: string) {
+    const data = await api.get<{ code: string; cases: TestCase[] }>(`/api/studio/nodes/${name}`);
+    this.current = name;
+    this.code = this.saved = data.code;
+    this.cases = data.cases;
+    this.caseResults = {};
+    this.result = null;
+    this.report = null;
+    this.lastNodes = [];
+    this.selectedType = null;
+    this.config = {};
+    await this.validate();
+  }
+
+  async create(name: string, template: string) {
+    const res = await api.post<{ name: string }>('/api/studio/nodes', { name, template });
+    await this.refresh();
+    await this.open(res.name);
+  }
+
+  async remove() {
+    if (!this.current) return;
+    await fetch(`/api/studio/nodes/${this.current}`, { method: 'DELETE' });
+    this.current = null;
+    this.code = this.saved = '';
+    this.report = null;
+    this.result = null;
+    await this.refresh();
+  }
+
+  setCode(code: string) {
+    this.code = code;
+    clearTimeout(validateTimer);
+    validateTimer = setTimeout(() => this.validate(), 600);
+  }
+
+  async validate() {
+    if (!this.current) return;
+    this.validating = true;
+    try {
+      this.report = await api.post<Report>(`/api/studio/nodes/${this.current}/validate`, { code: this.code });
+      if (this.report.nodes.length) this.lastNodes = this.report.nodes;
+      this.syncConfig();
+    } finally {
+      this.validating = false;
+    }
+  }
+
+  /** Keep the test config in line with the schema: add new fields' defaults, drop removed ones. */
+  private syncConfig() {
+    const n = this.node;
+    if (!n) return;
+    const defaults = defaultConfig({ config: n.config } as Parameters<typeof defaultConfig>[0]);
+    const next: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(defaults)) next[k] = k in this.config ? this.config[k] : v;
+    this.config = next;
+  }
+
+  async save() {
+    if (!this.current || this.saving) return;
+    this.saving = true;
+    try {
+      const report = await api.put<Report>(`/api/studio/nodes/${this.current}`, { code: this.code });
+      this.saved = this.code;
+      this.report = report;
+      if (report.nodes.length) this.lastNodes = report.nodes;
+      this.syncConfig();
+      await this.refresh();
+      if (report.ok) live.toast(`Saved — “${this.node?.label ?? this.current}” is in the palette`, 'success', 2.5);
+      else live.toast('Saved, but the node has errors: it is not available in the palette', 'warning');
+    } catch (e) {
+      live.toast(`Save failed: ${e instanceof Error ? e.message : e}`, 'error');
+    } finally {
+      this.saving = false;
+    }
+  }
+
+  // ---------------------------------------------------------------- bench
+
+  /** Steps as sent to the worker, or an error message if a JSON step is invalid. */
+  private compiledSteps(): TestCase['steps'] | string {
+    const out: TestCase['steps'] = [];
+    for (const [i, s] of this.steps.entries()) {
+      if (s.kind === 'wait') {
+        out.push({ wait: Number(s.seconds) || 0 });
+        continue;
+      }
+      let value: unknown;
+      try {
+        value = JSON.parse(s.text);
+      } catch {
+        return `Step ${i + 1}: invalid JSON`;
+      }
+      out.push(s.kind === 'input' ? { input: value } : { widget: value });
+    }
+    return out;
+  }
+
+  async run() {
+    if (!this.current || this.running) return;
+    const steps = this.compiledSteps();
+    if (typeof steps === 'string') {
+      this.stepError = steps;
+      return;
+    }
+    this.stepError = null;
+    this.running = true;
+    try {
+      this.result = await api.post<RunReport>(`/api/studio/nodes/${this.current}/run`, {
+        code: this.code,
+        type: this.node?.type ?? null,
+        config: $state.snapshot(this.config),
+        steps,
+      });
+    } catch (e) {
+      live.toast(`Run failed: ${e instanceof Error ? e.message : e}`, 'error');
+    } finally {
+      this.running = false;
+    }
+  }
+
+  addStep(kind: Step['kind']) {
+    this.steps.push(
+      kind === 'wait' ? { kind, seconds: 1 } : kind === 'input' ? { kind, text: '{\n  "payload": null\n}' } : { kind, text: 'true' },
+    );
+  }
+
+  removeStep(i: number) {
+    this.steps.splice(i, 1);
+  }
+
+  goto(line: number | null | undefined) {
+    if (line) this.reveal = { line, n: (this.reveal?.n ?? 0) + 1 };
+  }
+
+  // ---------------------------------------------------------------- cases
+
+  async saveCase(name: string) {
+    if (!this.current || !this.result) return;
+    const steps = this.compiledSteps();
+    if (typeof steps === 'string') return;
+    const c: TestCase = {
+      name: name.trim() || `case ${this.cases.length + 1}`,
+      type: this.node?.type ?? null,
+      config: $state.snapshot(this.config) as Record<string, unknown>,
+      steps,
+      expect: outcome(this.result),
+    };
+    await this.writeCases([...this.cases.filter((x) => x.name !== c.name), c]);
+    this.caseResults[c.name] = { name: c.name, passed: true, expected: c.expect, actual: c.expect };
+    live.toast(`Test case “${c.name}” saved — nodes/tests/test_${this.current}.py updated`, 'success', 3);
+  }
+
+  async deleteCase(name: string) {
+    await this.writeCases(this.cases.filter((c) => c.name !== name));
+    delete this.caseResults[name];
+  }
+
+  /** Load a saved case into the bench (config + steps). */
+  loadCase(c: TestCase) {
+    this.config = { ...this.config, ...c.config };
+    this.steps = c.steps.map((s) =>
+      'wait' in s
+        ? { kind: 'wait', seconds: s.wait }
+        : 'input' in s
+          ? { kind: 'input', text: JSON.stringify(s.input, null, 2) }
+          : { kind: 'widget', text: JSON.stringify(s.widget) },
+    );
+    if (c.type) this.selectedType = c.type;
+  }
+
+  private async writeCases(cases: TestCase[]) {
+    if (!this.current) return;
+    await api.put(`/api/studio/nodes/${this.current}/cases`, { cases });
+    this.cases = cases;
+    await this.refresh();
+  }
+
+  async runCases() {
+    if (!this.current || !this.cases.length) return;
+    this.running = true;
+    try {
+      const results = await api.post<CaseResult[]>(`/api/studio/nodes/${this.current}/cases/run`, { code: this.code });
+      this.caseResults = Object.fromEntries(results.map((r) => [r.name, r]));
+      const failed = results.filter((r) => !r.passed).length;
+      live.toast(
+        failed ? `${failed} of ${results.length} test cases failed` : `All ${results.length} test cases passed`,
+        failed ? 'error' : 'success',
+        2.5,
+      );
+    } finally {
+      this.running = false;
+    }
+  }
+}
+
+export const studio = new StudioStore();

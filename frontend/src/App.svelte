@@ -1,10 +1,11 @@
 <script lang="ts">
-  import { Workflow, LayoutDashboard, Moon, Sun, Search, Rocket, Check } from '@lucide/svelte';
+  import { Workflow, LayoutDashboard, Moon, Sun, Search, Rocket, Check, Code2 } from '@lucide/svelte';
   import { ui } from './lib/stores/ui.svelte';
   import { flows } from './lib/stores/flows.svelte';
   import { live } from './lib/stores/live.svelte';
   import Editor from './lib/editor/Editor.svelte';
   import Dashboard from './lib/dashboard/Dashboard.svelte';
+  import Studio from './lib/studio/Studio.svelte';
   import CommandPalette from './lib/editor/CommandPalette.svelte';
   import Toasts from './lib/Toasts.svelte';
   import { preloadMonaco } from './lib/editor/monaco';
@@ -69,7 +70,10 @@
       <button class:active={ui.view === 'dashboard'} onclick={() => ui.setView('dashboard')}>
         <LayoutDashboard size={15} /> Dashboard
       </button>
-      <span class="seg-thumb" class:right={ui.view === 'dashboard'}></span>
+      <button class:active={ui.view === 'studio'} onclick={() => ui.setView('studio')}>
+        <Code2 size={15} /> Studio
+      </button>
+      <span class="seg-thumb" style="--i: {['editor', 'dashboard', 'studio'].indexOf(ui.view)}"></span>
     </nav>
 
     <div class="actions">
@@ -104,8 +108,10 @@
   <main>
     {#if ui.view === 'editor'}
       <Editor />
-    {:else}
+    {:else if ui.view === 'dashboard'}
       <Dashboard />
+    {:else}
+      <Studio />
     {/if}
   </main>
 </div>
@@ -193,10 +199,8 @@
     border-radius: 8px;
     background: var(--surface);
     box-shadow: var(--shadow-sm);
+    transform: translateX(calc(var(--i) * 124px));
     transition: transform 260ms var(--ease);
-  }
-  .seg-thumb.right {
-    transform: translateX(124px);
   }
 
   .actions {
@@ -306,8 +310,8 @@
     .seg-thumb {
       width: 96px;
     }
-    .seg-thumb.right {
-      transform: translateX(96px);
+    .seg-thumb {
+      transform: translateX(calc(var(--i) * 96px));
     }
   }
 </style>

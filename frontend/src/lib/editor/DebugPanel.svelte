@@ -4,7 +4,7 @@
   import { live, type DebugEntry } from '../stores/live.svelte';
   import { flows } from '../stores/flows.svelte';
   import { consoleFilter as f } from '../stores/console.svelte';
-  import { typeOf } from '../catalog';
+  import { typeOf } from '../catalog.svelte';
   import { canvas } from './canvas';
   import JsonTree from './JsonTree.svelte';
 

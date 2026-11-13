@@ -1,6 +1,6 @@
 import { SvelteSet } from 'svelte/reactivity';
 import { api } from '../api';
-import { nodeTypeMap, defaultConfig, typeOf, type NodeType } from '../catalog';
+import { nodeTypeMap, defaultConfig, typeOf, type NodeType } from '../catalog.svelte';
 import { dashboard } from './dashboard.svelte';
 import { edgeId, type ApiTab, type BNEdge, type BNNode } from '../types';
 

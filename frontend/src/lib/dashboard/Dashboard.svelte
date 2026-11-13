@@ -2,7 +2,7 @@
   import { fade, fly } from 'svelte/transition';
   import { Pencil, Check, Plus, Smartphone, Monitor, LayoutGrid } from '@lucide/svelte';
   import { dashboard, COLS, type Placement } from '../stores/dashboard.svelte';
-  import { typeOf } from '../catalog';
+  import { typeOf } from '../catalog.svelte';
   import WidgetCard from './WidgetCard.svelte';
 
   const ROW = 88;

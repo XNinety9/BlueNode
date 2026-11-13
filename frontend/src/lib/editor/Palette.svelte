@@ -1,7 +1,7 @@
 <script lang="ts">
   import { Search, ChevronDown, Package } from '@lucide/svelte';
   import { slide } from 'svelte/transition';
-  import { categories, nodeTypes, type NodeType } from '../catalog';
+  import { categories, allTypes, type NodeType } from '../catalog.svelte';
   import { canvas } from './canvas';
 
   let query = $state('');
@@ -11,7 +11,7 @@
     categories
       .map((c) => ({
         ...c,
-        items: nodeTypes.filter(
+        items: allTypes().filter(
           (t) =>
             t.category === c.id &&
             (!query ||
@@ -59,7 +59,8 @@
               >
                 <span class="icon"><t.icon size={14} strokeWidth={2.1} /></span>
                 <span class="name">{t.label}</span>
-                {#if t.widget}<span class="tag">UI</span>{/if}
+                {#if t.source === 'project'}<span class="tag mine" title="Defined in this project (Node Studio)">MINE</span>
+                {:else if t.widget}<span class="tag">UI</span>{/if}
               </div>
             {/each}
           </div>
@@ -192,6 +193,10 @@
     font-size: 9.5px;
     font-weight: 700;
     letter-spacing: 0.04em;
+  }
+  .tag.mine {
+    background: color-mix(in srgb, var(--ok) 15%, transparent);
+    color: var(--ok);
   }
   .manage {
     display: flex;

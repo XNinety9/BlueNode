@@ -1,7 +1,7 @@
 <script lang="ts">
   import { Handle, Position, type NodeProps } from '@xyflow/svelte';
   import { LayoutDashboard, Play } from '@lucide/svelte';
-  import { typeOf, outputCount } from '../catalog';
+  import { typeOf, outputCount } from '../catalog.svelte';
   import { flows } from '../stores/flows.svelte';
   import { live } from '../stores/live.svelte';
   import type { BNNode } from '../types';

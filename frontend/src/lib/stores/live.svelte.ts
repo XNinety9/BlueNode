@@ -3,6 +3,7 @@
 import { SvelteMap } from 'svelte/reactivity';
 import { api } from '../api';
 import { flows } from './flows.svelte';
+import { loadCatalog } from '../catalog.svelte';
 
 export type Msg = Record<string, unknown> & { payload?: unknown; topic?: string; _msgid?: string };
 
@@ -44,7 +45,8 @@ type Event =
   | { t: 'point'; node: string; point: { t: number; v: number }; keep: number }
   | { t: 'toast'; text: string; level: Toast['level']; duration?: number }
   | { t: 'deployed'; rev: number }
-  | { t: 'dashboard'; data: unknown };
+  | { t: 'dashboard'; data: unknown }
+  | { t: 'catalog' };
 
 const MAX_ENTRIES = 500;
 let toastSeq = 0;
@@ -122,6 +124,10 @@ class Live {
         this.history.set(ev.node, h.slice(-ev.keep));
         break;
       }
+      case 'catalog':
+        // a node was saved/removed in the Node Studio
+        loadCatalog().catch(() => {});
+        break;
       case 'toast':
         this.toast(ev.text, ev.level, ev.duration);
         break;

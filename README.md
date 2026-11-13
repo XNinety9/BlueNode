@@ -50,6 +50,20 @@ cd frontend && npm run check       # type-check the UI
 
 ## Writing a node
 
+### In the app: the Node Studio
+
+Open **Studio** in the top bar: create a node from a template, edit it in Monaco (with BlueNode
+completions), see its palette look and generated config form live, and run it on a test bench
+(messages, waits, widget values → outputs per port, statuses, logs, errors with line numbers).
+Runs happen in a separate process with a timeout, so broken code can't affect your flows.
+
+Valid nodes are saved to the project's `nodes/` folder and appear in the palette immediately.
+A good result can be saved as a test case (`nodes/<name>.tests.yaml`); BlueNode generates
+`nodes/tests/test_<name>.py`, runnable with `pytest nodes/tests`. **Export as plugin** downloads
+a pip-installable package.
+
+### By hand
+
 ```python
 from pydantic import Field
 from bluenode.node import Node

@@ -11,10 +11,11 @@
     Wand2,
     Plus,
     CornerDownLeft,
+    Code2,
     Undo2,
     Redo2,
   } from '@lucide/svelte';
-  import { nodeTypes, typeOf } from '../catalog';
+  import { nodeTypes, typeOf } from '../catalog.svelte';
   import { flows } from '../stores/flows.svelte';
   import { ui } from '../stores/ui.svelte';
   import { canvas } from './canvas';
@@ -43,6 +44,7 @@
     { id: 'theme', group: 'Actions', label: 'Toggle light / dark theme', icon: SunMoon, run: () => ui.toggleTheme() },
     { id: 'dash', group: 'Actions', label: 'Open dashboard', icon: LayoutDashboard, run: () => ui.setView('dashboard') },
     { id: 'flows', group: 'Actions', label: 'Open flow editor', icon: Workflow, run: () => ui.setView('editor') },
+    { id: 'studio', group: 'Actions', label: 'Open Node Studio', icon: Code2, run: () => ui.setView('studio') },
     { id: 'fit', group: 'Actions', label: 'Fit view', icon: Maximize, run: inEditor(() => canvas.fitView()) },
     { id: 'layout', group: 'Actions', label: 'Auto-arrange current flow', icon: Wand2, run: inEditor(() => canvas.autoLayout()) },
     { id: 'newflow', group: 'Actions', label: 'New flow tab', icon: Plus, run: inEditor(() => flows.addTab()) },

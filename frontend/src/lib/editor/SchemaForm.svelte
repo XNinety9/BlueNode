@@ -1,11 +1,11 @@
 <script lang="ts">
   // Generic form generated from a JSON Schema — the real product feeds it the
   // schema of each node's Pydantic Config model. No per-node UI code needed.
-  import type { JsonSchema } from '../catalog';
+  import type { JsonSchema } from '../catalog.svelte';
   import CodeEditor from './CodeEditor.svelte';
   import { dashboard } from '../stores/dashboard.svelte';
   import { flows } from '../stores/flows.svelte';
-  import { typeOf, type JsonSchemaProp } from '../catalog';
+  import { typeOf, type JsonSchemaProp } from '../catalog.svelte';
   import { Check } from '@lucide/svelte';
 
   // enum options keep their JSON type (QoS 0/1/2 are numbers, not strings)

@@ -4,8 +4,30 @@
   import { loadMonaco } from './monaco';
   import type * as Monaco from 'monaco-editor';
 
-  let { value, onchange, height = 280 }: { value: string; onchange: (v: string) => void; height?: number } =
-    $props();
+  interface Marker {
+    line: number;
+    column?: number | null;
+    message: string;
+    severity?: 'error' | 'warning';
+  }
+
+  let {
+    value,
+    onchange,
+    height = 280,
+    markers = [],
+    onsave,
+    reveal,
+  }: {
+    value: string;
+    onchange: (v: string) => void;
+    /** px, or a CSS size such as '100%' */
+    height?: number | string;
+    markers?: Marker[];
+    onsave?: () => void;
+    /** set to { line, n } (change n each time) to jump to a line */
+    reveal?: { line: number; n: number } | null;
+  } = $props();
 
   let host: HTMLDivElement;
   let editor: Monaco.editor.IStandaloneCodeEditor | undefined;
@@ -37,6 +59,7 @@
         scrollbar: { verticalScrollbarSize: 8, horizontalScrollbarSize: 8 },
       });
       editor.onDidChangeModelContent(() => onchange(editor!.getValue()));
+      editor.addCommand(m.KeyMod.CtrlCmd | m.KeyCode.KeyS, () => onsave?.());
       ready = true;
     });
     return () => {
@@ -48,9 +71,42 @@
   $effect(() => {
     monaco?.editor.setTheme(theme);
   });
+
+  // external value changes (e.g. revert) — a no-op while the user types, since values match
+  $effect(() => {
+    if (ready && editor && value !== editor.getValue()) editor.setValue(value);
+  });
+
+  $effect(() => {
+    const model = ready ? editor?.getModel() : null;
+    if (!monaco || !model) return;
+    const m = monaco;
+    m.editor.setModelMarkers(
+      model,
+      'bluenode',
+      markers.map((mk) => {
+        const line = Math.min(Math.max(mk.line, 1), model.getLineCount());
+        return {
+          startLineNumber: line,
+          endLineNumber: line,
+          startColumn: mk.column ?? 1,
+          endColumn: mk.column ? mk.column + 1 : model.getLineMaxColumn(line),
+          message: mk.message,
+          severity: mk.severity === 'warning' ? m.MarkerSeverity.Warning : m.MarkerSeverity.Error,
+        };
+      }),
+    );
+  });
+
+  $effect(() => {
+    if (!reveal || !ready || !editor) return;
+    editor.revealLineInCenter(reveal.line);
+    editor.setPosition({ lineNumber: reveal.line, column: 1 });
+    editor.focus();
+  });
 </script>
 
-<div class="code" style="height: {height}px">
+<div class="code" style="height: {typeof height === 'number' ? `${height}px` : height}">
   <div class="host" bind:this={host}></div>
   {#if !ready}
     <!-- Read-only preview while Monaco loads: same font & metrics, so no blank frame. -->

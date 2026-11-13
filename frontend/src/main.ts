@@ -6,7 +6,7 @@ import './app.css';
 import App from './App.svelte';
 import Offline from './lib/Offline.svelte';
 import { ui } from './lib/stores/ui.svelte';
-import { loadCatalog } from './lib/catalog';
+import { loadCatalog } from './lib/catalog.svelte';
 import { flows } from './lib/stores/flows.svelte';
 import { dashboard } from './lib/stores/dashboard.svelte';
 import { live } from './lib/stores/live.svelte';

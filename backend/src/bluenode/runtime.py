@@ -120,7 +120,10 @@ class Runtime:
             to_stop = [
                 nid
                 for nid, old in self.defs.items()
-                if nid not in new_defs or not old.same_instance(new_defs[nid], self.registry)
+                if nid not in new_defs
+                or not old.same_instance(new_defs[nid], self.registry)
+                # the node's class was reloaded (Node Studio) → restart with the new code
+                or (nid in self.nodes and type(self.nodes[nid]) is not self.registry.get(old.type))
             ]
             await asyncio.gather(*(self._stop_node(nid) for nid in to_stop))
             res.stopped = len(to_stop)
