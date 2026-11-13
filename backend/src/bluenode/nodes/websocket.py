@@ -71,7 +71,40 @@ def ws_table(node: Node) -> WsTable:
 
 
 class WebSocketNode(Node):
-    """Connects to or serves a WebSocket."""
+    """Connects to or serves a WebSocket.
+
+    **Client** mode connects to a WebSocket server, such as a device or another service. **Server** mode
+    opens a WebSocket endpoint on BlueNode that other clients connect to. Messages flow both ways.
+
+    ### Inputs
+    - `payload` — sent to the peer: text as a text frame, bytes as a binary frame, other values as JSON.
+      In **server** mode, a message carrying `_session` (copied from an incoming message) goes to that
+      client only; without it, the message goes to every connected client.
+
+    ### Outputs
+    - **Output** — one message per received frame, with `payload` decoded as set by **Output**. In
+      **server** mode, `_session` holds the `id` of the client, so a reply can be sent back to it.
+
+    ### Configuration
+    - **Mode** — `client` (default) or `server`.
+    - **URL** — in client mode, the `ws://` or `wss://` address of the server, e.g. `ws://192.168.1.20:8080/stream`.
+      In server mode, the path to serve, e.g. `/ws/data`; clients connect to `ws://<BlueNode>/ws/data`.
+      The path `/` and paths under `/api/` are reserved.
+    - **Output** — how received frames are decoded: `auto` (default) parses JSON when valid, else text, and
+      keeps bytes when the frame is not UTF-8; `text` text; `json` parsed JSON; `bytes` the raw bytes.
+
+    ### Details
+    - Client status: yellow `connecting…`, green `connected`, red `disconnected — N queued`. A new attempt
+      is made every 3 seconds.
+    - In client mode, outgoing messages are queued while disconnected (the last 100; the oldest are dropped
+      first) and sent in order when the connection is back.
+    - Server status: grey `/ws/data · 0 clients`, or green when clients are connected (`· 2 clients`).
+    - In server mode, a message without `_session` is dropped when no client is connected; nothing is queued.
+    - In server mode, a reply to a session that has disconnected is an error (a Catch node gets it).
+    - In `json` mode, a frame that is not valid JSON is an error and is dropped.
+    - Example (server mode, path `/ws/data`): a client sends `{"cmd": "ping"}`, and the node emits `payload`
+      `{"cmd": "ping"}` with `_session` `{"id": "a1b2c3d4"}`. A reply that keeps this `_session` goes back to that client only.
+    """
 
     type = "websocket"
     label = "WebSocket"

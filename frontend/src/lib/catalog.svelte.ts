@@ -72,6 +72,8 @@ export interface NodeType {
   description: string;
   config: JsonSchema;
   source?: 'builtin' | 'plugin' | 'project';
+  /** markdown help (the node class docstring) */
+  help?: string;
 }
 
 interface NodeTypeDto extends Omit<NodeType, 'icon'> {

@@ -35,6 +35,7 @@ def doubler(type_: str = "my-doubler", factor: int = 2, label: str = "My doubler
         from bluenode.node import Node
 
         class MyDoubler(Node):
+            """Doubles the payload."""
             type = {type_!r}
             label = {label!r}
 

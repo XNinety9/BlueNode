@@ -27,6 +27,9 @@ integration test.
    (≤ 0.1 s), never sleep longer than needed.
 10. **Integration**: at least one test deploying the node in a real `Runtime` wired to a `debug` node
     (see `tests/test_runtime.py` for the pattern).
+11. **Help**: the class docstring is the node's markdown help (summary sentence, `### Inputs`,
+    `### Outputs`, `### Configuration` with every field as **Title**, optional `### Details`);
+    `tests/test_help.py` enforces the format for every built-in node.
 
 External services are never hit for real: fake the MQTT client, use `httpx.MockTransport`,
 use `tmp_path` for files.

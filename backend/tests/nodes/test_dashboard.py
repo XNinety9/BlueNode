@@ -843,3 +843,22 @@ async def test_invalid_chart_config_is_reported_by_deploy(rt: Runtime) -> None:
 
 async def test_widget_input_on_unknown_node_returns_false(rt: Runtime) -> None:
     assert await rt.widget_input("nope", 1) is False
+
+
+# --- regressions found while writing the node help -------------------------------------------
+
+
+async def test_text_template_accepts_a_message_with_a_self_key() -> None:
+    # used to crash: render(**msg) got two values for `self` (in Jinja, `self` is the template)
+    h = NodeHarness(UiText, {"format": "{{ payload }} {{ topic }}"})
+    await h.start()
+    await h.input({"payload": 1, "topic": "t", "self": "me"})
+    assert h.rt.widget_values[h.node.id] == "1 t"
+
+
+@pytest.mark.parametrize("text", ["on", "On", "ON", " on "])
+async def test_switch_on_payload_matches_in_any_case(text: str) -> None:
+    h = NodeHarness(UiSwitch)
+    await h.start()
+    await h.input({"payload": text})
+    assert h.rt.widget_values[h.node.id] is True

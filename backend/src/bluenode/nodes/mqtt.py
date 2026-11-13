@@ -168,7 +168,32 @@ class _MqttNode(Node):
 
 
 class MqttIn(_MqttNode):
-    """Subscribes to an MQTT topic."""
+    """Subscribes to an MQTT topic.
+
+    Receives the messages published on a topic of an MQTT broker, such as Mosquitto, and sends each one
+    into the flow. The connection is shared by all the MQTT nodes that use the same broker.
+
+    ### Outputs
+    - **Output** — one message per MQTT message: `payload` is the decoded content (see **Output** below),
+      `topic` is the topic it was published on, and `qos` and `retain` are set.
+
+    ### Configuration
+    - **Broker** — address of the broker as `host:port`. The port is optional (1883). Default `localhost:1883`.
+    - **Topic** — the topic to subscribe to. `+` matches one level and `#` matches all remaining levels,
+      e.g. `home/+/temperature` or `home/#`. Required.
+    - **QoS** — quality of service: `0` (default), `1` or `2`.
+    - **Output** — how the payload is decoded: `auto` (default) parses it as JSON if it is valid JSON, else
+      keeps it as text if it is UTF-8, else as bytes; `string` text; `json` parsed JSON; `bytes` the raw bytes.
+
+    ### Details
+    - Status under the node: yellow `connecting…`, green `connected`, red `disconnected` while waiting to reconnect.
+    - After a connection loss, the broker is retried every 5 seconds.
+    - In `json` mode, a payload that is not valid JSON is an error: it is dropped and a Catch node gets the error.
+      In `string` mode, a payload that is not UTF-8 is passed as bytes.
+    - The subscription is removed when the node is removed or the flow is redeployed.
+    - Example: a message published on `home/kitchen/temp` with the payload `21.5` gives `payload` `21.5`
+      (a number), `topic` `home/kitchen/temp`, `qos` `0` and `retain` `false`.
+    """
 
     type = "mqtt-in"
     label = "MQTT in"
@@ -225,7 +250,30 @@ class MqttIn(_MqttNode):
 
 
 class MqttOut(_MqttNode):
-    """Publishes messages to an MQTT topic."""
+    """Publishes messages to an MQTT topic.
+
+    Sends `msg.payload` to a topic of an MQTT broker. The node has no output: the message ends here.
+
+    ### Inputs
+    - `payload` — sent as is when it is text, bytes or a number. Objects, lists and booleans are sent as
+      JSON (`true` for `True`). Other values are sent as text.
+    - `topic` — used when **Topic** is empty.
+
+    ### Configuration
+    - **Broker** — address of the broker as `host:port`. The port is optional (1883). Default `localhost:1883`.
+    - **Topic** — the topic to publish to. When it is set, it is used instead of `msg.topic`.
+    - **QoS** — quality of service: `0` (default), `1` or `2`.
+    - **Retain** — ask the broker to keep the message for future subscribers. Off by default.
+
+    ### Details
+    - Status under the node: green `sent …` with the start of the payload, or red `disconnected — N queued`
+      while the broker is unreachable.
+    - While disconnected, messages are kept (the last 100; the oldest are dropped first) and sent in order
+      when the connection is back.
+    - A message with no topic (neither **Topic** nor `msg.topic`) is an error:
+      `ValueError: no topic: set it in the node or in msg.topic`. A Catch node gets the error.
+    - Example: a payload `{"temp": 21.5}` is published as the text `{"temp": 21.5}`.
+    """
 
     type = "mqtt-out"
     label = "MQTT out"

@@ -17,7 +17,22 @@ from bluenode.node import Node
 
 
 class {cls}(Node):
-    """Multiplies the payload by a factor."""
+    """Multiplies the payload by a factor.
+
+    This docstring is the node's help, in Markdown: it is shown in the editor's Help panel.
+
+    ### Inputs
+    - `payload` — a number.
+
+    ### Outputs
+    - `payload` — the number multiplied by **Factor**.
+
+    ### Configuration
+    - **Factor** — the multiplier (default `2`).
+
+    ### Details
+    A payload that is not a number raises an error, which a Catch node can handle.
+    """
 
     type = "{type}"
     label = "{label}"
@@ -47,7 +62,18 @@ from bluenode.node import Node
 
 
 class {cls}(Node):
-    """Routes messages above a threshold to output 1, the others to output 2."""
+    """Routes messages above a threshold to output 1, the others to output 2.
+
+    ### Inputs
+    - `payload` — a number (text such as `"42"` is converted).
+
+    ### Outputs
+    1. **Above** — messages whose payload is greater than **Threshold**.
+    2. **Below** — all the others.
+
+    ### Configuration
+    - **Threshold** — the limit (default `50`).
+    """
 
     type = "{type}"
     label = "{label}"
@@ -78,7 +104,20 @@ from bluenode.node import Node
 
 
 class {cls}(Node):
-    """Emits a random value every few seconds."""
+    """Emits a random value every few seconds.
+
+    A source node: it has no input and produces messages by itself while deployed.
+
+    ### Outputs
+    - `payload` — a random number between **Min** and **Max**, `topic` = `"random"`.
+
+    ### Configuration
+    - **Every (s)** — seconds between two messages.
+    - **Min** / **Max** — the range of the values.
+
+    ### Details
+    The status under the node shows the last value sent.
+    """
 
     type = "{type}"
     label = "{label}"
@@ -117,7 +156,22 @@ from bluenode.node import Node, show_if
 
 
 class {cls}(Node):
-    """Fetches a URL and puts the response in the payload."""
+    """Fetches a URL and puts the response in the payload.
+
+    ### Inputs
+    - `url` — optional, replaces the configured **URL** for this message.
+
+    ### Outputs
+    - `payload` — the JSON response.
+
+    ### Configuration
+    - **URL** — the address to call.
+    - **Authentication** — `none` or `token`.
+    - **Token** — sent as `Authorization: Bearer …` (only shown when Authentication is `token`).
+
+    ### Details
+    HTTP errors (4xx/5xx) raise an error that a Catch node can handle.
+    """
 
     type = "{type}"
     label = "{label}"
@@ -155,7 +209,16 @@ from bluenode.node import Node
 
 
 class {cls}(Node):
-    """Describe what the node does in one line."""
+    """Describe what the node does in one sentence.
+
+    The rest of this docstring is the node's help, in Markdown.
+
+    ### Inputs
+    - `payload` — what the node expects.
+
+    ### Outputs
+    - What the node sends.
+    """
 
     type = "{type}"
     label = "{label}"

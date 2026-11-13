@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { MousePointer2, LayoutDashboard, Copy, Trash2, ScrollText } from '@lucide/svelte';
+  import { MousePointer2, LayoutDashboard, Copy, Trash2, ScrollText, BookOpen } from '@lucide/svelte';
   import { consoleFilter } from '../stores/console.svelte';
   import { flows } from '../stores/flows.svelte';
   import { ui } from '../stores/ui.svelte';
@@ -33,6 +33,9 @@
       <div class="sub">{t.label} · <span class="mono">{node.id}</span></div>
     </div>
     <div class="tools">
+      <button class="btn btn-ghost btn-icon" title="Help" onclick={() => ui.showHelp(node.data.type)}>
+        <BookOpen size={15} />
+      </button>
       <button class="btn btn-ghost btn-icon" title="Show this node's messages" onclick={() => consoleFilter.only(node.id)}>
         <ScrollText size={15} />
       </button>

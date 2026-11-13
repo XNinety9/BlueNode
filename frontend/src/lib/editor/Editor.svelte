@@ -1,10 +1,11 @@
 <script lang="ts">
   import { SvelteFlowProvider } from '@xyflow/svelte';
-  import { SlidersVertical, Bug, PanelRightClose, PanelRightOpen } from '@lucide/svelte';
+  import { SlidersVertical, Bug, PanelRightClose, PanelRightOpen, BookOpen } from '@lucide/svelte';
   import Palette from './Palette.svelte';
   import FlowCanvas from './FlowCanvas.svelte';
   import Inspector from './Inspector.svelte';
   import DebugPanel from './DebugPanel.svelte';
+  import HelpPanel from '../help/HelpPanel.svelte';
   import { live } from '../stores/live.svelte';
   import { flows } from '../stores/flows.svelte';
   import { ui } from '../stores/ui.svelte';
@@ -24,7 +25,9 @@
   <SvelteFlowProvider>
     <FlowCanvas
       onselect={() => {
-        ui.sideTab = 'inspector';
+        // the Help tab follows the selection; otherwise show the Inspector
+        ui.helpType = null;
+        if (ui.sideTab !== 'help') ui.sideTab = 'inspector';
         ui.sideOpen = true;
       }}
     />
@@ -40,6 +43,9 @@
         <Bug size={14} /> Console
         {#if unread}<span class="count">{unread > 99 ? '99+' : unread}</span>{/if}
       </button>
+      <button class:active={ui.sideTab === 'help'} onclick={() => ((ui.sideTab = 'help'), (ui.sideOpen = true))}>
+        <BookOpen size={14} /> Help
+      </button>
       <button class="collapse" onclick={() => (ui.sideOpen = !ui.sideOpen)} title={ui.sideOpen ? 'Collapse' : 'Expand'}>
         {#if ui.sideOpen}<PanelRightClose size={15} />{:else}<PanelRightOpen size={15} />{/if}
       </button>
@@ -48,6 +54,8 @@
       <div class="side-body" class:pad={ui.sideTab === 'inspector'}>
         {#if ui.sideTab === 'inspector'}
           <Inspector />
+        {:else if ui.sideTab === 'help'}
+          <HelpPanel />
         {:else}
           <DebugPanel />
         {/if}

@@ -22,6 +22,7 @@ Node-RED convention: `msg["payload"]`, `msg["topic"]`, free extra keys.
 from __future__ import annotations
 
 import asyncio
+import inspect
 import logging
 import uuid
 from collections.abc import Awaitable, Callable, Coroutine
@@ -126,6 +127,9 @@ class Node:
     outputs: ClassVar[int] = 1
     output_labels: ClassVar[list[str]] = []
     widget: ClassVar[str | None] = None  # dashboard widget kind, e.g. "gauge"
+    # Markdown help shown in the editor. By default: the class docstring (its first line is
+    # the short description of the palette). Set it explicitly to load it from elsewhere.
+    help: ClassVar[str | None] = None
 
     class Config(BaseModel):
         model_config = ConfigDict(extra="ignore")
@@ -252,6 +256,14 @@ class Node:
         await self.on_stop()
 
     @classmethod
+    def help_text(cls) -> str:
+        """Markdown help: `help` if set, else the class's own docstring (not inherited)."""
+        if cls.help:
+            return inspect.cleandoc(cls.help)
+        doc = cls.__dict__.get("__doc__")
+        return inspect.cleandoc(doc) if doc else ""
+
+    @classmethod
     def describe(cls) -> dict[str, Any]:
         """Metadata sent to the editor (palette + auto-generated config form)."""
         return {
@@ -259,7 +271,8 @@ class Node:
             "label": cls.label or cls.type,
             "category": cls.category,
             "icon": cls.icon,
-            "description": cls.description or (cls.__doc__ or "").strip().split("\n")[0],
+            "description": cls.description or cls.help_text().split("\n")[0],
+            "help": cls.help_text(),
             "inputs": cls.inputs,
             "outputs": cls.outputs,
             "outputLabels": cls.output_labels or None,

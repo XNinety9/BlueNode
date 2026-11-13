@@ -22,6 +22,7 @@ export interface NodeDesc {
   outputLabels?: string[] | null;
   widget?: string | null;
   config: JsonSchema;
+  help?: string;
 }
 
 export interface Report {

@@ -25,7 +25,35 @@ def _write(path: Path, data: bytes, append: bool) -> None:
 
 
 class FileIn(Node):
-    """Reads a file."""
+    """Reads a file.
+
+    Reads a file from the disk of the BlueNode server and sends its content. The file can also be
+    chosen per message with `msg.filename`.
+
+    ### Inputs
+    - `filename` — optional path of the file to read. When it is set, it replaces **Path** for this message.
+    - Any other property of the message is kept.
+
+    ### Outputs
+    - **Output** — the message with `payload` set to the file content: one text or bytes value, or one
+      message per line in **Output** `lines` mode.
+
+    ### Configuration
+    - **Path** — the file to read. Default `/data/input.txt`. A relative path is relative to the
+      working directory of the server.
+    - **Output** — `text` (default) sends the whole file as text (UTF-8); `lines` sends one message per
+      line; `bytes` sends the raw content.
+
+    ### Details
+    - `lines` mode: each line is a separate message with `parts` set to `{"index": i, "count": n}`
+      (position from 0, and total number of lines). Lines end with LF or CRLF; a final line break
+      does not create an empty line, and an empty file sends nothing.
+    - The file is read in full at each message, and kept in memory while it is processed.
+    - A missing file, or a file that is not UTF-8 in `text` or `lines` mode, is an error: the message is
+      dropped and a Catch node gets the error.
+    - Example: a file containing `a`, `b` and `c` in `lines` mode sends three messages, the first one with
+      `payload` `a` and `parts` `{"index": 0, "count": 3}`.
+    """
 
     type = "file-in"
     label = "File in"
@@ -60,7 +88,30 @@ class FileIn(Node):
 
 
 class FileOut(Node):
-    """Writes, appends to or deletes a file."""
+    """Writes, appends to or deletes a file.
+
+    Saves `msg.payload` to a file on the BlueNode server, for example to log readings line by line.
+    The message is passed on once the write is done.
+
+    ### Inputs
+    - `payload` — the content to write: text as is, bytes as is, other values as JSON (`null` for None,
+      `true` for True, objects as JSON text).
+
+    ### Outputs
+    - **Output** — the same message, sent after the file has been written or deleted.
+
+    ### Configuration
+    - **Path** — the file to write. Default `/data/log.csv`. Missing folders are created.
+    - **Action** — `append` (default) adds to the end of the file and creates it if needed; `overwrite`
+      replaces its content; `delete` removes the file (the payload is not used).
+    - **Add newline** — add a line break after each written value. On by default. Bytes are written
+      as they are, without a line break.
+
+    ### Details
+    - Files are written as UTF-8, and the write runs in a worker thread so that other nodes are not blocked.
+    - Deleting a file that does not exist is not an error. A path that is a folder is an error.
+    - Example: **Action** `append` with the payload `21.5,kitchen` adds the line `21.5,kitchen` to the file.
+    """
 
     type = "file-out"
     label = "File out"

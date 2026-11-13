@@ -4,6 +4,7 @@
   import { resolveIcon } from '../catalog.svelte';
   import { studio } from '../stores/studio.svelte';
   import SchemaForm from '../editor/SchemaForm.svelte';
+  import Markdown from '../help/Markdown.svelte';
 
   const n = $derived(studio.node);
   let Icon = $state<Component>(Box);
@@ -77,6 +78,14 @@
     {/if}
 
     {#if n}
+      <section>
+        <h3 class="label">Help <span>the class docstring, in Markdown</span></h3>
+        {#if n.help}
+          <div class="help-box"><Markdown source={n.help} /></div>
+        {:else}
+          <p class="desc">No docstring yet: write one under <code>class …(Node):</code> — it becomes the help shown in the editor.</p>
+        {/if}
+      </section>
       <section>
         <h3 class="label">Configuration <span>used by the test bench</span></h3>
         {#key n.type}
@@ -283,6 +292,18 @@
 
   section {
     margin-top: var(--space-5);
+  }
+  .help-box {
+    max-height: 340px;
+    overflow-y: auto;
+    padding: var(--space-3);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md);
+    background: var(--surface-2);
+  }
+  code {
+    font-family: var(--font-mono);
+    font-size: 11.5px;
   }
   h3 {
     display: flex;

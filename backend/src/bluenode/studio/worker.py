@@ -83,6 +83,8 @@ def typed(classes: list[type[Node]]) -> list[type[Node]]:
 def check_class(cls: type[Node]) -> list[dict[str, Any]]:
     """Static checks that would otherwise only fail at deploy time."""
     out = []
+    if not cls.help_text():
+        out.append(problem(f"{cls.__name__}: add a docstring — it becomes the node's help in the editor", kind="warning"))
     if not cls.label:
         out.append(problem(f"{cls.__name__}: no `label` — the palette will show the type", kind="warning"))
     try:

@@ -1,4 +1,4 @@
-"""Logic nodes: route, change, scale, delay, trigger and filter messages."""
+"""Logic nodes: switch, change, range, delay, trigger and filter."""
 
 import asyncio
 import copy
@@ -13,6 +13,8 @@ from pydantic import ConfigDict, Field, model_validator
 
 from bluenode.node import Msg, Node, SendFn, show_if
 from bluenode.nodes._props import del_prop, get_prop, has_prop, set_prop
+
+MAX_BACKLOG = 1000  # rate limit mode: messages waiting their turn
 
 _ORDERING = {">": gt, ">=": ge, "<": lt, "<=": le}
 _MISSING = object()
@@ -64,7 +66,37 @@ def _compare(prop: Any, operator: str, value: str) -> bool:
 
 
 class Switch(Node):
-    """Routes messages to output 0 when a rule matches, else to output 1."""
+    """Routes messages to output 0 when a rule matches, else to output 1.
+
+    Tests one property of the message against a rule: a comparison, a text search or a regular
+    expression. Matching messages leave on the first output, the others on the second.
+
+    ### Inputs
+    - Any message. Only the property named in **Property** is read; the message is passed on unchanged.
+
+    ### Outputs
+    1. **Match** — the messages for which the rule is true.
+    2. **Otherwise** — the messages for which the rule is false. Used only when **Add "otherwise" output**
+       is on; when it is off, these messages are dropped.
+
+    ### Configuration
+    - **Property** — the property to test: `msg.payload` (default), `msg.topic`, or a nested path such as
+      `msg.data.temp`. The `msg.` prefix is optional.
+    - **Rule** — `>`, `>=`, `<`, `<=` (numbers), `==`, `!=`, `contains` (the text contains **Value**) or
+      `regex` (the text contains a match of the regular expression **Value**). Default `>`.
+    - **Value** — what to compare with, as text. Default `24`. With `regex`, a Python regular expression.
+    - **Add "otherwise" output** — send the non-matching messages on output 2. On by default.
+
+    ### Details
+    - Ordering rules compare numbers only. Numeric text such as `"30"` counts as a number; non-numeric text,
+      booleans and missing properties never match.
+    - `==` and `!=` compare numbers when both sides are numbers, and text otherwise. `!=` is the only rule
+      that matches a missing property.
+    - `contains` and `regex` work on the text form of the value (`str()`), so a list or an object is matched by its text.
+    - An invalid regular expression is refused when the flow is deployed (red status on the node).
+    - Example: with **Property** `msg.payload`, **Rule** `>` and **Value** `24`, a payload of `30` goes to
+      output 1 and a payload of `12` goes to output 2.
+    """
 
     type = "switch"
     label = "Switch"
@@ -99,7 +131,40 @@ class Switch(Node):
 
 
 class Change(Node):
-    """Sets, changes (search & replace), moves or deletes message properties."""
+    """Sets, changes (search & replace), moves or deletes message properties.
+
+    Edits the message before it goes on. Works on any property, including nested ones such as
+    `msg.data.temp`.
+
+    ### Inputs
+    - Any message.
+
+    ### Outputs
+    - **Output** — the edited message. It is always sent, even when nothing changed.
+
+    ### Configuration
+    - **Action** — `set` (default), `change`, `move` or `delete`.
+    - **Property** — the property to act on: `msg.payload` (default), `msg.topic` or a nested path such as
+      `msg.data.temp`.
+    - **Search for** — used by `change` only: the text to look for in the property.
+    - **To** — the new value for `set`; the replacement text for `change`; the new property path for `move`,
+      e.g. `msg.reading`.
+
+    ### Details
+    - `set` and **To**: valid JSON becomes that value (`42` a number, `true` a boolean, `{"unit": "C"}` an
+      object); any other text is stored as text. Unlike **Inject**, `timestamp` is stored as the text `timestamp`.
+    - `change` on a text property replaces every occurrence of **Search for** by **To**. On a value that is
+      not text, the whole value is replaced by **To** when its text is exactly **Search for**. An empty
+      **Search for** does nothing.
+    - `move` copies the value to the new path and removes the old one. A missing source, or a move to the
+      same path, does nothing.
+    - `delete` removes the property if it exists.
+    - `set` and `move` create the missing objects on the way (`msg.data` for `msg.data.temp`). A value on
+      the way that is not an object is replaced by one.
+    - An invalid path such as `msg..temp` is an error: the message is dropped and a Catch node gets the error.
+    - Example: **Action** `set`, **Property** `msg.data.temp` and **To** `21.5` add `data: {"temp": 21.5}`
+      to the message.
+    """
 
     type = "change"
     label = "Change"
@@ -142,7 +207,35 @@ class Change(Node):
 
 
 class Range(Node):
-    """Maps a numeric payload from one range to another."""
+    """Maps a numeric payload from one range to another.
+
+    Scales `msg.payload` linearly from the **From** range to the **To** range, for example a sensor
+    reading from 0 to 1023 turned into a percentage from 0 to 100.
+
+    ### Inputs
+    - `payload` — a number, or text holding a number such as `"512"`. Anything else is an error.
+
+    ### Outputs
+    - **Output** — the same message, with `payload` replaced by the scaled value: a float, or an integer
+      when **Round to integer** is on.
+
+    ### Configuration
+    - **From min** — lowest value of the input range. Default 0.
+    - **From max** — highest value of the input range. Default 1023.
+    - **To min** — the value that **From min** becomes. Default 0.
+    - **To max** — the value that **From max** becomes. Default 100.
+    - **Clamp to target range** — keep the result between **To min** and **To max**. On by default; when off,
+      out-of-range inputs give results outside the target range.
+    - **Round to integer** — round the result to the nearest integer, halves rounded up. Off by default: the
+      result keeps up to 6 decimals.
+
+    ### Details
+    - Formula: `to_min + (x - from_min) * (to_max - to_min) / (from_max - from_min)`. Reversed ranges work.
+    - A payload that is not a number (booleans included) is an error, `ValueError: payload is not a number: ...`.
+      The message is dropped and a Catch node gets the error.
+    - **From min** equal to **From max** is an error (the source range is empty).
+    - Example: payload `512` with the default ranges gives `50.048876`; with **Round to integer** on, `50`.
+    """
 
     type = "range"
     label = "Range"
@@ -175,7 +268,32 @@ class Range(Node):
 
 
 class Delay(Node):
-    """Delays each message, or rate-limits messages to one per interval."""
+    """Delays each message, or rate-limits messages to one per interval.
+
+    Holds messages back: either each one for a fixed time, or as a steady flow with a fixed interval
+    between two messages, for example to respect the rate limit of an API.
+
+    ### Inputs
+    - Any message. It is sent on unchanged, later.
+
+    ### Outputs
+    - **Output** — the same messages, delayed.
+
+    ### Configuration
+    - **Mode** — `delay` (default): each message is sent **Seconds** after it arrived, independently of
+      the others. `rate limit`: messages are sent one by one, **Seconds** apart; the first one goes out at
+      once and the others wait in a queue.
+    - **Seconds** — the delay (delay mode) or the interval between two messages (rate limit). 0 or more.
+      Default 1.
+
+    ### Details
+    - The status under the node shows blue `delaying N` (N messages waiting) in delay mode, or `queued N`
+      in rate-limit mode.
+    - In rate-limit mode at most 1000 messages wait in memory; when the queue is full, a new message is
+      dropped with an error (a Catch node gets it).
+    - Waiting messages are lost when the node is removed or the flow is redeployed.
+    - Example: rate limit with **Seconds** `2`; five messages arriving together go out at 0, 2, 4, 6 and 8 seconds.
+    """
 
     type = "delay"
     label = "Delay"
@@ -200,6 +318,8 @@ class Delay(Node):
             self._show_pending()
             self.create_task(self._release_later(msg, send))
             return
+        if len(self._backlog) >= MAX_BACKLOG:
+            raise OverflowError(f"rate limit queue full ({MAX_BACKLOG} messages): message dropped")
         self._backlog.append(msg)
         self._show_backlog()
         if self._pump is None or self._pump.done():
@@ -231,7 +351,33 @@ class Delay(Node):
 
 
 class Trigger(Node):
-    """Sends a message, then optionally a second one after a delay."""
+    """Sends a message, then optionally a second one after a delay.
+
+    Sends a first message at once, then a second one once no new message has come for **After (s)**.
+    For example: switch a light on, and off again ten seconds after the last motion.
+
+    ### Inputs
+    - Any message. Its properties are copied into the messages the node sends.
+
+    ### Outputs
+    - **Output** — a message with `payload` set to **Send** when the node is idle, then a message with
+      `payload` set to **Then send** once the timer has run out.
+
+    ### Configuration
+    - **Send** — payload of the first message. Valid JSON is parsed (`1` is a number, `true` a boolean);
+      other text is sent as text. Default `1`.
+    - **Then send** — payload of the second message, same rules. Default `0`.
+    - **After (s)** — seconds of silence before **Then send**. 0 or more. Default 5.
+
+    ### Details
+    - While the timer runs, incoming messages do not send **Send** again: each one restarts the timer, so
+      **Then send** comes **After (s)** after the last message. The second message uses the properties of the
+      last message received.
+    - The status is blue `triggered` while the timer runs, and is cleared when **Then send** goes out.
+    - Removing the node or redeploying the flow cancels a pending **Then send**.
+    - Example: **Send** `true`, **Then send** `false` and **After (s)** `10`: a motion sensor turns the light on
+      at once, and off 10 seconds after the last motion.
+    """
 
     type = "trigger"
     label = "Trigger"
@@ -265,7 +411,30 @@ class Trigger(Node):
 
 
 class Filter(Node):
-    """Passes messages only when their value changed (report by exception)."""
+    """Passes messages only when their value changed (report by exception).
+
+    Drops repeated values, so that only changes go on: for example a temperature sensor that reports
+    every second but whose value changes only now and then. Each topic is tracked separately.
+
+    ### Inputs
+    - `payload` — any value in **on change** mode; a number, or text holding one, in **deadband** mode.
+      In deadband mode a non-numeric payload is dropped and the node shows a yellow status.
+
+    ### Outputs
+    - **Output** — the message, unchanged, only when its value is new for its topic.
+
+    ### Configuration
+    - **Mode** — `on change` (default): pass a message when its payload differs from the last one passed.
+      `deadband`: pass a number only when it has moved by at least **Deadband** since the last one passed.
+    - **Deadband** — the minimum change for deadband mode. 0 or more. Default 0.5.
+
+    ### Details
+    - The first message of each topic always passes.
+    - `on change` compares the type as well as the value: `1` and `"1"` are different.
+    - In deadband mode the original message is passed, with its payload as it arrived (e.g. the text `"21.3"`).
+    - The last values are kept in memory per topic; a restart forgets them.
+    - Example: deadband **0.5** with the values `20.0`, `20.2`, `20.6`, `20.4`, `21.2` lets through `20.0`, `20.6` and `21.2`.
+    """
 
     type = "filter"
     label = "Filter"

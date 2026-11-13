@@ -39,12 +39,34 @@ def _is_on(value: Any, on_payload: str) -> bool:
     if isinstance(value, int | float):
         return value != 0
     if isinstance(value, str):
-        return value == on_payload or value.strip().lower() in ("true", "1")
+        v = value.strip().lower()
+        return v == on_payload.strip().lower() or v in ("true", "1")
     return False
 
 
 class UiButton(Node):
-    """A dashboard button that emits a message when pressed."""
+    """A dashboard button that emits a message when pressed.
+
+    Shows a button on a dashboard page. Each press sends one message into the flow. Messages received
+    on its input are passed on unchanged.
+
+    ### Inputs
+    - Any message. It is passed on unchanged; the button does not display it.
+
+    ### Outputs
+    - **Output** — one message per press: `payload` is the **Payload** setting, `topic` is the **Label**.
+
+    ### Configuration
+    - **Dashboard page** — the dashboard page where the button appears. Default `Home`.
+    - **Label** — text shown on the button, also used as the `topic` of its messages. Default `Press me`.
+    - **Payload** — the value sent on each press. Valid JSON is parsed (`1`, `true`, `{"cmd": "on"}`), other
+      text is sent as text, and `timestamp` sends the current time in milliseconds. Default `toggle`.
+    - **Color** — color of the button. Default `#3b7bff`.
+
+    ### Details
+    - A press sends the message at once; no status is shown.
+    - Example: **Label** `Lights` and **Payload** `{"on": true}` send `payload` `{"on": true}` and `topic` `Lights` on each press.
+    """
 
     type = "ui-button"
     label = "Button"
@@ -63,7 +85,32 @@ class UiButton(Node):
 
 
 class UiSwitch(Node):
-    """An on/off toggle on the dashboard."""
+    """An on/off toggle on the dashboard.
+
+    Shows a switch on a dashboard page. Flipping it sends the **On payload** or **Off payload**. An incoming
+    message sets the switch to its state.
+
+    ### Inputs
+    - `payload` — sets the switch. It is on when the payload is exactly **On payload**, `true`, `1`, or a
+      non-zero number; anything else turns it off. The message is passed on unchanged.
+
+    ### Outputs
+    - **Output** — one message each time the user flips the switch: `payload` is **On payload** or
+      **Off payload**, `topic` is the **Label**. Incoming messages are also passed on here, unchanged.
+
+    ### Configuration
+    - **Dashboard page** — the dashboard page where the switch appears. Default `Home`.
+    - **Label** — text shown next to the switch, also used as the `topic` of its messages. Default `Lights`.
+    - **On payload** — payload sent when the switch is turned on, and the text that means "on" in incoming
+      messages. Default `ON`.
+    - **Off payload** — payload sent when the switch is turned off. Default `OFF`.
+
+    ### Details
+    - The switch starts off when the flow is deployed.
+    - Incoming text is "on" when it equals **On payload** or is `true` / `1` — in any case, so `on`, `On`
+      and `ON` all turn the switch on with the default **On payload** `ON`.
+    - Example: **On payload** `ON` and **Off payload** `OFF`: each flip sends `payload` `"ON"` or `"OFF"`.
+    """
 
     type = "ui-switch"
     label = "Switch"
@@ -94,7 +141,29 @@ class UiSwitch(Node):
 
 
 class UiSlider(Node):
-    """A slider that emits numeric values."""
+    """A slider that emits numeric values.
+
+    Shows a slider on a dashboard page. Moving it sends its value, and an incoming number moves it.
+
+    ### Inputs
+    - `payload` — a number, or numeric text: moves the slider to that value. Other values do not move the
+      slider. The message is passed on unchanged.
+
+    ### Outputs
+    - **Output** — one message each time the slider is moved: `payload` is the number (a float, e.g. `42.0`),
+      `topic` is the **Label**. Incoming messages are also passed on here, unchanged.
+
+    ### Configuration
+    - **Dashboard page** — the dashboard page where the slider appears. Default `Home`.
+    - **Label** — text shown on the slider, also used as the `topic` of its messages. Default `Brightness`.
+    - **Min** — lowest value of the slider. Default 0.
+    - **Max** — highest value of the slider. Default 100.
+    - **Step** — increment of the slider. Default 1.
+
+    ### Details
+    - The slider starts at **Min** when the flow is deployed.
+    - The node does not limit incoming values to **Min** – **Max**.
+    """
 
     type = "ui-slider"
     label = "Slider"
@@ -127,7 +196,26 @@ class UiSlider(Node):
 
 
 class UiText(Node):
-    """Displays a value as text."""
+    """Displays a value as text.
+
+    Shows the message as text on a dashboard page, formatted with a template. The text is refreshed
+    each time a message arrives.
+
+    ### Inputs
+    - Any message. The **Format** template is rendered with the message properties, such as `{{ payload }}`
+      or `{{ topic }}`.
+
+    ### Configuration
+    - **Dashboard page** — the dashboard page where the text appears. Default `Home`.
+    - **Label** — caption shown above the text. Default `Status`.
+    - **Format** — the Jinja2 template of the displayed text. Default `{{ payload }}`, e.g. `Temp: {{ payload }} °C`.
+
+    ### Details
+    - This node has no output.
+    - A property that does not exist shows as empty text.
+    - Round a number with `{{ payload | round(1) }}`; show an object as JSON with `{{ payload | tojson }}`.
+    - A syntax error in **Format** stops the node at deploy time (red status).
+    """
 
     type = "ui-text"
     label = "Text"
@@ -145,11 +233,29 @@ class UiText(Node):
         self._tpl = jinja2.Environment(autoescape=False, undefined=jinja2.ChainableUndefined).from_string(self.config.format)
 
     async def on_message(self, msg: Msg, send: SendFn) -> None:
-        self.ui.set(self._tpl.render(**msg))
+        self.ui.set(self._tpl.render(msg))  # a mapping: any key is fine, even `self`
 
 
 class UiGauge(Node):
-    """Shows a numeric value on a gauge."""
+    """Shows a numeric value on a gauge.
+
+    Shows the number in `payload` on a dial that goes from **Min** to **Max**.
+
+    ### Inputs
+    - `payload` — a number, or numeric text. Anything else is not shown, and the node shows a yellow status.
+
+    ### Configuration
+    - **Dashboard page** — the dashboard page where the gauge appears. Default `Home`.
+    - **Label** — caption of the gauge. Default `Temperature`.
+    - **Unit** — unit shown next to the value. Default `°C`.
+    - **Min** — value at the start of the dial. Default 0.
+    - **Max** — value at the end of the dial. Default 100.
+
+    ### Details
+    - This node has no output.
+    - The status is yellow `payload is not a number` after a non-numeric message, and is cleared when a number arrives.
+    - The node does not limit the value to **Min** – **Max**.
+    """
 
     type = "ui-gauge"
     label = "Gauge"
@@ -175,7 +281,24 @@ class UiGauge(Node):
 
 
 class UiChart(Node):
-    """Plots values over time."""
+    """Plots values over time.
+
+    Draws a chart of the numbers that arrive: each message adds a point, and the oldest points are dropped.
+
+    ### Inputs
+    - `payload` — a number, or numeric text. Anything else is ignored, and the node shows a yellow status.
+
+    ### Configuration
+    - **Dashboard page** — the dashboard page where the chart appears. Default `Home`.
+    - **Label** — title of the chart. Default `History`.
+    - **Points kept** — how many points are shown, from 2 to 1000. Default 40.
+    - **Type** — drawing style: `line`, `area` (default) or `bar`.
+
+    ### Details
+    - This node has no output.
+    - Each point is timestamped with the time it arrived.
+    - Points are kept in memory and are lost when the runtime restarts.
+    """
 
     type = "ui-chart"
     label = "Chart"
@@ -200,7 +323,22 @@ class UiChart(Node):
 
 
 class UiNotification(Node):
-    """Shows a toast on every connected dashboard."""
+    """Shows a toast on every connected dashboard.
+
+    Pops up a short notification on the dashboards, for example to report an event or an alert.
+
+    ### Inputs
+    - `payload` — the text of the notification. Any value is converted to text, so `None` shows as `None`.
+
+    ### Configuration
+    - **Level** — kind of notification: `info` (default), `success`, `warning` or `error`.
+    - **Duration (s)** — how long the notification stays on screen, in seconds. Greater than 0. Default 4.
+
+    ### Details
+    - This node has no output: the message ends here.
+    - Notifications are not stored: a dashboard opened later does not show past notifications.
+    - Example: a message with `payload` `Door opened` and **Level** `warning` shows a warning toast for 4 seconds.
+    """
 
     type = "ui-notification"
     label = "Notification"

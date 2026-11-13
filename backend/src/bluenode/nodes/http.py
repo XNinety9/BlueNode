@@ -55,7 +55,39 @@ def http_table(node: Node) -> HttpTable:
 
 
 class HttpIn(Node):
-    """Creates an HTTP endpoint."""
+    """Creates an HTTP endpoint.
+
+    Makes the flow answer HTTP requests: each request sends one message into the flow, and the caller
+    waits until an **HTTP response** node answers it.
+
+    ### Outputs
+    - **Output** — one message per request. `payload` is the request body (see **Details**), and `req`
+      holds `method`, `path`, `query` and `headers`. The message keeps its `_msgid`, which is how the answer finds the request.
+
+    ### Configuration
+    - **Method** — `GET` (default), `POST`, `PUT` or `DELETE`.
+    - **URL** — the path to serve, starting with `/`, e.g. `/hook` (default). Paths under `/api/` are
+      reserved for BlueNode and refused.
+
+    ### Details
+    - Status under the node: green with the route, e.g. `GET /hook`. A route already used by another node
+      (same method and URL) stops the node with a red status.
+    - The URL must match exactly (a trailing slash is ignored), and so must the method.
+    - Request body: for `GET`, `payload` is the query string as an object. For a JSON body, `payload` is the
+      parsed JSON (invalid JSON stays text). For `text/*` and form bodies, it is text. Other bodies are bytes.
+    - If no **HTTP response** node answers within 30 seconds, the caller gets `504` with
+      `{"error": "no HTTP response node answered in time"}`.
+    - If a node fails while handling the request, the caller gets `500` with the error text and the node name.
+    - Example: a `POST /hook` with the body `{"temp": 21.5}` gives this message:
+
+    ```json
+    {
+      "_msgid": "4f1c9a2e",
+      "payload": {"temp": 21.5},
+      "req": {"method": "POST", "path": "/hook", "query": {}, "headers": {"content-type": "application/json"}}
+    }
+    ```
+    """
 
     type = "http-in"
     label = "HTTP in"
@@ -74,10 +106,10 @@ class HttpIn(Node):
             path = "/" + v.strip().strip("/")
             if path == "/api" or path.startswith("/api/"):
                 raise ValueError("URLs under /api/ are reserved for BlueNode")
-            return v
+            return v.strip()
 
     def _key(self) -> tuple[str, str]:
-        url = "/" + self.config.url.strip("/")
+        url = "/" + self.config.url.strip().strip("/")
         return (self.config.method, url)
 
     async def on_start(self) -> None:
@@ -110,7 +142,30 @@ class HttpIn(Node):
 
 
 class HttpResponse(Node):
-    """Sends the response to an HTTP in request."""
+    """Sends the response to an HTTP in request.
+
+    Answers the request that produced the message it receives. Use it at the end of a flow that starts
+    with an **HTTP in** node. The message must keep its `_msgid`.
+
+    ### Inputs
+    - `payload` — the response body: text is sent as text, an object or a list as JSON, bytes as they are,
+      and numbers, booleans and `null` as JSON.
+    - `statusCode` — optional; overrides **Status code** for this response.
+    - `headers` — optional object of response headers, e.g. `{"Cache-Control": "no-store"}`.
+
+    ### Configuration
+    - **Status code** — HTTP status sent back, from 100 to 599. Default 200.
+
+    ### Details
+    - This node has no output: the response goes straight back to the caller.
+    - Only one answer is possible per request. A second message for the same request, or a message whose
+      request has already timed out (after 30 seconds), is an error (`RuntimeError: no pending HTTP request ...`).
+      A Catch node gets the error.
+    - A message that does not come from **HTTP in** is an error too.
+    - A `statusCode` that is not a number, or not between `100` and `599`, is an error: the caller gets `500`.
+    - Example: a **Change** node placed before this node sets `msg.statusCode` to `404` and `msg.payload` to
+      `{"error": "unknown sensor"}`, which gives a 404 JSON answer.
+    """
 
     type = "http-response"
     label = "HTTP response"
@@ -126,13 +181,55 @@ class HttpResponse(Node):
         fut = http_table(self).pending.get(msg.get("_msgid", ""))
         if fut is None or fut.done():
             raise RuntimeError("no pending HTTP request for this message (was it from an HTTP in node?)")
-        status = int(msg.get("statusCode") or self.config.status)
+        raw = msg.get("statusCode")
+        if raw is None:
+            status = self.config.status
+        else:
+            try:
+                status = int(raw)
+            except (TypeError, ValueError):
+                raise ValueError(f"msg.statusCode must be an HTTP status code, got {raw!r}") from None
+            if not 100 <= status <= 599:
+                raise ValueError(f"msg.statusCode must be between 100 and 599, got {status}")
         headers = msg.get("headers") if isinstance(msg.get("headers"), dict) else {}
         fut.set_result(HttpReply(status, msg.get("payload"), headers))
 
 
 class HttpRequest(Node):
-    """Calls an HTTP API."""
+    """Calls an HTTP API.
+
+    Sends an HTTP request to a web service and sends the response into the flow. The URL, method, query
+    parameters and headers can be changed for each message.
+
+    ### Inputs
+    - `payload` — the request body for `POST` and `PUT`: objects, lists and booleans are sent as JSON,
+      bytes as they are, other values as text. Ignored for `GET` and `DELETE`.
+    - `url`, `method`, `params`, `headers` — optional; they override the settings for this message. `params`
+      (an object) is added to the query string, and `headers` (an object) is sent with the request.
+
+    ### Outputs
+    - **Output** — the message with `payload` set to the response body (see **Return**), `statusCode` set to
+      the HTTP status (e.g. `200`), and `responseHeaders` set to an object of the response headers.
+
+    ### Configuration
+    - **Method** — `GET` (default), `POST`, `PUT` or `DELETE`.
+    - **URL** — the address of the API. Default: the Open-Meteo forecast API.
+    - **Return** — `json` (default) parses the body; if it is not JSON, the text is returned. `text` returns the
+      body as text. `bytes` returns the raw bytes.
+    - **Timeout (s)** — how long each network step (connecting, reading, writing) may take, in seconds.
+      Greater than 0. Default 10.
+
+    ### Details
+    - Status under the node: blue `requesting…` while waiting, then the HTTP status such as `200 OK`
+      (green for a 2xx answer, red otherwise).
+    - If no answer is received (connection refused, timeout, DNS failure…), the status shows the error name
+      (such as `ConnectTimeout`), no message is sent, and a Catch node gets the error.
+    - An error status such as `404` is not an error: the message is sent on the output with `statusCode` set,
+      and only the status is red.
+    - Redirects are followed.
+    - Example: `msg.url` set to `https://api.example.com/items` and `msg.params` set to `{"page": 2}` request
+      `https://api.example.com/items?page=2`.
+    """
 
     type = "http-request"
     label = "HTTP request"
@@ -161,8 +258,8 @@ class HttpRequest(Node):
             kwargs["headers"] = msg["headers"]
         if method in ("POST", "PUT"):
             p = msg.get("payload")
-            if isinstance(p, dict | list):
-                kwargs["json"] = p
+            if isinstance(p, dict | list | bool):
+                kwargs["json"] = p  # True → true, like MQTT out
             elif isinstance(p, bytes):
                 kwargs["content"] = p
             elif p is not None:

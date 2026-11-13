@@ -222,6 +222,25 @@ def test_class_without_type_is_an_error() -> None:
     assert "Untyped: set a `type`" in errors[0]["message"]
 
 
+def test_missing_docstring_is_only_a_warning() -> None:
+    report = describe(
+        src(
+            '''
+            from bluenode.node import Node
+
+            class NoHelp(Node):
+                type = "no-help"
+                label = "No help"
+            '''
+        ),
+        "no_help.py",
+    )
+    assert report["ok"] is True
+    [problem] = report["problems"]
+    assert problem["kind"] == "warning"
+    assert "add a docstring" in problem["message"]
+
+
 def test_missing_label_is_only_a_warning() -> None:
     report = describe(
         src(
@@ -229,6 +248,7 @@ def test_missing_label_is_only_a_warning() -> None:
             from bluenode.node import Node
 
             class NoLabel(Node):
+                """Has a help but no label."""
                 type = "no-label"
             '''
         ),
@@ -270,6 +290,7 @@ def test_exception_in_the_describe_hook_is_reported_with_its_line() -> None:
         from bluenode.node import Node
 
         class Meta(Node):
+            """Broken metadata."""
             type = "meta"
             label = "Meta"
 
@@ -298,6 +319,7 @@ async def test_print_at_import_does_not_corrupt_the_json_report() -> None:
         print("x" * 50_000)  # bigger than a pipe buffer: must not deadlock either
 
         class Chatty(Node):
+            """Prints a lot at import time."""
             type = "chatty"
             label = "Chatty"
         '''

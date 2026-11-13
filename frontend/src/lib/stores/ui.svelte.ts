@@ -19,7 +19,15 @@ class UI {
   theme = $state<Theme>(readTheme());
   view = $state<View>(readView());
   paletteOpen = $state(false);
-  sideTab = $state<'inspector' | 'debug'>('debug');
+  sideTab = $state<'inspector' | 'debug' | 'help'>('debug');
+  /** node type shown in the Help tab when picked from the palette (null = follow the selection) */
+  helpType = $state<string | null>(null);
+
+  showHelp(type: string) {
+    this.helpType = type;
+    this.sideTab = 'help';
+    this.sideOpen = true;
+  }
   sideOpen = $state(true);
 
   constructor() {

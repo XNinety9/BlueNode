@@ -25,6 +25,7 @@ def doubler(type_: str = "api-doubler", factor: int = 2, label: str = "Api doubl
         from bluenode.node import Node
 
         class ApiDoubler(Node):
+            """Doubles the payload."""
             type = {type_!r}
             label = {label!r}
 

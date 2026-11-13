@@ -1753,3 +1753,20 @@ async def test_filter_in_runtime_drops_repeated_values():
     await asyncio.sleep(0.03)
     assert [e["value"]["payload"] for e in debug_entries(rt)] == [5]
     await rt.stop()
+
+
+# --- regressions found while writing the node help -------------------------------------------
+
+
+async def test_rate_limit_queue_is_bounded(monkeypatch) -> None:
+    import bluenode.nodes.logic as logic_mod
+
+    monkeypatch.setattr(logic_mod, "MAX_BACKLOG", 3)
+    h = NodeHarness(Delay, {"mode": "rate limit", "seconds": 10})
+    await h.start()
+    for i in range(4):  # the 1st is released at once, 3 wait
+        await h.input({"payload": i})
+        await asyncio.sleep(0)
+    with pytest.raises(OverflowError, match="queue full"):
+        await h.input({"payload": 99})
+    await h.stop()

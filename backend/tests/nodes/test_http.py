@@ -998,3 +998,39 @@ def test_pipeline_error_answers_500_without_waiting_for_the_timeout(api, monkeyp
     r = client.get("/boom")
     assert r.status_code == 500
     assert "boom" in r.text
+
+
+# --- regressions found while writing the node help -------------------------------------------
+
+
+def test_http_in_url_with_surrounding_spaces_is_normalised() -> None:
+    cfg = HttpIn.Config(url="  /hook  ")
+    assert cfg.url == "/hook"
+
+
+@pytest.mark.parametrize("bad", [0, 99, 600, "abc", 12.5e3])
+async def test_http_response_rejects_invalid_status_codes(bad) -> None:
+    h = NodeHarness(HttpResponse)
+    table = http_mod.http_table(h.node)
+    fut = asyncio.get_running_loop().create_future()
+    table.pending["m1"] = fut
+    with pytest.raises(ValueError, match="statusCode"):
+        await h.input({"_msgid": "m1", "payload": "x", "statusCode": bad})
+    assert not fut.done()
+
+
+async def test_http_request_sends_booleans_as_json() -> None:
+    seen = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen["body"] = request.content
+        seen["type"] = request.headers.get("content-type")
+        return httpx.Response(200, json={})
+
+    h = NodeHarness(HttpRequest, {"method": "POST", "url": "http://x/y"})
+    await h.start()
+    await h.node._client.aclose()
+    h.node._client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    await h.input({"payload": True})
+    await h.stop()
+    assert seen == {"body": b"true", "type": "application/json"}

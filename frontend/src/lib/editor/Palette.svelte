@@ -3,6 +3,7 @@
   import { slide } from 'svelte/transition';
   import { categories, allTypes, type NodeType } from '../catalog.svelte';
   import { canvas } from './canvas';
+  import { ui } from '../stores/ui.svelte';
 
   let query = $state('');
   let collapsed = $state<Record<string, boolean>>({});
@@ -61,6 +62,18 @@
                 <span class="name">{t.label}</span>
                 {#if t.source === 'project'}<span class="tag mine" title="Defined in this project (Node Studio)">MINE</span>
                 {:else if t.widget}<span class="tag">UI</span>{/if}
+                <button
+                  class="help nodrag"
+                  title="Help"
+                  aria-label="Help for {t.label}"
+                  draggable="false"
+                  onclick={(e) => {
+                    e.stopPropagation();
+                    ui.showHelp(t.type);
+                    ui.setView('editor');
+                  }}
+                  ondblclick={(e) => e.stopPropagation()}
+                >?</button>
               </div>
             {/each}
           </div>
@@ -197,6 +210,33 @@
   .tag.mine {
     background: color-mix(in srgb, var(--ok) 15%, transparent);
     color: var(--ok);
+  }
+  .help {
+    display: grid;
+    place-items: center;
+    width: 18px;
+    height: 18px;
+    margin-left: auto;
+    padding: 0;
+    border: 1px solid var(--border);
+    border-radius: 50%;
+    background: var(--surface);
+    color: var(--text-3);
+    font-size: 10.5px;
+    font-weight: 700;
+    opacity: 0;
+    transition: opacity var(--dur-fast) var(--ease);
+  }
+  .tag + .help {
+    margin-left: 4px;
+  }
+  .item:hover .help,
+  .help:focus-visible {
+    opacity: 1;
+  }
+  .help:hover {
+    border-color: var(--accent);
+    color: var(--accent);
   }
   .manage {
     display: flex;
