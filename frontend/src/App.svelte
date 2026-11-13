@@ -7,6 +7,7 @@
   import Dashboard from './lib/dashboard/Dashboard.svelte';
   import Studio from './lib/studio/Studio.svelte';
   import CommandPalette from './lib/editor/CommandPalette.svelte';
+  import ImportDialog from './lib/editor/ImportDialog.svelte';
   import Toasts from './lib/Toasts.svelte';
   import { preloadMonaco } from './lib/editor/monaco';
   import { api } from './lib/api';
@@ -118,6 +119,9 @@
 
 {#if ui.paletteOpen}
   <CommandPalette onclose={() => (ui.paletteOpen = false)} ondeploy={deploy} />
+{/if}
+{#if ui.importOpen}
+  <ImportDialog onclose={() => (ui.importOpen = false)} />
 {/if}
 <Toasts />
 

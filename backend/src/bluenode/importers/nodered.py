@@ -1,0 +1,948 @@
+"""Import Node-RED flows (a `flows.json` export) as BlueNode tabs and subflows.
+
+Conversion rules:
+
+- Core nodes map to their BlueNode equivalent when the behaviour is the same.
+- Switch and Change nodes with several rules (BlueNode's have one) become a Function node whose
+  Python code implements the rules — readable, and editable afterwards.
+- Function nodes keep their JavaScript as a comment: they must be ported by hand. Until then they
+  drop messages and show a yellow status.
+- Link and junction nodes disappear: what was wired to them is wired directly to where they led
+  (within a tab; links between tabs cannot be represented and are reported).
+- Node-RED subflows become BlueNode subflows (ports, parameters, instances).
+- Anything else becomes a placeholder Function node (drops messages, yellow status) keeping the
+  original settings as a comment, so the flow's shape is preserved.
+
+Every approximation is listed in the report.
+"""
+
+from __future__ import annotations
+
+import json
+import keyword
+import math
+import re
+from dataclasses import dataclass, field
+from typing import Any
+
+from ..project import ID_PATTERN
+
+_ID_RE = re.compile(ID_PATTERN)
+NODE_W, NODE_H = 170, 48  # Node-RED positions are node centres, ours top-left corners
+# Node-RED nodes are smaller (about 120×30): spread the layout so ours do not overlap
+SCALE_X, SCALE_Y = 1.45, 1.6
+
+
+def _pos(item: dict[str, Any], dx: float = NODE_W / 2, dy: float = NODE_H / 2) -> tuple[float, float]:
+    def num(v: Any) -> float:
+        try:
+            f = float(v)
+        except (TypeError, ValueError):
+            return 0.0
+        return f if abs(f) < 1e6 else 0.0
+
+    return round(num(item.get("x")) * SCALE_X - dx), round(num(item.get("y")) * SCALE_Y - dy)
+
+MAX_FN_OUTPUTS = 10  # Function node limit
+DISSOLVED = {"link in", "link out", "junction"}
+CONFIG_TYPES = {
+    "mqtt-broker", "ui_group", "ui_tab", "ui_base", "ui_spacer", "tls-config", "http proxy",
+    "websocket-listener", "websocket-client", "group", "global-config",
+}  # fmt: skip
+
+_FN_PROLOGUE = '''\
+def _get(obj, path):
+    for key in path.split("."):
+        if not isinstance(obj, dict):
+            return None
+        obj = obj.get(key)
+    return obj
+
+
+def _set(obj, path, value):
+    *parents, last = path.split(".")
+    for key in parents:
+        if not isinstance(obj.get(key), dict):
+            obj[key] = {}
+        obj = obj[key]
+    obj[last] = value
+
+
+def _delete(obj, path):
+    *parents, last = path.split(".")
+    for key in parents:
+        obj = obj.get(key) if isinstance(obj, dict) else None
+    if isinstance(obj, dict):
+        obj.pop(last, None)
+
+
+def _num(x):
+    if isinstance(x, bool):
+        return x
+    try:
+        return float(x)
+    except (TypeError, ValueError):
+        return x
+
+
+def _test(a, op, b):
+    """Node-RED style comparison: numbers compare as numbers; mismatched types are simply unequal."""
+    if not isinstance(b, str) or (isinstance(a, (int, float)) and not isinstance(a, bool)):
+        a, b = _num(a), _num(b)
+    try:
+        return _OPS[op](a, b)
+    except TypeError:
+        return op == "!="
+
+
+_OPS = {"==": operator.eq, "!=": operator.ne, "<": operator.lt, "<=": operator.le, ">": operator.gt, ">=": operator.ge}
+'''
+
+
+@dataclass
+class Report:
+    items: list[dict[str, str]] = field(default_factory=list)
+
+    def add(self, level: str, node: dict[str, Any] | None, message: str) -> None:
+        self.items.append(
+            {
+                "level": level,
+                "node": str((node or {}).get("name") or (node or {}).get("type") or ""),
+                "type": str((node or {}).get("type") or ""),
+                "message": message,
+            }
+        )
+
+
+def _units(value: Any, unit: str | None) -> float:
+    factor = {"milliseconds": 0.001, "seconds": 1, "minutes": 60, "hours": 3600, "days": 86400}.get(unit or "seconds", 1)
+    try:
+        return float(value) * factor
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def _prop(p: Any) -> str:
+    """Node-RED property path → dotted path without the `msg.` prefix ("payload['a']" → "payload.a")."""
+    text = str(p or "payload")
+    text = re.sub(r"\[['\"]?([^\]'\"]+)['\"]?\]", r".\1", text)
+    return text.removeprefix("msg.").strip(".") or "payload"
+
+
+def _json_text(value: Any) -> str:
+    """A BlueNode text field whose content is parsed as JSON when it can be: keep text as text."""
+    if isinstance(value, str):
+        try:
+            json.loads(value)
+        except ValueError:
+            return value
+        return json.dumps(value)
+    return json.dumps(value)
+
+
+def _param_name(raw: Any) -> str:
+    """A Node-RED env name as a valid BlueNode parameter name (an ASCII identifier, not a keyword)."""
+    name = re.sub(r"[^A-Za-z0-9_]", "_", str(raw or "")) or "param"
+    if name[0].isdigit() or keyword.iskeyword(name) or name == "name":
+        name = "p_" + name
+    return name
+
+
+def _param_value(value: Any, ptype: str) -> Any:
+    if ptype == "num":
+        try:
+            f = float(value)
+        except (TypeError, ValueError):
+            return 0
+        return f if math.isfinite(f) else 0
+    if ptype == "bool":
+        return value is True or str(value).lower() == "true"
+    return "" if value is None else str(value)
+
+
+def _is_number(value: Any) -> bool:
+    try:
+        return math.isfinite(float(value))
+    except (TypeError, ValueError):
+        return False
+
+
+def _comment_block(title: str, text: str) -> str:
+    lines = [f"# {title}"]
+    lines += [f"#     {line}" if line else "#" for line in str(text).splitlines()]
+    return "\n".join(lines)
+
+
+def _typed(value: Any, vtype: str | None, report: Report, node: dict[str, Any]) -> tuple[str, set[str]]:
+    """A Python expression for a Node-RED typed value, and the imports it needs."""
+    vt = vtype or "str"
+    if vt == "str":
+        return repr(str(value if value is not None else "")), set()
+    if vt == "num":
+        try:
+            n = float(value) if str(value).strip() else 0.0
+        except (TypeError, ValueError):
+            report.add("warning", node, f"invalid number {value!r} kept as text")
+            return repr(str(value)), set()
+        if not math.isfinite(n):
+            return f"float({str(n)!r})", set()
+        return repr(int(n) if n.is_integer() else n), set()
+    if vt == "bool":
+        return repr(str(value).lower() == "true"), set()
+    if vt in ("json", "bin"):
+        try:
+            return repr(json.loads(value)), set()
+        except (TypeError, ValueError):
+            report.add("warning", node, f"invalid JSON value {value!r} kept as text")
+            return repr(value), set()
+    if vt == "msg":
+        return f"_get(msg, {_prop(value)!r})", set()
+    if vt == "flow":
+        return f"flow.get({str(value)!r})", set()
+    if vt == "global":
+        return f"global_.get({str(value)!r})", set()
+    if vt == "env":
+        return f"os.environ.get({str(value)!r})", {"os"}
+    if vt == "date":
+        return "int(time.time() * 1000)", {"time"}
+    if vt == "re":
+        return repr(str(value)), set()
+    report.add("warning", node, f"value type {vt!r} ({value!r}) is not supported: replaced by None")
+    return f"None  # TODO: Node-RED {vt} value {str(value)[:60]!r}", set()
+
+
+# ------------------------------------------------------------------ converter
+
+
+class Converter:
+    def __init__(self, items: list[dict[str, Any]], taken: set[str] | None = None) -> None:
+        self.report = Report()
+        self.items: list[dict[str, Any]] = []
+        self.by_id: dict[str, dict[str, Any]] = {}
+        for i in items:
+            if not (isinstance(i, dict) and isinstance(i.get("type"), str) and "id" in i):
+                continue
+            if str(i["id"]) in self.by_id:
+                self.report.add("warning", i, f"duplicate id {str(i['id'])!r}: only the first node kept")
+                continue
+            self.items.append(i)
+            self.by_id[str(i["id"])] = i
+        self._ids: dict[str, str] = {}
+        self._used: set[str] = set(taken or set())
+
+    # ---- ids
+
+    def nid(self, old: Any) -> str:
+        old = str(old)
+        if old not in self._ids:
+            base = re.sub(r"[^A-Za-z0-9_-]", "-", old).strip("-_")[:60] or "node"
+            if not _ID_RE.match(base):
+                base = "n" + base
+            new, i = base, 2
+            while new in self._used:
+                new, i = f"{base}-{i}", i + 1
+            self._used.add(new)
+            self._ids[old] = new
+        return self._ids[old]
+
+    # ---- top level
+
+    def run(self) -> dict[str, Any]:
+        tabs = [i for i in self.items if i["type"] == "tab"]
+        subflows = [i for i in self.items if i["type"] == "subflow"]
+        out_tabs = []
+        for tab in tabs:
+            if tab.get("disabled"):
+                self.report.add("info", tab, f"disabled flow tab “{tab.get('label')}” skipped")
+                continue
+            nodes, edges = self.graph(str(tab["id"]))
+            out_tabs.append({"id": self.nid(tab["id"]), "label": str(tab.get("label") or "Flow")[:200], "nodes": nodes, "edges": edges})
+        out_subflows = [self.subflow(sf) for sf in subflows]
+        known = {"tab", "subflow"} | CONFIG_TYPES
+        orphans = [i for i in self.items if i["type"] not in known and not i.get("z")]
+        if orphans:
+            self.report.add("info", None, f"{len(orphans)} configuration or global node(s) without a flow ignored")
+        return {
+            "tabs": out_tabs,
+            "subflows": out_subflows,
+            "report": self.report.items,
+            "stats": {
+                "tabs": len(out_tabs),
+                "subflows": len(out_subflows),
+                "nodes": sum(len(t["nodes"]) for t in out_tabs + out_subflows),
+                "warnings": sum(1 for r in self.report.items if r["level"] == "warning"),
+            },
+        }
+
+    def members(self, z: str) -> list[dict[str, Any]]:
+        return [i for i in self.items if str(i.get("z")) == z and i["type"] not in CONFIG_TYPES and i["type"] != "tab"]
+
+    def graph(self, z: str, extra_wires: dict[str, dict[int, list[str]]] | None = None) -> tuple[list, list]:
+        """Nodes and edges of one tab or subflow. `extra_wires[old id][output]` adds targets (subflow ports)."""
+        members = [m for m in self.members(z)]
+        nodes, edges = [], []
+        for m in members:
+            if m["type"] in DISSOLVED:
+                continue
+            if m.get("d"):
+                self.report.add("info", m, "disabled node skipped")
+                continue
+            converted = self.node(m)
+            if converted is None:
+                continue
+            nodes.append(converted)
+            wires = [list(w or []) for w in m.get("wires") or []]
+            for out, extra in (extra_wires or {}).get(str(m["id"]), {}).items():
+                while len(wires) <= out:
+                    wires.append([])
+                wires[out] += extra
+            for out, targets in enumerate(wires):
+                seen: set[str] = set()
+                for t in self.resolve(targets, z, m):
+                    if t not in seen:
+                        seen.add(t)
+                        edges.append({"source": converted["id"], "output": out, "target": t})
+        return nodes, edges
+
+    def resolve(self, targets: list[Any], z: str, src: dict[str, Any], depth: int = 0) -> list[str]:
+        """New ids of the nodes `targets` lead to, going through links and junctions."""
+        out: list[str] = []
+        for t in targets:
+            t = str(t)
+            if t.startswith("@port:"):  # subflow output port (see subflow())
+                out.append(t[len("@port:") :])
+                continue
+            node = self.by_id.get(t)
+            if node is None or node.get("d"):
+                continue
+            if str(node.get("z")) != z:
+                self.report.add("warning", src, "a link to another flow tab cannot be represented: wire dropped")
+                continue
+            if node["type"] not in DISSOLVED:
+                out.append(self.nid(t))
+                continue
+            if depth > 50:
+                continue
+            if node["type"] == "junction":
+                out += self.resolve((node.get("wires") or [[]])[0], z, src, depth + 1)
+            elif node["type"] == "link out":
+                if node.get("mode") == "return":
+                    self.report.add("warning", node, "“link out” in return mode (link call) is not supported")
+                    continue
+                out += self.resolve(node.get("links") or [], z, src, depth + 1)
+            elif node["type"] == "link in":
+                out += self.resolve((node.get("wires") or [[]])[0], z, src, depth + 1)
+        return out
+
+    # ---- subflows
+
+    def subflow(self, sf: dict[str, Any]) -> dict[str, Any]:
+        sid = str(sf["id"])
+        extra: dict[str, dict[int, list[str]]] = {}
+        port_nodes = []
+        in_targets: list[str] = []
+        for i, port in enumerate(sf.get("in") or []):
+            in_id = self.nid(f"{sid}-in")
+            for w in port.get("wires") or []:
+                in_targets.append(str(w.get("id")))
+            port_nodes.append(
+                {"id": in_id, "type": "subflow-in", "x": _pos(port, 60)[0], "y": _pos(port)[1], "config": {}}
+            )
+            if i:
+                self.report.add("warning", sf, "only one subflow input is supported")
+        out_ids = []
+        for i, port in enumerate(sf.get("out") or []):
+            out_id = self.nid(f"{sid}-out{i + 1}")
+            out_ids.append(out_id)
+            port_nodes.append(
+                {"id": out_id, "type": "subflow-out", "x": _pos(port, 60)[0], "y": _pos(port)[1], "config": {"port": i + 1}}
+            )
+            for w in port.get("wires") or []:
+                src = str(w.get("id"))
+                if src == sid:  # the subflow's own input wired straight to this output
+                    in_targets.append(f"@port:{out_id}")
+                else:
+                    extra.setdefault(src, {}).setdefault(int(w.get("port", 0)), []).append(f"@port:{out_id}")
+        if sf.get("status"):
+            self.report.add("warning", sf, "the subflow status port is not supported")
+        nodes, edges = self.graph(sid, extra)
+        if sf.get("in"):
+            in_id = self.nid(f"{sid}-in")
+            for t in self.resolve(in_targets, sid, sf):
+                edges.append({"source": in_id, "output": 0, "target": t})
+        params = []
+        for e in sf.get("env") or []:
+            ptype = {"str": "str", "num": "num", "bool": "bool"}.get(e.get("type"), "str")
+            if e.get("type") not in ("str", "num", "bool"):
+                self.report.add("warning", sf, f"parameter {e.get('name')!r} of type {e.get('type')!r} imported as text")
+            default = _param_value(e.get("value", ""), ptype)
+            name = _param_name(e.get("name"))
+            params.append({"name": name, "label": str(e.get("name") or ""), "type": ptype, "default": default})
+        return {
+            "id": self.nid(sid),
+            "label": str(sf.get("name") or "Subflow")[:200],
+            "description": str(sf.get("info") or ""),
+            "icon": "boxes",
+            "params": params,
+            "nodes": port_nodes + nodes,
+            "edges": edges,
+        }
+
+    # ---- one node
+
+    def node(self, m: dict[str, Any]) -> dict[str, Any] | None:
+        t = str(m["type"])
+        name = "_subflow_instance" if t.startswith("subflow:") else HANDLERS.get(t)
+        try:
+            result = getattr(self, name)(m) if name else self._placeholder(m, f"no BlueNode equivalent for “{t}”")
+        except Exception as exc:  # noqa: BLE001 - odd settings must not abort the whole import
+            result = self._placeholder(m, f"could not convert ({type(exc).__name__}: {exc})")
+        if result is None:
+            return None
+        type_, config = result
+        if m.get("name"):
+            config = {"name": str(m["name"])[:200], **config}
+        return {
+            "id": self.nid(m["id"]),
+            "type": type_,
+            "x": _pos(m)[0],
+            "y": _pos(m)[1],
+            "config": config,
+        }
+
+    def _placeholder(self, m: dict[str, Any], why: str) -> tuple[str, dict[str, Any]]:
+        self.report.add("warning", m, f"{why}: replaced by a Function placeholder to rewrite")
+        settings = {k: v for k, v in m.items() if k not in ("id", "z", "x", "y", "wires", "g")}
+        code = "\n".join(
+            [
+                f"# Imported from Node-RED: a “{m['type']}” node, which BlueNode has no equivalent for.",
+                "# Until it is rewritten, it drops every message.",
+                "#",
+                _comment_block("Original settings:", json.dumps(settings, indent=2, ensure_ascii=False)),
+                "",
+                "",
+                "async def on_start():",
+                f'    node.status("yellow", {("to rewrite: " + m["type"])!r})',
+                "",
+                "",
+                "def on_message(msg, send):",
+                "    return None",
+                "",
+            ]
+        )
+        return "function", {"code": code, "outputs": max(1, len(m.get("wires") or []))}
+
+    def _python(self, m: dict[str, Any], header: str, body: list[str], imports: set[str], outputs: int) -> tuple[str, dict[str, Any]]:
+        outputs = min(outputs, MAX_FN_OUTPUTS)
+        lines = [f"# Imported from Node-RED: {header}"]
+        lines += [f"import {i}" for i in sorted(imports | {"operator"})]
+        lines += ["", "", _FN_PROLOGUE, "", "def on_message(msg, send):"] + [f"    {line}" if line else "" for line in body]
+        return "function", {"code": "\n".join(lines) + "\n", "outputs": max(1, outputs)}
+
+    # common
+
+    def _inject(self, m: dict[str, Any]) -> tuple[str, dict[str, Any]]:
+        props = {p.get("p"): p for p in m.get("props") or []}
+        payload = props.get("payload", {"v": m.get("payload", ""), "vt": m.get("payloadType", "date")})
+        value, vt = payload.get("v", m.get("payload", "")), payload.get("vt", m.get("payloadType", "str"))
+        if vt == "date":
+            text = "timestamp"
+        elif vt in ("num", "bool", "json"):
+            text = str(value)
+        elif vt == "str":
+            text = _json_text(str(value))
+        else:
+            text = "timestamp"
+            self.report.add("warning", m, f"payload of type {vt!r} is not supported: sends a timestamp instead")
+        extra = set(props) - {"payload", "topic"}
+        if extra:
+            self.report.add("warning", m, f"extra properties {sorted(extra)} are not supported")
+        cfg: dict[str, Any] = {"payload": text, "topic": str(m.get("topic") or props.get("topic", {}).get("v") or "")}
+        if m.get("crontab"):
+            cfg["repeat"] = "cron"
+            self.report.add("warning", m, f"cron schedule {m['crontab']!r} is not supported yet")
+        elif str(m.get("repeat") or "").strip():
+            cfg["repeat"] = "interval"
+            try:
+                every = float(m["repeat"])
+            except ValueError:
+                every = 60.0
+                self.report.add("warning", m, f"invalid repeat {m['repeat']!r}: every 60 s")
+            if every > 0 and math.isfinite(every):
+                cfg["interval"] = max(0.1, every)
+            else:  # Node-RED: 0 or less means no repeat
+                del cfg["repeat"]
+        if m.get("once"):
+            cfg["once"] = True
+        return "inject", cfg
+
+    def _debug(self, m: dict[str, Any]) -> tuple[str, dict[str, Any]]:
+        complete = str(m.get("complete", "payload"))
+        if complete == "true":
+            output = "msg"
+        elif m.get("targetType") == "jsonata":
+            output = "msg.payload"
+            self.report.add("warning", m, "JSONata output expression not supported: shows msg.payload")
+        else:
+            output = "msg." + _prop(complete)
+        return "debug", {"output": output, "active": m.get("active", True) is not False, "console": bool(m.get("console") in (True, "true"))}
+
+    def _comment(self, m: dict[str, Any]) -> tuple[str, dict[str, Any]]:
+        return "comment", {"text": str(m.get("info") or "")}
+
+    def _catch(self, m: dict[str, Any]) -> tuple[str, dict[str, Any]]:
+        return "catch", self._scope(m)
+
+    def _status(self, m: dict[str, Any]) -> tuple[str, dict[str, Any]]:
+        return "status", self._scope(m)
+
+    def _scope(self, m: dict[str, Any]) -> dict[str, Any]:
+        scope = m.get("scope")
+        if m.get("uncaught"):
+            self.report.add("warning", m, "“ignore errors handled by other Catch nodes” is not supported")
+        if isinstance(scope, list):
+            return {"scope": "selected nodes", "nodes": [self.nid(i) for i in scope if str(i) in self.by_id]}
+        if scope == "group":
+            self.report.add("warning", m, "group scope is not supported: watches all nodes")
+        return {}
+
+    def _subflow_instance(self, m: dict[str, Any]) -> tuple[str, dict[str, Any]]:
+        sid = m["type"][len("subflow:") :]
+        definition = self.by_id.get(sid, {})
+        names = {str(e.get("name")): e for e in definition.get("env") or []}
+        cfg: dict[str, Any] = {}
+        for e in m.get("env") or []:
+            if not e.get("name"):
+                continue
+            name = _param_name(e.get("name"))
+            ptype = (names.get(str(e.get("name"))) or e).get("type", "str")
+            ptype = ptype if ptype in ("num", "bool") else "str"
+            value: Any = _param_value(e.get("value", ""), ptype)
+            cfg[name] = value
+        return f"subflow:{self.nid(sid)}", cfg
+
+    # function
+
+    def _function(self, m: dict[str, Any]) -> tuple[str, dict[str, Any]]:
+        self.report.add("warning", m, "JavaScript function: port its code to Python (kept as a comment)")
+        parts = []
+        for key, title in (("initialize", "On start"), ("func", "On message"), ("finalize", "On stop")):
+            if str(m.get(key) or "").strip():
+                parts.append(_comment_block(f"{title} (JavaScript):", m[key]))
+        code = "\n".join(
+            [
+                "# Imported from Node-RED: port this JavaScript to Python, then remove the status line.",
+                "# Until then the node drops every message.",
+                "#",
+                "\n#\n".join(parts) or "# (no code)",
+                "",
+                "",
+                "async def on_start():",
+                '    node.status("yellow", "to port from JavaScript")',
+                "",
+                "",
+                "def on_message(msg, send):",
+                "    return None",
+                "",
+            ]
+        )
+        try:
+            outputs = max(1, int(m.get("outputs") or 1))
+        except (TypeError, ValueError):
+            outputs = 1
+        if outputs > MAX_FN_OUTPUTS:
+            self.report.add("warning", m, f"{outputs} outputs: BlueNode allows {MAX_FN_OUTPUTS}, the extra wires are dropped")
+            outputs = MAX_FN_OUTPUTS
+        return "function", {"code": code, "outputs": outputs}
+
+    def _template(self, m: dict[str, Any]) -> tuple[str, dict[str, Any]]:
+        text = str(m.get("template") or "")
+        if m.get("syntax", "mustache") == "mustache":
+            if re.search(r"\{\{[#^/!>]", text):
+                self.report.add("warning", m, "Mustache sections/partials need rewriting as Jinja2 ({% for %}, {% if %})")
+            text = re.sub(r"\{\{\{\s*([^}]+?)\s*\}\}\}", r"{{ \1 }}", text)
+            text = re.sub(r"\{\{\s*([^#^/!>{][^}]*?)\s*\}\}", r"{{ \1 }}", text)
+            text = re.sub(r"\{\{ msg\.", "{{ ", text)
+        if str(m.get("field") or "payload") != "payload" or m.get("fieldType", "msg") != "msg":
+            self.report.add("warning", m, f"output property {m.get('field')!r} not supported: sets payload")
+        fmt = {"json": "json", "yaml": "yaml"}.get(str(m.get("output")), "text")
+        return "template", {"template": text, "format": fmt}
+
+    # logic
+
+    def _switch(self, m: dict[str, Any]) -> tuple[str, dict[str, Any]]:
+        rules = list(m.get("rules") or [])
+        ptype = m.get("propertyType", "msg")
+        simple_ops = {"gt": ">", "gte": ">=", "lt": "<", "lte": "<=", "eq": "==", "neq": "!=", "cont": "contains", "regex": "regex"}
+        if ptype == "msg" and 1 <= len(rules) <= 2 and rules[0].get("t") in simple_ops and (len(rules) == 1 or rules[1].get("t") == "else"):
+            r = rules[0]
+            ok = (r["t"] in ("cont", "regex") and r.get("vt", "str") in ("str", "re")) or (
+                r["t"] not in ("cont", "regex") and r.get("vt") == "num" and _is_number(r.get("v"))
+            )
+            if ok and not r.get("case"):
+                return "switch", {"property": "msg." + _prop(m.get("property")), "operator": simple_ops[r["t"]], "value": str(r.get("v", "")), "otherwise": len(rules) == 2}
+        return self._switch_python(m, rules, ptype)
+
+    def _switch_python(self, m: dict[str, Any], rules: list[dict[str, Any]], ptype: str) -> tuple[str, dict[str, Any]]:
+        imports: set[str] = {"copy"}
+        if len(rules) > MAX_FN_OUTPUTS:
+            self.report.add("warning", m, f"{len(rules)} rules: only the first {MAX_FN_OUTPUTS} are converted (BlueNode allows {MAX_FN_OUTPUTS} outputs)")
+            rules = rules[:MAX_FN_OUTPUTS]
+        prop = str(m.get("property") or "payload")
+        get = {"msg": f"_get(msg, {_prop(prop)!r})", "flow": f"flow.get({prop!r})", "global": f"global_.get({prop!r})"}.get(ptype)
+        if get is None:
+            get, more = _typed(prop, ptype, self.report, m)
+            imports |= more
+        checkall = str(m.get("checkall", "true")) == "true"
+        body = [f"value = {get}", f"out = [None] * {len(rules)}", "matched = False", ""]
+        for i, r in enumerate(rules):
+            cond, more = self._condition(m, r)
+            imports |= more
+            body.append(f"# rule {i + 1}: {r.get('t')} {r.get('v', '')!r}"[:100].replace("\n", " ").replace("\r", " "))
+            body.append(f"if {cond}:" if r.get("t") != "else" else "if not matched:")
+            body.append("    out[%d] = copy.deepcopy(msg) if matched else msg" % i)
+            body.append("    matched = True")
+            if not checkall:
+                body.append("    return out")
+        body.append("return out")
+        header = f"a Switch node with {len(rules)} rules, converted to Python"
+        self.report.add("info", m, "Switch with several rules converted to a Function node (Python)")
+        return self._python(m, header, body, imports, len(rules))
+
+    def _condition(self, m: dict[str, Any], r: dict[str, Any]) -> tuple[str, set[str]]:
+        t = r.get("t")
+        ops = {"eq": "==", "neq": "!=", "lt": "<", "lte": "<=", "gt": ">", "gte": ">="}
+        if t in ops:
+            v, imp = _typed(r.get("v"), r.get("vt"), self.report, m)
+            return f"_test(value, {ops[t]!r}, {v})", imp
+        if t == "btwn":
+            lo, i1 = _typed(r.get("v"), r.get("vt"), self.report, m)
+            hi, i2 = _typed(r.get("v2"), r.get("v2t"), self.report, m)
+            return f"_test(value, '>=', {lo}) and _test(value, '<=', {hi})", i1 | i2
+        if t == "cont":
+            v, imp = _typed(r.get("v"), r.get("vt"), self.report, m)
+            return f"isinstance(value, str) and str({v}) in value", imp
+        if t == "regex":
+            flags = ", re.IGNORECASE" if r.get("case") else ""
+            return f"isinstance(value, str) and re.search({str(r.get('v', ''))!r}, value{flags}) is not None", {"re"}
+        simple = {
+            "true": "value is True",
+            "false": "value is False",
+            "null": "value is None",
+            "nnull": "value is not None",
+            "empty": "value in ('', [], {})",
+            "nempty": "isinstance(value, (str, list, dict)) and len(value) > 0",
+        }
+        if t in simple:
+            return simple[t], set()
+        if t == "istype":
+            py = {"string": "str", "number": "(int, float)", "boolean": "bool", "array": "list", "object": "dict", "null": "type(None)", "buffer": "bytes", "json": "str"}
+            return f"isinstance(value, {py.get(str(r.get('v')), 'object')})", set()
+        if t == "hask":
+            v, imp = _typed(r.get("v"), r.get("vt"), self.report, m)
+            return f"isinstance(value, dict) and {v} in value", imp
+        if t == "else":
+            return "not matched", set()
+        self.report.add("warning", m, f"switch rule {t!r} not supported: never matches")
+        return f"False  # TODO: Node-RED rule {t!r}", set()
+
+    def _change(self, m: dict[str, Any]) -> tuple[str, dict[str, Any]]:
+        rules = list(m.get("rules") or [])
+        if not rules and m.get("action"):  # very old format
+            rules = [{"t": m.get("action"), "p": m.get("property"), "to": m.get("to"), "from": m.get("from")}]
+        if len(rules) == 1 and rules[0].get("pt", "msg") == "msg":
+            r = rules[0]
+            prop = "msg." + _prop(r.get("p"))
+            if r["t"] == "delete":
+                return "change", {"action": "delete", "property": prop}
+            if r["t"] == "move" and r.get("tot", "msg") == "msg":
+                return "change", {"action": "move", "property": prop, "to": "msg." + _prop(r.get("to"))}
+            if r["t"] == "set" and r.get("tot", "str") in ("str", "num", "bool", "json"):
+                to = r.get("to", "")
+                return "change", {"action": "set", "property": prop, "to": _json_text(str(to)) if r.get("tot", "str") == "str" else str(to)}
+            if r["t"] == "change" and r.get("fromt", "str") == "str" and r.get("tot", "str") == "str":
+                return "change", {"action": "change", "property": prop, "search": str(r.get("from", "")), "to": str(r.get("to", ""))}
+        imports: set[str] = set()
+        body: list[str] = []
+        for r in rules:
+            t, pt, p = r.get("t"), r.get("pt", "msg"), str(r.get("p") or "payload")
+            target = {"msg": ("_get(msg, %r)" % _prop(p)), "flow": f"flow.get({p!r})", "global": f"global_.get({p!r})"}.get(pt, "None")
+
+            def assign(expr: str, pt: str = pt, p: str = p) -> str:
+                if pt == "flow":
+                    return f"flow.set({p!r}, {expr})"
+                if pt == "global":
+                    return f"global_.set({p!r}, {expr})"
+                return f"_set(msg, {_prop(p)!r}, {expr})"
+
+            body.append(f"# {t} {pt}.{p}")
+            if t == "set":
+                v, imp = _typed(r.get("to"), r.get("tot"), self.report, m)
+                imports |= imp
+                body.append(assign(v))
+            elif t == "delete":
+                body.append(
+                    {"flow": f"flow.delete({p!r})", "global": f"global_.delete({p!r})"}.get(pt, f"_delete(msg, {_prop(p)!r})")
+                )
+            elif t == "move":
+                body.append(f"_moved = {target}")
+                body.append({"flow": f"flow.delete({p!r})", "global": f"global_.delete({p!r})"}.get(pt, f"_delete(msg, {_prop(p)!r})"))
+                tot, to = r.get("tot", "msg"), str(r.get("to") or "payload")
+                body.append(assign("_moved", tot, to))
+            elif t == "change":
+                frm, i1 = _typed(r.get("from"), r.get("fromt"), self.report, m)
+                to, i2 = _typed(r.get("to"), r.get("tot"), self.report, m)
+                imports |= i1 | i2
+                body.append(f"_current = {target}")
+                if r.get("fromt") == "re":
+                    imports.add("re")
+                    body.append("if isinstance(_current, str):")
+                    body.append(f"    {assign(f're.sub({frm}, str({to}), _current)')}")
+                else:
+                    body.append(f"if isinstance(_current, str) and isinstance({frm}, str):")
+                    body.append(f"    {assign(f'_current.replace({frm}, str({to}))')}")
+                    body.append(f"elif _current == {frm}:")
+                    body.append(f"    {assign(to)}")
+            else:
+                self.report.add("warning", m, f"change rule {t!r} not supported")
+                body.append(f"# TODO: Node-RED rule {t!r} not converted")
+        body.append("return msg")
+        self.report.add("info", m, "Change node converted to a Function node (Python)")
+        return self._python(m, f"a Change node with {len(rules)} rule(s), converted to Python", body, imports, 1)
+
+    def _range(self, m: dict[str, Any]) -> tuple[str, dict[str, Any]]:
+        def f(key: str, default: float) -> float:
+            try:
+                value = float(m.get(key, default))
+                if math.isfinite(value):
+                    return value
+            except (TypeError, ValueError):
+                pass
+            self.report.add("warning", m, f"invalid {key} {m.get(key)!r}: {default} instead")
+            return default
+
+        if m.get("action") == "roll":
+            self.report.add("warning", m, "“wrap” mode not supported: clamps instead")
+        if str(m.get("property") or "payload") != "payload":
+            self.report.add("warning", m, f"property {m.get('property')!r} not supported: uses payload")
+        return "range", {
+            "from_min": f("minin", 0), "from_max": f("maxin", 1023), "to_min": f("minout", 0), "to_max": f("maxout", 100),
+            "clamp": m.get("action") in ("clamp", "roll"), "round": bool(m.get("round")),
+        }  # fmt: skip
+
+    def _delay(self, m: dict[str, Any]) -> tuple[str, dict[str, Any]]:
+        pause = m.get("pauseType", "delay")
+        if pause == "rate":
+            rate = float(m.get("rate") or 1)
+            per = _units(m.get("nbRateUnits") or 1, (m.get("rateUnits") or "second") + "s")
+            if m.get("drop"):
+                self.report.add("info", m, "rate limit drops intermediate messages")
+            return "delay", {"mode": "rate limit", "seconds": max(0.001, per / max(rate, 1e-9))}
+        if pause != "delay":
+            self.report.add("warning", m, f"delay mode {pause!r} not supported: fixed delay instead")
+        return "delay", {"mode": "delay", "seconds": max(0.0, _units(m.get("timeout", 1), m.get("timeoutUnits")))}
+
+    def _trigger(self, m: dict[str, Any]) -> tuple[str, dict[str, Any]]:
+        def val(v: Any, vt: str | None) -> str:
+            if vt in ("str", None):
+                return _json_text(str(v))
+            if vt in ("num", "bool", "json"):
+                return str(v)
+            self.report.add("warning", m, f"trigger value of type {vt!r} not supported")
+            return str(v)
+
+        if m.get("extend") or m.get("reset") or m.get("bytopic") == "topic":
+            self.report.add("warning", m, "extend / reset / per-topic options are not supported")
+        unit = {"ms": 0.001, "s": 1, "min": 60, "hr": 3600}.get(str(m.get("units") or "s"), 1)
+        try:
+            after = float(m.get("duration", 5)) * unit
+        except (TypeError, ValueError):
+            after = 5.0
+        if after <= 0:
+            self.report.add("warning", m, "“wait to be reset” / zero duration not supported: 5 s instead")
+            after = 5.0
+        return "trigger", {"first": val(m.get("op1", "1"), m.get("op1type")), "then": val(m.get("op2", "0"), m.get("op2type")), "after": after}
+
+    def _rbe(self, m: dict[str, Any]) -> tuple[str, dict[str, Any]]:
+        func = m.get("func", "rbe")
+        if func in ("rbe", "rbei"):
+            return "filter", {"mode": "on change"}
+        gap = str(m.get("gap") or "0")
+        if "%" in gap or func == "narrowband" or func == "narrowbandEq":
+            self.report.add("warning", m, f"filter mode {func!r} / gap {gap!r} approximated by a deadband")
+        try:
+            band = float(gap.rstrip("%"))
+        except ValueError:
+            band = 0.5
+        return "filter", {"mode": "deadband", "band": band}
+
+    def _json(self, m: dict[str, Any]) -> tuple[str, dict[str, Any]]:
+        prop = _prop(m.get("property"))
+        action = m.get("action") or ""
+        body = [f"value = _get(msg, {prop!r})"]
+        if action == "obj":
+            body += ["if isinstance(value, (str, bytes)):", f"    _set(msg, {prop!r}, json.loads(value))"]
+        elif action == "str":
+            body += ["if not isinstance(value, str):", f"    _set(msg, {prop!r}, json.dumps(value))"]
+        else:
+            body += [
+                "if isinstance(value, (str, bytes)):",
+                f"    _set(msg, {prop!r}, json.loads(value))",
+                "else:",
+                f"    _set(msg, {prop!r}, json.dumps(value))",
+            ]
+        body.append("return msg")
+        return self._python(m, "a JSON node, converted to Python", body, {"json"}, 1)
+
+    # network
+
+    def _broker(self, m: dict[str, Any]) -> str:
+        b = self.by_id.get(str(m.get("broker")))
+        if b is None:
+            self.report.add("warning", m, "broker configuration not found in the export: localhost:1883")
+            b = {}
+        host = str(b.get("broker") or "localhost").removeprefix("mqtt://").removeprefix("mqtts://")
+        if b.get("usetls"):
+            self.report.add("warning", m, "TLS broker connections are not supported yet")
+        if b.get("credentials") or b.get("user"):
+            self.report.add("warning", m, "broker username/password are not imported")
+        return f"{host}:{b.get('port') or 1883}" if ":" not in host else host
+
+    def _mqtt_in(self, m: dict[str, Any]) -> tuple[str, dict[str, Any]]:
+        out = {"auto": "auto", "auto-detect": "auto", "utf8": "string", "json": "json", "buffer": "bytes", "base64": "string"}.get(
+            m.get("datatype", "auto"), "auto"
+        )
+        if m.get("inputs"):
+            self.report.add("warning", m, "dynamic subscription is not supported")
+        return "mqtt-in", {"broker": self._broker(m), "topic": str(m.get("topic") or "#"), "qos": int(m.get("qos") or 0), "output": out}
+
+    def _mqtt_out(self, m: dict[str, Any]) -> tuple[str, dict[str, Any]]:
+        return "mqtt-out", {"broker": self._broker(m), "topic": str(m.get("topic") or ""), "qos": int(m.get("qos") or 0), "retain": str(m.get("retain")).lower() == "true"}
+
+    def _http_in(self, m: dict[str, Any]) -> tuple[str, dict[str, Any]]:
+        method = str(m.get("method") or "get").upper()
+        if method not in ("GET", "POST", "PUT", "DELETE"):
+            self.report.add("warning", m, f"method {method} not supported: GET instead")
+            method = "GET"
+        url = "/" + str(m.get("url") or "/hook").lstrip("/")
+        if url.startswith("/api/"):
+            self.report.add("warning", m, "/api/ is reserved by BlueNode: URL moved under /hooks")
+            url = "/hooks" + url
+        return "http-in", {"method": method, "url": url}
+
+    def _http_response(self, m: dict[str, Any]) -> tuple[str, dict[str, Any]]:
+        try:
+            status = int(m.get("statusCode") or 200)
+        except ValueError:
+            status = 200
+        return "http-response", {"status": status}
+
+    def _http_request(self, m: dict[str, Any]) -> tuple[str, dict[str, Any]]:
+        method = str(m.get("method") or "GET").upper()
+        if method not in ("GET", "POST", "PUT", "DELETE"):
+            self.report.add("warning", m, f"method {method!r} not supported (use msg.method): GET instead")
+            method = "GET"
+        parse = {"obj": "json", "txt": "text", "bin": "bytes"}.get(m.get("ret", "txt"), "text")
+        return "http-request", {"method": method, "url": str(m.get("url") or ""), "parse": parse}
+
+    def _websocket(self, m: dict[str, Any]) -> tuple[str, dict[str, Any]]:
+        server = self.by_id.get(str(m.get("server") or ""))
+        client = self.by_id.get(str(m.get("client") or ""))
+        self.report.add("info", m, "Node-RED WebSocket in/out are a single node in BlueNode: check the wiring")
+        if server:
+            return "websocket", {"mode": "server", "url": "/" + str(server.get("path") or "/ws").lstrip("/")}
+        return "websocket", {"mode": "client", "url": str((client or {}).get("path") or "ws://localhost:8080")}
+
+    # dashboard
+
+    def _page(self, m: dict[str, Any]) -> str:
+        group = self.by_id.get(str(m.get("group")), {})
+        tab = self.by_id.get(str(group.get("tab")), {})
+        return str(tab.get("name") or group.get("name") or "Home")[:60]
+
+    def _ui_label(self, m: dict[str, Any], default: str) -> str:
+        text = str(m.get("label") or m.get("title") or m.get("name") or default)
+        return re.sub(r"\{\{\s*msg\.(\w+)\s*\}\}", r"{{ \1 }}", text)
+
+    def _ui_gauge(self, m: dict[str, Any]) -> tuple[str, dict[str, Any]]:
+        # Node-RED gauge: `title` is the label, `label` the unit
+        label = str(m.get("title") or m.get("name") or "Gauge")
+        return "ui-gauge", {"group": self._page(m), "label": label, "unit": str(m.get("label") or ""), "min": float(m.get("min") or 0), "max": float(m.get("max") or 100)}
+
+    def _ui_chart(self, m: dict[str, Any]) -> tuple[str, dict[str, Any]]:
+        kind = {"line": "line", "bar": "bar", "horizontalBar": "bar"}.get(m.get("chartType", "line"), "line")
+        return "ui-chart", {"group": self._page(m), "label": self._ui_label(m, "Chart"), "kind": kind}
+
+    def _ui_switch(self, m: dict[str, Any]) -> tuple[str, dict[str, Any]]:
+        def val(v: Any, vt: Any) -> str:
+            if vt in ("bool", "num", "json"):
+                return json.dumps(v) if not isinstance(v, str) else v.strip()
+            return _json_text(str(v))
+
+        return "ui-switch", {
+            "group": self._page(m), "label": self._ui_label(m, "Switch"),
+            "on": val(m.get("onvalue", True), m.get("onvalueType", "bool")),
+            "off": val(m.get("offvalue", False), m.get("offvalueType", "bool")),
+        }  # fmt: skip
+
+    def _ui_slider(self, m: dict[str, Any]) -> tuple[str, dict[str, Any]]:
+        return "ui-slider", {"group": self._page(m), "label": self._ui_label(m, "Slider"), "min": float(m.get("min") or 0), "max": float(m.get("max") or 100), "step": float(m.get("step") or 1)}
+
+    def _ui_button(self, m: dict[str, Any]) -> tuple[str, dict[str, Any]]:
+        cfg = {"group": self._page(m), "label": self._ui_label(m, "Button"), "payload": _json_text(str(m.get("payload", "")))}
+        if m.get("bgcolor"):
+            cfg["color"] = str(m["bgcolor"])
+        return "ui-button", cfg
+
+    def _ui_text(self, m: dict[str, Any]) -> tuple[str, dict[str, Any]]:
+        fmt = str(m.get("format") or "{{msg.payload}}")
+        return "ui-text", {"group": self._page(m), "label": self._ui_label(m, "Text"), "format": re.sub(r"\{\{\s*msg\.(\w+)\s*\}\}", r"{{ \1 }}", fmt)}
+
+    def _ui_toast(self, m: dict[str, Any]) -> tuple[str, dict[str, Any]]:
+        return "ui-notification", {"duration": float(m.get("displayTime") or 3)}
+
+    # storage
+
+    def _file(self, m: dict[str, Any]) -> tuple[str, dict[str, Any]]:
+        mode = {"true": "overwrite", "delete": "delete"}.get(str(m.get("overwriteFile")), "append")
+        return "file-out", {"path": str(m.get("filename") or "/data/out.txt"), "mode": mode, "newline": m.get("appendNewline", True) is not False}
+
+    def _file_in(self, m: dict[str, Any]) -> tuple[str, dict[str, Any]]:
+        mode = {"utf8": "text", "lines": "lines", "": "bytes", "stream": "bytes"}.get(str(m.get("format", "utf8")), "text")
+        return "file-in", {"path": str(m.get("filename") or "/data/in.txt"), "mode": mode}
+
+
+HANDLERS = {
+    "inject": "_inject", "debug": "_debug", "comment": "_comment", "catch": "_catch", "status": "_status",
+    "function": "_function", "template": "_template", "switch": "_switch", "change": "_change",
+    "range": "_range", "delay": "_delay", "trigger": "_trigger", "rbe": "_rbe", "filter": "_rbe", "json": "_json",
+    "mqtt in": "_mqtt_in", "mqtt out": "_mqtt_out", "http in": "_http_in", "http response": "_http_response",
+    "http request": "_http_request", "websocket in": "_websocket", "websocket out": "_websocket",
+    "ui_gauge": "_ui_gauge", "ui_chart": "_ui_chart", "ui_switch": "_ui_switch", "ui_slider": "_ui_slider",
+    "ui_button": "_ui_button", "ui_text": "_ui_text", "ui_toast": "_ui_toast", "file": "_file", "file in": "_file_in",
+}  # fmt: skip
+
+
+def convert(data: Any, taken: set[str] | None = None) -> dict[str, Any]:
+    """Convert a Node-RED export (a list of nodes, or {"flows": [...]}) to BlueNode tabs + subflows."""
+    if isinstance(data, dict):
+        data = data.get("flows", data.get("nodes", []))
+    if not isinstance(data, list):
+        raise ValueError("not a Node-RED export: expected a JSON array of nodes")
+    if not any(isinstance(i, dict) and i.get("type") for i in data):
+        raise ValueError("not a Node-RED export: no node found")
+    conv = Converter(data, taken)
+    # a selection exported without its tab (nodes with z but no tab) still imports, as a new tab
+    tab_ids = {str(i["id"]) for i in conv.items if i["type"] == "tab"}
+    sub_ids = {str(i["id"]) for i in conv.items if i["type"] == "subflow"}
+    loose = {str(i.get("z")) for i in conv.items if i.get("z") and str(i.get("z")) not in tab_ids | sub_ids}
+    for z in sorted(loose):
+        conv.items.append({"id": z, "type": "tab", "label": "Imported"})
+        conv.by_id[z] = conv.items[-1]
+    no_z = [i for i in conv.items if not i.get("z") and i["type"] not in CONFIG_TYPES | {"tab", "subflow"}]
+    if no_z and not tab_ids:
+        z = "imported"
+        conv.items.append({"id": z, "type": "tab", "label": "Imported"})
+        for i in no_z:
+            i["z"] = z
+    return conv.run()

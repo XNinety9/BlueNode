@@ -68,6 +68,24 @@ subflow; changes apply to every instance.
 - Saved as `subflows/<id>.yaml` in the project. At deploy, instances are expanded into their inner
   nodes (ids `<instance>~<node>`), so subflows cost nothing at run time.
 
+## Importing from Node-RED
+
+In Node-RED, **Menu → Export → JSON**; in BlueNode, the import button next to the flow tabs (or
+**Ctrl+K → Import Node-RED flows…**): paste or pick the file, read the report, add to the project,
+then Deploy.
+
+- Core nodes (inject, debug, switch, change, range, delay, trigger, filter, template, MQTT, HTTP,
+  WebSocket, file, catch/status, dashboard widgets) become their BlueNode equivalent.
+- Switch / Change nodes with several rules become a Function node with readable Python code
+  implementing the same rules.
+- **Function nodes keep their JavaScript as a comment**: port it to Python. Until then they drop
+  messages and show a yellow status.
+- Link and junction nodes disappear: their wires are connected directly (links *between* tabs
+  cannot be represented and are reported).
+- Node-RED subflows become BlueNode subflows (ports, parameters, instances).
+- Anything without an equivalent becomes a placeholder Function node keeping its original settings
+  as a comment. Every approximation is listed in the report.
+
 ## Writing a node
 
 ### In the app: the Node Studio

@@ -192,17 +192,18 @@ Une troisième vue, à côté de Flows et Dashboard, pour écrire, voir et teste
 
 ## 12. Hors périmètre de la v1
 
-- Import de flows Node-RED (`flows.json`). Les nœuds function en JS ne sont pas convertibles automatiquement.
+- Import de flows Node-RED (`flows.json`) — finalement livré en v1.1 (voir section 15). Les nœuds
+  function en JS ne sont pas convertibles automatiquement.
 - Authentification.
-- Sous-flows (prévus en v1.1).
+- Sous-flows — livrés en v1.1.
 - Édition collaborative (non prévue).
 
 ## 13. Feuille de route
 
 - **v0** : prototype cliquable de l'UI (éditeur et dashboard) pour valider le design.
 - **v1** : runtime, éditeur, dashboard, contexte, nœuds de base, plugins pip.
-- **v1.1** : sous-flows.
-- **Plus tard** : authentification, i18n, import Node-RED, licence et ouverture du dépôt.
+- **v1.1** : sous-flows, import Node-RED, CI (livrés).
+- **Plus tard** : authentification, i18n, licence et ouverture du dépôt.
 
 ## 14. Organisation du développement
 
@@ -253,3 +254,11 @@ Décisions prises pendant le développement du runtime :
   l'intérieur d'un sous-flow ne sont pas affichés sur le dashboard.
 - **CI** : GitHub Actions — tests backend, vérification et build du frontend, image Docker
   multi-arch (amd64 + arm64) publiée sur ghcr.io depuis `main`, fuzzing approfondi chaque nuit.
+- **Import Node-RED** : `POST /api/import/node-red` convertit un export (rien n'est déployé ;
+  l'éditeur ajoute les onglets et sous-flows, l'utilisateur relit le rapport puis déploie). Nœuds
+  du cœur → équivalents BlueNode ; Switch/Change à plusieurs règles → nœud function en Python
+  généré ; nœuds function JS → code d'origine en commentaire, à porter (le nœud ignore les messages
+  en attendant) ; link/junction dissous en fils directs (pas entre onglets) ; sous-flows Node-RED →
+  sous-flows BlueNode ; le reste → nœud function « à réécrire » conservant ses réglages. Les
+  positions sont étirées (nœuds Node-RED plus petits) et les ids assainis, sans collision avec ceux
+  du projet.

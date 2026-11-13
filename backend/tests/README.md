@@ -45,6 +45,9 @@ nasty inputs and checks invariants that hold for **every** node and endpoint:
   dict on an existing output and strict JSON once sanitized; nothing is sent after `stop()`.
 - `test_fuzz_api.py` — random bodies (NaN/Infinity included), ids and paths: the server never
   answers 500 and never writes outside the project folder.
+- `test_fuzz_nodered.py` — random Node-RED exports (every handled type, absurd settings, broken
+  references, duplicate ids): the import either refuses with a clear `ValueError` or returns
+  flows the API accepts as is, never reusing the editor's ids.
 - `test_fuzz_subflows.py` — random nested subflow graphs (self-containing ones, port loops…):
   expansion always yields unique ids, wires to existing nodes only, no port or instance left.
 

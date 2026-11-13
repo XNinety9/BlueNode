@@ -25,6 +25,7 @@ from .project import ID_PATTERN, Project
 from .registry import Registry, default_registry
 from .runtime import FlowDef, NodeDef, Runtime
 from .watchdog import LoopWatchdog
+from .importers.nodered import convert as convert_node_red
 from .subflows import SubflowDef, SubflowParam, check_param, find_cycle, sync_types
 from .studio import templates as studio_templates
 from .studio.service import Studio, StudioError
@@ -146,6 +147,11 @@ class WidgetInput(BaseModel):
 
 class StudioCode(BaseModel):
     code: str
+
+
+class NodeRedImport(BaseModel):
+    flows: Any  # the Node-RED export, as pasted
+    taken: list[str] = Field(default_factory=list, max_length=100000)  # ids already in the editor
 
 
 class StudioRun(BaseModel):
@@ -319,6 +325,17 @@ def create_app(project_dir: Path, ui_dir: Path | None = None, registry: Registry
         res = await runtime.deploy(flows, subflows)
         await asyncio.to_thread(project.save_flows, flows, subflows)
         return {"rev": runtime.rev, "started": res.started, "stopped": res.stopped, "errors": res.errors}
+
+    @app.post("/api/import/node-red")
+    async def import_node_red(body: NodeRedImport) -> dict[str, Any]:
+        """Convert a Node-RED export; the editor adds the result to the project (nothing is deployed)."""
+        try:
+            result = convert_node_red(body.flows, set(body.taken))
+            # what we return must be deployable as is
+            ApiFlows.model_validate({"tabs": result["tabs"], "subflows": result["subflows"]})
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        return result
 
     @app.get("/api/dashboard")
     async def get_dashboard() -> dict[str, Any]:

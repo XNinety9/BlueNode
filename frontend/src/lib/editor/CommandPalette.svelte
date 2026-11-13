@@ -15,6 +15,7 @@
     Undo2,
     Redo2,
     Boxes,
+    FileUp,
   } from '@lucide/svelte';
   import { allTypes, typeOf } from '../catalog.svelte';
   import { flows } from '../stores/flows.svelte';
@@ -49,6 +50,16 @@
     { id: 'fit', group: 'Actions', label: 'Fit view', icon: Maximize, run: inEditor(() => canvas.fitView()) },
     { id: 'layout', group: 'Actions', label: 'Auto-arrange current flow', icon: Wand2, run: inEditor(() => canvas.autoLayout()) },
     { id: 'newflow', group: 'Actions', label: 'New flow tab', icon: Plus, run: inEditor(() => flows.addTab()) },
+    {
+      id: 'import-nodered',
+      group: 'Actions',
+      label: 'Import Node-RED flows…',
+      icon: FileUp,
+      run: () => {
+        ui.setView('editor');
+        ui.importOpen = true;
+      },
+    },
     {
       id: 'newsubflow',
       group: 'Actions',

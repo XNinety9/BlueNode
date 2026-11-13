@@ -170,6 +170,14 @@ function toApi(tab: FlowTab): ApiTab {
   };
 }
 
+/** What POST /api/import/node-red returns. */
+export interface ImportResult {
+  tabs: ApiTab[];
+  subflows: ApiSubflow[];
+  report: { level: 'info' | 'warning'; node: string; type: string; message: string }[];
+  stats: { tabs: number; subflows: number; nodes: number; warnings: number };
+}
+
 const outputOf = (e: BNEdge) => Number(String(e.sourceHandle ?? 'out-0').replace('out-', '')) || 0;
 
 const edge = (source: string, output: number, target: string): BNEdge => ({
@@ -248,6 +256,26 @@ class FlowStore {
   /** The flow tab or subflow holding a node. */
   tabOf(nodeId: string): FlowTab | undefined {
     return [...this.tabs, ...this.subflows].find((t) => t.nodes.some((n) => n.id === nodeId));
+  }
+
+  /** Every tab, subflow and node id in the editor (an import must not reuse them). */
+  allIds(): string[] {
+    const graphs = [...this.tabs, ...this.subflows];
+    return [...graphs.map((t) => t.id), ...graphs.flatMap((t) => t.nodes.map((n) => n.id))];
+  }
+
+  /** Add converted flows (Node-RED import) as new tabs and subflows — not deployed yet. */
+  importConverted(r: ImportResult) {
+    // subflows first: their node types must exist when the tabs' instances are created
+    const subs = r.subflows.map((s) => fromApi(s, 'subflow'));
+    this.subflows = [...this.subflows, ...subs];
+    const tabs = r.tabs.map((t) => fromApi(t));
+    this.tabs = [...this.tabs, ...tabs];
+    for (const g of [...subs, ...tabs]) for (const n of g.nodes) this.changed.add(n.id);
+    if (tabs.length) this.activeId = tabs[0].id;
+    else if (subs.length) this.openSubflow(subs[0].id);
+    this.selectedId = null;
+    this.structureDirty = true;
   }
 
   // ------------------------------------------------------------ subflows

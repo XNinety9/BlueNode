@@ -1,0 +1,982 @@
+"""Tests for the Node-RED importer (`bluenode.importers.nodered`) and `POST /api/import/node-red`.
+
+Covered:
+- the realistic export `fixtures/home.json`, end to end (tabs, subflow, links, junctions, disabled
+  tab and nodes, deployability through `ApiFlows`);
+- ids: sanitizing, uniqueness, the editor's `taken` ids;
+- one group of tests per handler, with minimal inline Node-RED nodes; every converted config must
+  pass the schema of its BlueNode node class, and every generated Python function must compile;
+- generated Python run for real: a multi-rule switch and a multi-rule change in a `Runtime`, a JSON
+  node by direct execution;
+- subflow conversion: ports, wires through ports, parameters, instance overrides;
+- robustness: refusals of non-exports, selections without their tab, garbage settings;
+- the HTTP endpoint.
+
+Regressions: the "known bugs" section holds the cases found while writing these tests (all fixed).
+"""
+
+import asyncio
+import json
+from pathlib import Path
+from typing import Any
+
+import pytest
+from fastapi.testclient import TestClient
+
+from bluenode.importers.nodered import HANDLERS, convert
+from bluenode.registry import default_registry
+from bluenode.runtime import FlowDef, NodeDef, Runtime
+from bluenode.server import ApiFlows, create_app
+
+FIXTURE = Path(__file__).parent / "fixtures" / "home.json"
+REGISTRY = default_registry()
+TAB = {"id": "t1", "type": "tab", "label": "Test"}
+DASHBOARD = [
+    {"id": "page", "type": "ui_tab", "name": "Living room"},
+    {"id": "group", "type": "ui_group", "name": "Climate", "tab": "page"},
+]
+
+
+# ------------------------------------------------------------------ helpers
+
+
+def fixture() -> list[dict[str, Any]]:
+    return json.loads(FIXTURE.read_text(encoding="utf-8"))
+
+
+def N(type_: str, id_: str = "n1", **fields: Any) -> dict[str, Any]:
+    """A Node-RED node in the test tab (`t1`), wired to nothing unless `wires` is given."""
+    return {"id": id_, "type": type_, "z": "t1", "x": 100, "y": 50, "wires": [[]], **fields}
+
+
+def convert_nodes(*nodes: dict[str, Any], taken: set[str] | None = None) -> dict[str, Any]:
+    return convert([TAB, *nodes], taken)
+
+
+def tab_of(result: dict[str, Any], label: str) -> dict[str, Any]:
+    [found] = [t for t in result["tabs"] if t["label"] == label]
+    return found
+
+
+def warnings(result: dict[str, Any]) -> list[str]:
+    return [i["message"] for i in result["report"] if i["level"] == "warning"]
+
+
+def targets(tab: dict[str, Any], source: str, output: int = 0) -> list[str]:
+    return sorted(e["target"] for e in tab["edges"] if e["source"] == source and e["output"] == output)
+
+
+def valid(node: dict[str, Any]) -> None:
+    """The converted node passes what BlueNode checks at deploy: the schema of its class, Python syntax."""
+    if node["type"].startswith("subflow:"):  # instances are checked through their definition
+        return
+    cls = REGISTRY.get(node["type"])
+    assert cls is not None, f"unknown BlueNode type {node['type']!r}"
+    cls.Config.model_validate(node["config"])
+    if node["type"] == "function":
+        compile(node["config"]["code"], "converted", "exec")
+
+
+def one(n: dict[str, Any], *others: dict[str, Any]) -> dict[str, Any]:
+    """The converted node of one Node-RED node in the test tab; `others` are configuration nodes it refers to."""
+    [converted] = convert_nodes(*others, n)["tabs"][0]["nodes"]
+    valid(converted)
+    return converted
+
+
+def switch(rules: list[dict[str, Any]], **fields: Any) -> dict[str, Any]:
+    return N("switch", property="payload", propertyType="msg", rules=rules, **fields)
+
+
+def call(node: dict[str, Any], msg: dict[str, Any]) -> Any:
+    """Run a converted Function node's code on one message, without a runtime."""
+    ns: dict[str, Any] = {}
+    exec(compile(node["config"]["code"], "converted", "exec"), ns)  # noqa: S102 - the code under test
+    return ns["on_message"](msg, lambda *args: None)
+
+
+async def deployed(conv: dict[str, Any], outputs: int, feed: tuple[Any, ...] = ()) -> Runtime:
+    """inject nodes (one per `feed` value) → the converted node → one debug node per output."""
+    nodes = [NodeDef(f"in{i}", "inject", "f1", {"payload": json.dumps(v)}, wires=[[conv["id"]]]) for i, v in enumerate(feed)]
+    nodes.append(NodeDef(conv["id"], "function", "f1", conv["config"], wires=[[f"dbg{k}"] for k in range(outputs)]))
+    nodes += [NodeDef(f"dbg{k}", "debug", "f1", {"output": "msg"}) for k in range(outputs)]
+    rt = Runtime(default_registry())
+    res = await rt.deploy([FlowDef("f1", "Flow", nodes)])
+    assert not res.errors, res.errors
+    return rt
+
+
+async def fire(rt: Runtime, ids: list[str], wait: float = 0.05) -> None:
+    for node_id in ids:
+        assert rt.inject(node_id)
+    await asyncio.sleep(wait)
+
+
+def received(rt: Runtime, node_id: str) -> list[dict[str, Any]]:
+    return [e["value"] for e in rt.debug_log if e["kind"] == "debug" and e["nodeId"] == node_id]
+
+
+def payloads(rt: Runtime, node_id: str) -> list[Any]:
+    """Numeric payloads a debug node got, sorted: messages from several injects may arrive in any order."""
+    return sorted(m["payload"] for m in received(rt, node_id))
+
+
+# ------------------------------------------------------------------ fixture, end to end
+
+
+def test_fixture_keeps_enabled_tabs_and_reports_the_disabled_one():
+    r = convert(fixture())
+    assert [t["label"] for t in r["tabs"]] == ["Climate", "Lights"]
+    assert [s["label"] for s in r["subflows"]] == ["Smooth"]
+    assert any(i["level"] == "info" and "Old stuff" in i["message"] for i in r["report"])
+    assert not any("Old stuff" in t["label"] for t in r["tabs"])
+    assert r["stats"] == {"tabs": 2, "subflows": 1, "nodes": 24, "warnings": 5}
+
+
+def test_fixture_node_types_per_tab():
+    r = convert(fixture())
+    climate = sorted(n["type"] for n in tab_of(r, "Climate")["nodes"])
+    lights = sorted(n["type"] for n in tab_of(r, "Lights")["nodes"])
+    assert climate == [
+        "catch",
+        "change",
+        "debug",
+        "function",
+        "http-request",
+        "inject",
+        "mqtt-in",
+        "mqtt-out",
+        "subflow:aa11bb22cc33dd44",
+        "switch",
+        "ui-gauge",
+    ]
+    assert lights == ["comment", "debug", "delay", "filter", "function", "mqtt-out", "template", "ui-switch", "ui-text"]
+
+
+def test_fixture_link_between_tabs_is_dropped_with_a_warning():
+    r = convert(fixture())
+    climate = tab_of(r, "Climate")
+    assert not [e for e in climate["edges"] if e["source"] == "c2c2c2c2c2c2c2c2"]  # the wire to the link out
+    cross = [i for i in r["report"] if "another flow tab" in i["message"]]
+    assert [(i["level"], i["node"]) for i in cross] == [("warning", "Weather")]
+    ids = {n["id"] for t in r["tabs"] for n in t["nodes"]}
+    assert "c3c3c3c3c3c3c3c3" not in ids and "d1d1d1d1d1d1d1d1" not in ids  # link nodes disappear
+
+
+def test_fixture_junction_disappears_and_its_targets_are_wired_directly():
+    lights = tab_of(convert(fixture()), "Lights")
+    assert "e2e2e2e2e2e2e2e2" not in {n["id"] for n in lights["nodes"]}
+    assert targets(lights, "e1e1e1e1e1e1e1e1") == ["e3e3e3e3e3e3e3e3", "e4e4e4e4e4e4e4e4"]
+
+
+def test_fixture_nodes_of_the_disabled_tab_are_not_converted():
+    r = convert(fixture())
+    assert "ffff000000000001" not in {n["id"] for t in r["tabs"] for n in t["nodes"]}
+
+
+def test_fixture_result_is_accepted_by_the_api_model_and_every_config_is_valid():
+    r = convert(fixture())
+    ApiFlows.model_validate({"tabs": r["tabs"], "subflows": r["subflows"]})
+    for container in [*r["tabs"], *r["subflows"]]:
+        for n in container["nodes"]:
+            valid(n)
+
+
+# ------------------------------------------------------------------ ids
+
+
+def test_dotted_ids_are_sanitized_and_stay_unique():
+    r = convert([TAB, N("debug", "a1.b2"), N("inject", "a1-b2", payloadType="str", payload="x", wires=[["a1.b2"]])])
+    nodes = tab_of(r, "Test")["nodes"]
+    assert [n["id"] for n in nodes] == ["a1-b2", "a1-b2-2"]  # "a1.b2" → "a1-b2", the editor's "a1-b2" moves aside
+    assert tab_of(r, "Test")["edges"] == [{"source": "a1-b2-2", "output": 0, "target": "a1-b2"}]
+    ApiFlows.model_validate({"tabs": r["tabs"], "subflows": r["subflows"]})
+
+
+def test_taken_ids_are_renamed_and_references_follow_them():
+    taken = {"1111111111111111", "c2c2c2c2c2c2c2c2", "f1a2b3c4d5e6f708"}
+    r = convert(fixture(), taken)
+    climate = tab_of(r, "Climate")
+    ids = [n["id"] for t in r["tabs"] for n in t["nodes"]] + [n["id"] for s in r["subflows"] for n in s["nodes"]]
+    assert "1111111111111111" not in ids and "c2c2c2c2c2c2c2c2" not in ids
+    assert "1111111111111111-2" in ids and "c2c2c2c2c2c2c2c2-2" in ids
+    assert climate["id"] == "f1a2b3c4d5e6f708-2"
+    assert len(ids) == len(set(ids))
+    # edges follow the renamed node
+    assert targets(climate, "1111111111111111-2") == ["2222222222222222"]
+    assert targets(climate, "c1c1c1c1c1c1c1c1") == ["c2c2c2c2c2c2c2c2-2"]
+    # the catch node's selection follows it too
+    [catch] = [n for n in climate["nodes"] if n["type"] == "catch"]
+    assert catch["config"] == {"scope": "selected nodes", "nodes": ["c2c2c2c2c2c2c2c2-2"]}
+    # the ids that were not taken are kept
+    assert "2222222222222222" in ids
+    ApiFlows.model_validate({"tabs": r["tabs"], "subflows": r["subflows"]})
+
+
+# ------------------------------------------------------------------ handlers: inject, debug, comment, catch, status
+
+
+@pytest.mark.parametrize(
+    "fields, config",
+    [
+        ({"payloadType": "date"}, {"payload": "timestamp", "topic": ""}),
+        ({"payloadType": "num", "payload": 42}, {"payload": "42", "topic": ""}),
+        ({"payloadType": "str", "payload": "42"}, {"payload": '"42"', "topic": ""}),  # text that looks like JSON stays text
+        ({"payloadType": "str", "payload": "hello"}, {"payload": "hello", "topic": ""}),
+        ({"payloadType": "json", "payload": '{"a": 1}'}, {"payload": '{"a": 1}', "topic": ""}),
+        ({"payloadType": "bool", "payload": "true"}, {"payload": "true", "topic": ""}),
+        ({"payloadType": "str", "payload": "x", "topic": "t"}, {"payload": "x", "topic": "t"}),
+        ({"payloadType": "str", "payload": "x", "repeat": "5"}, {"payload": "x", "topic": "", "repeat": "interval", "interval": 5.0}),
+        ({"payloadType": "str", "payload": "x", "repeat": "0.05"}, {"payload": "x", "topic": "", "repeat": "interval", "interval": 0.1}),
+        ({"payloadType": "str", "payload": "x", "once": True}, {"payload": "x", "topic": "", "once": True}),
+    ],
+    ids=["date", "num", "str-json-looking", "str", "json", "bool", "topic", "repeat", "repeat-min", "once"],
+)
+def test_inject_payload_repeat_and_once(fields, config):
+    n = one(N("inject", **fields))
+    assert (n["type"], n["config"]) == ("inject", config)  # repeat below 0.1 s is raised to 0.1 s
+
+
+def test_inject_crontab_becomes_cron_with_a_warning():
+    r = convert_nodes(N("inject", payloadType="date", crontab="0 * * * *"))
+    [n] = tab_of(r, "Test")["nodes"]
+    assert n["config"] == {"payload": "timestamp", "topic": "", "repeat": "cron"}
+    assert any("cron schedule '0 * * * *' is not supported yet" in w for w in warnings(r))
+
+
+@pytest.mark.parametrize("complete, output", [("true", "msg"), ("payload", "msg.payload"), ("error", "msg.error"), ("topic", "msg.topic")])
+def test_debug_complete_selects_the_output(complete, output):
+    assert one(N("debug", complete=complete, active=True, console=False))["config"] == {"output": output, "active": True, "console": False}
+
+
+def test_debug_inactive_and_console_flags():
+    cfg = one(N("debug", complete="payload", active=False, console="true"))["config"]
+    assert cfg == {"output": "msg.payload", "active": False, "console": True}
+
+
+def test_comment_info_becomes_text():
+    assert one(N("comment", info="Ceiling light and **status**"))["config"] == {"text": "Ceiling light and **status**"}
+
+
+@pytest.mark.parametrize("type_", ["catch", "status"])
+def test_catch_and_status_scope_list_selects_the_mapped_nodes(type_):
+    r = convert_nodes(N("inject", "a", wires=[["s"]]), N(type_, "s", scope=["a", "gone"]))
+    [sel] = [n for n in tab_of(r, "Test")["nodes"] if n["type"] == type_]
+    assert sel["config"] == {"scope": "selected nodes", "nodes": ["a"]}
+
+
+@pytest.mark.parametrize("type_", ["catch", "status"])
+def test_catch_and_status_null_scope_means_all_nodes(type_):
+    assert one(N(type_, scope=None))["config"] == {}
+
+
+def test_catch_uncaught_option_is_reported():
+    r = convert_nodes(N("catch", scope=None, uncaught=True))
+    assert any("ignore errors handled by other Catch nodes" in w for w in warnings(r))
+
+
+# ------------------------------------------------------------------ handlers: function, template
+
+
+def test_function_keeps_javascript_as_comments_and_keeps_outputs():
+    r = convert_nodes(N("function", name="average", func="msg.payload = 1;\nreturn msg;", initialize="var a = [];", outputs=2, wires=[[], []]))
+    node = tab_of(r, "Test")["nodes"][0]
+    code = node["config"]["code"]
+    assert node["type"] == "function" and node["config"]["outputs"] == 2
+    assert "#     msg.payload = 1;" in code and "#     return msg;" in code and "#     var a = [];" in code
+    assert 'node.status("yellow", "to port from JavaScript")' in code
+    assert "def on_message(msg, send):\n    return None" in code
+    assert any("JavaScript function" in w for w in warnings(r))
+    valid(node)
+
+
+@pytest.mark.parametrize(
+    "template, expected",
+    [
+        ("Hi {{x}}", "Hi {{ x }}"),
+        ("Triple {{{x}}}", "Triple {{ x }}"),
+        ("Already {{ x }}", "Already {{ x }}"),
+        ("{{msg.payload}}", "{{ payload }}"),
+        ("{{ msg.topic }}!", "{{ topic }}!"),
+    ],
+)
+def test_template_mustache_becomes_jinja(template, expected):
+    assert one(N("template", template=template))["config"] == {"template": expected, "format": "text"}
+
+
+def test_template_mustache_sections_are_reported():
+    r = convert_nodes(N("template", template="{{#items}}{{x}}{{/items}}"))
+    assert any("Mustache sections" in w for w in warnings(r))
+
+
+@pytest.mark.parametrize("output, fmt", [("json", "json"), ("yaml", "yaml"), ("str", "text")])
+def test_template_output_becomes_format(output, fmt):
+    assert one(N("template", template="x", output=output))["config"]["format"] == fmt
+
+
+def test_template_output_to_another_property_is_reported():
+    r = convert_nodes(N("template", template="x", field="topic"))
+    assert any("'topic' not supported" in w for w in warnings(r))
+
+
+# ------------------------------------------------------------------ handlers: switch
+
+
+@pytest.mark.parametrize(
+    "rules, expected",
+    [
+        ([{"t": "gt", "v": "24", "vt": "num"}, {"t": "else"}], (">", "24", True)),
+        ([{"t": "lte", "v": "5", "vt": "num"}], ("<=", "5", False)),
+        ([{"t": "cont", "v": "err", "vt": "str"}], ("contains", "err", False)),
+        ([{"t": "regex", "v": "^a.*"}], ("regex", "^a.*", False)),
+    ],
+    ids=["gt-else", "lte-alone", "contains", "regex"],
+)
+def test_switch_single_simple_rule_is_a_native_switch(rules, expected):
+    n = one(switch(rules, checkall="true"))
+    operator, value, otherwise = expected
+    assert n["type"] == "switch"
+    assert n["config"] == {"property": "msg.payload", "operator": operator, "value": value, "otherwise": otherwise}
+
+
+@pytest.mark.parametrize(
+    "rules",
+    [
+        [{"t": "gt", "v": "20", "vt": "num"}, {"t": "btwn", "v": "0", "vt": "num", "v2": "20", "v2t": "num"}, {"t": "else"}],
+        [{"t": "eq", "v": "ON", "vt": "str"}, {"t": "else"}],  # equality on text is not a native rule
+        [{"t": "regex", "v": "abc", "case": True}],  # case-insensitive regex is not native either
+    ],
+    ids=["several-rules", "text-equality", "case-insensitive"],
+)
+def test_switch_several_rules_becomes_a_python_function(rules):
+    r = convert_nodes(switch(rules, checkall="false", wires=[[]] * len(rules)))
+    [n] = tab_of(r, "Test")["nodes"]
+    assert n["type"] == "function" and n["config"]["outputs"] == len(rules)
+    assert any("Switch with several rules" in i["message"] for i in r["report"])
+    valid(n)
+
+
+def test_switch_several_rules_code_implements_the_comparisons():
+    rules = [{"t": "gt", "v": "20", "vt": "num"}, {"t": "btwn", "v": "0", "vt": "num", "v2": "20", "v2t": "num"}, {"t": "else"}]
+    code = one(switch(rules, checkall="false", wires=[[]] * 3))["config"]["code"]
+    assert "_test(value, '>', 20)" in code
+    assert "_test(value, '>=', 0) and _test(value, '<=', 20)" in code
+    assert "not matched" in code
+
+
+# ------------------------------------------------------------------ handlers: change
+
+
+@pytest.mark.parametrize(
+    "rule, config",
+    [
+        ({"t": "set", "p": "payload", "pt": "msg", "to": "OFF", "tot": "str"}, {"action": "set", "property": "msg.payload", "to": "OFF"}),
+        ({"t": "set", "p": "payload", "pt": "msg", "to": "5", "tot": "num"}, {"action": "set", "property": "msg.payload", "to": "5"}),
+        ({"t": "set", "p": "payload", "pt": "msg", "to": "42", "tot": "str"}, {"action": "set", "property": "msg.payload", "to": '"42"'}),
+        ({"t": "delete", "p": "topic", "pt": "msg"}, {"action": "delete", "property": "msg.topic"}),
+        ({"t": "move", "p": "payload", "pt": "msg", "to": "result", "tot": "msg"}, {"action": "move", "property": "msg.payload", "to": "msg.result"}),
+        (
+            {"t": "change", "p": "payload", "pt": "msg", "from": "a", "fromt": "str", "to": "b", "tot": "str"},
+            {"action": "change", "property": "msg.payload", "search": "a", "to": "b"},
+        ),
+    ],
+    ids=["set-str", "set-num", "set-str-json-looking", "delete", "move", "change"],
+)
+def test_change_single_rule_is_a_native_change(rule, config):
+    n = one(N("change", rules=[rule]))
+    assert (n["type"], n["config"]) == ("change", config)
+
+
+def test_change_several_rules_becomes_a_python_function():
+    rules = [{"t": "set", "p": "payload", "pt": "msg", "to": "ON", "tot": "str"}, {"t": "delete", "p": "topic", "pt": "msg"}]
+    r = convert_nodes(N("change", rules=rules))
+    [n] = tab_of(r, "Test")["nodes"]
+    assert n["type"] == "function" and n["config"]["outputs"] == 1
+    assert any("Change node converted to a Function node" in i["message"] for i in r["report"])
+    valid(n)
+
+
+# ------------------------------------------------------------------ handlers: range, delay, trigger, rbe, json
+
+
+def test_range_maps_fields_and_clamping_by_action():
+    base = {"minin": "0", "maxin": "1023", "minout": "0", "maxout": "100", "round": False}
+    cfg = one(N("range", action="scale", **base))["config"]
+    assert cfg == {"from_min": 0.0, "from_max": 1023.0, "to_min": 0.0, "to_max": 100.0, "clamp": False, "round": False}
+    assert one(N("range", action="clamp", **{**base, "round": True}))["config"] == {**cfg, "clamp": True, "round": True}
+
+
+def test_range_wrap_mode_is_reported_and_clamps():
+    r = convert_nodes(N("range", action="roll", minin="0", maxin="1", minout="0", maxout="1"))
+    assert any("wrap" in w for w in warnings(r))
+    [n] = tab_of(r, "Test")["nodes"]
+    assert n["config"]["clamp"] is True
+
+
+def test_delay_fixed_time_in_minutes_becomes_seconds():
+    cfg = one(N("delay", pauseType="delay", timeout="2", timeoutUnits="minutes"))["config"]
+    assert cfg["mode"] == "delay" and cfg["seconds"] == pytest.approx(120.0)
+
+
+def test_delay_rate_limit_two_per_minute_is_thirty_seconds():
+    r = convert_nodes(N("delay", pauseType="rate", rate="2", nbRateUnits="1", rateUnits="minute", drop=True))
+    [n] = tab_of(r, "Test")["nodes"]
+    assert n["config"] == {"mode": "rate limit", "seconds": 30.0}
+    assert any("drops intermediate messages" in i["message"] for i in r["report"])
+
+
+@pytest.mark.parametrize(
+    "fields, after",
+    [
+        ({"duration": "250", "units": "ms"}, 0.25),
+        ({"duration": "5", "units": "s"}, 5.0),
+        ({"duration": "2", "units": "min"}, 120.0),
+        ({"duration": "1", "units": "hr"}, 3600.0),
+    ],
+    ids=["ms", "s", "min", "hr"],
+)
+def test_trigger_units(fields, after):
+    cfg = one(N("trigger", op1="1", op1type="str", op2="0", op2type="str", **fields))["config"]
+    assert cfg["after"] == pytest.approx(after)
+    assert cfg["first"] == '"1"' and cfg["then"] == '"0"'  # text values, as in Inject
+
+
+def test_rbe_on_change_and_deadband_with_gap():
+    assert one(N("rbe", func="rbe", gap="0"))["config"] == {"mode": "on change"}
+    assert one(N("rbe", func="deadband", gap="0.5"))["config"] == {"mode": "deadband", "band": 0.5}
+
+
+def test_json_node_becomes_a_function_that_parses_and_stringifies():
+    node = one(N("json", property="payload", action=""))
+    assert node["type"] == "function"
+    assert call(node, {"payload": '{"a": 1}'})["payload"] == {"a": 1}
+    assert call(node, {"payload": [1, 2]})["payload"] == "[1, 2]"
+
+
+def test_json_node_obj_and_str_actions():
+    obj = N("json", property="data.x", action="obj")
+    assert call(one(obj), {"data": {"x": '{"k": true}'}})["data"]["x"] == {"k": True}
+    text = N("json", property="payload", action="str")
+    assert call(one(text), {"payload": {"k": True}})["payload"] == '{"k": true}'
+    assert call(one(text), {"payload": "already"})["payload"] == "already"
+
+
+# ------------------------------------------------------------------ handlers: mqtt
+
+
+MQTT_BROKER = {"id": "b0", "type": "mqtt-broker", "broker": "192.168.1.10", "port": "1883"}
+
+
+def test_mqtt_in_resolves_the_broker_and_maps_qos_and_topic():
+    r = convert_nodes(MQTT_BROKER, N("mqtt in", broker="b0", topic="home/#", qos="1", datatype="auto-detect"))
+    [n] = tab_of(r, "Test")["nodes"]
+    assert (n["type"], n["config"]) == ("mqtt-in", {"broker": "192.168.1.10:1883", "topic": "home/#", "qos": 1, "output": "auto"})
+
+
+@pytest.mark.parametrize("datatype, output", [("utf8", "string"), ("json", "json"), ("buffer", "bytes"), ("auto-detect", "auto")])
+def test_mqtt_in_datatype_mapping(datatype, output):
+    assert one(N("mqtt in", broker="b0", topic="t", datatype=datatype))["config"]["output"] == output
+
+
+def test_mqtt_in_without_topic_listens_to_everything():
+    assert one(N("mqtt in", broker="b0", topic=""))["config"]["topic"] == "#"
+
+
+def test_mqtt_broker_url_prefix_and_port_are_resolved():
+    broker = {"id": "b1", "type": "mqtt-broker", "broker": "mqtt://broker.local", "port": "1884"}
+    assert one(N("mqtt in", broker="b1", topic="t"), broker)["config"]["broker"] == "broker.local:1884"
+    no_port = {"id": "b2", "type": "mqtt-broker", "broker": "plain.local"}
+    assert one(N("mqtt in", broker="b2", topic="t"), no_port)["config"]["broker"] == "plain.local:1883"
+
+
+def test_mqtt_out_qos_topic_and_retain_text():
+    cfg = one(N("mqtt out", broker="b0", topic="home/ac/set", qos="", retain="true"), MQTT_BROKER)["config"]
+    assert cfg == {"broker": "192.168.1.10:1883", "topic": "home/ac/set", "qos": 0, "retain": True}
+    assert one(N("mqtt out", broker="b0", topic="t", qos="2", retain="false"), MQTT_BROKER)["config"] == {
+        "broker": "192.168.1.10:1883",
+        "topic": "t",
+        "qos": 2,
+        "retain": False,
+    }
+
+
+def test_mqtt_tls_and_credentials_are_reported_not_imported():
+    broker = {**MQTT_BROKER, "usetls": True, "user": "u", "credentials": {"password": "p"}}
+    r = convert_nodes(broker, N("mqtt out", broker="b0", topic="t"))
+    msgs = warnings(r)
+    assert any("TLS" in m for m in msgs) and any("username" in m for m in msgs)
+
+
+# ------------------------------------------------------------------ handlers: http
+
+
+@pytest.mark.parametrize(
+    "fields, config",
+    [
+        ({"method": "post", "url": "/hook/x"}, {"method": "POST", "url": "/hook/x"}),
+        ({"method": "get", "url": "hook"}, {"method": "GET", "url": "/hook"}),
+    ],
+)
+def test_http_in_method_and_url(fields, config):
+    assert one(N("http in", **fields))["config"] == config
+
+
+def test_http_in_api_path_is_moved_under_hooks_with_a_warning():
+    r = convert_nodes(N("http in", method="get", url="/api/status"))
+    [n] = tab_of(r, "Test")["nodes"]
+    assert n["config"] == {"method": "GET", "url": "/hooks/api/status"}
+    assert any("/api/ is reserved" in w for w in warnings(r))
+
+
+def test_http_in_unsupported_method_becomes_get_with_a_warning():
+    r = convert_nodes(N("http in", method="patch", url="/x"))
+    [n] = tab_of(r, "Test")["nodes"]
+    assert n["config"] == {"method": "GET", "url": "/x"}
+    assert any("PATCH not supported" in w for w in warnings(r))
+
+
+def test_http_response_status_code():
+    assert one(N("http response", statusCode="201"))["config"] == {"status": 201}
+    assert one(N("http response", statusCode=""))["config"] == {"status": 200}
+
+
+@pytest.mark.parametrize("ret, parse", [("obj", "json"), ("txt", "text"), ("bin", "bytes")])
+def test_http_request_return_type_becomes_parse(ret, parse):
+    cfg = one(N("http request", method="POST", url="https://api.example.com/x", ret=ret))["config"]
+    assert cfg == {"method": "POST", "url": "https://api.example.com/x", "parse": parse}
+
+
+# ------------------------------------------------------------------ handlers: websocket
+
+
+def test_websocket_in_with_a_listener_is_server_mode():
+    listener = {"id": "wl", "type": "websocket-listener", "path": "chat"}
+    r = convert_nodes(listener, N("websocket in", server="wl"))
+    [n] = tab_of(r, "Test")["nodes"]
+    assert (n["type"], n["config"]) == ("websocket", {"mode": "server", "url": "/chat"})
+
+
+def test_websocket_out_with_a_client_config_is_client_mode():
+    client = {"id": "wc", "type": "websocket-client", "path": "ws://10.0.0.5:9000/feed"}
+    r = convert_nodes(client, N("websocket out", client="wc"))
+    [n] = tab_of(r, "Test")["nodes"]
+    assert (n["type"], n["config"]) == ("websocket", {"mode": "client", "url": "ws://10.0.0.5:9000/feed"})
+
+
+# ------------------------------------------------------------------ handlers: dashboard
+
+
+def test_ui_gauge_title_is_the_label_and_label_is_the_unit():
+    cfg = one(N("ui_gauge", group="group", title="Temperature", label="°C", min="0", max="40"), *DASHBOARD)["config"]
+    assert cfg == {"group": "Living room", "label": "Temperature", "unit": "°C", "min": 0.0, "max": 40.0}
+
+
+@pytest.mark.parametrize("chart_type, kind", [("bar", "bar"), ("horizontalBar", "bar"), ("line", "line"), (None, "line")])
+def test_ui_chart_kind(chart_type, kind):
+    extra = {} if chart_type is None else {"chartType": chart_type}
+    cfg = one(N("ui_chart", group="group", label="History", **extra), *DASHBOARD)["config"]
+    assert cfg == {"group": "Living room", "label": "History", "kind": kind}
+
+
+def test_ui_switch_text_payloads_are_kept_as_text():
+    cfg = one(N("ui_switch", group="group", label="Lamp", onvalue="ON", onvalueType="str", offvalue="OFF", offvalueType="str"), *DASHBOARD)["config"]
+    assert cfg == {"group": "Living room", "label": "Lamp", "on": "ON", "off": "OFF"}
+
+
+def test_ui_switch_boolean_values_are_booleans():
+    node = N("ui_switch", group="group", label="L", onvalue="true", onvalueType="bool", offvalue="false", offvalueType="bool")
+    cfg = one(node, *DASHBOARD)["config"]
+    assert json.loads(cfg["on"]) is True and json.loads(cfg["off"]) is False
+
+
+def test_ui_slider_range_and_step():
+    cfg = one(N("ui_slider", group="group", label="Dim", min="0", max="255", step="5"), *DASHBOARD)["config"]
+    assert cfg == {"group": "Living room", "label": "Dim", "min": 0.0, "max": 255.0, "step": 5.0}
+
+
+def test_ui_button_payload_and_color():
+    cfg = one(N("ui_button", group="group", label="Press", payload="toggle", bgcolor="#ff0000"), *DASHBOARD)["config"]
+    assert cfg == {"group": "Living room", "label": "Press", "payload": "toggle", "color": "#ff0000"}
+
+
+def test_ui_text_format_uses_jinja_names():
+    cfg = one(N("ui_text", group="group", label="State", format="{{msg.payload}}"), *DASHBOARD)["config"]
+    assert cfg == {"group": "Living room", "label": "State", "format": "{{ payload }}"}
+
+
+@pytest.mark.parametrize("display, duration", [("7", 7.0), (None, 3.0)])
+def test_ui_toast_display_time(display, duration):
+    extra = {} if display is None else {"displayTime": display}
+    assert one(N("ui_toast", **extra))["config"] == {"duration": duration}
+
+
+# ------------------------------------------------------------------ handlers: files
+
+
+@pytest.mark.parametrize(
+    "fields, mode, newline",
+    [
+        ({"overwriteFile": "false"}, "append", True),
+        ({"overwriteFile": "true"}, "overwrite", True),
+        ({"overwriteFile": "delete"}, "delete", True),
+        ({"overwriteFile": "false", "appendNewline": False}, "append", False),
+    ],
+)
+def test_file_out_mode(fields, mode, newline):
+    cfg = one(N("file", filename="/data/log.csv", **fields))["config"]
+    assert cfg == {"path": "/data/log.csv", "mode": mode, "newline": newline}
+
+
+@pytest.mark.parametrize("fmt, mode", [("utf8", "text"), ("lines", "lines"), ("", "bytes"), ("stream", "bytes")])
+def test_file_in_format_becomes_mode(fmt, mode):
+    assert one(N("file in", filename="/data/in.txt", format=fmt))["config"] == {"path": "/data/in.txt", "mode": mode}
+
+
+# ------------------------------------------------------------------ handlers: every type, and unknown types
+
+
+@pytest.mark.parametrize("type_", sorted(HANDLERS))
+def test_every_handler_converts_a_bare_node_without_placeholder(type_):
+    r = convert_nodes(N(type_))
+    assert not any("no BlueNode equivalent" in w for w in warnings(r))
+    [n] = tab_of(r, "Test")["nodes"]
+    valid(n)
+
+
+def test_unknown_type_becomes_a_placeholder_with_its_outputs_and_a_warning():
+    r = convert_nodes(N("exec", command="notify-send", wires=[[], [], []]))
+    [n] = tab_of(r, "Test")["nodes"]
+    assert n["type"] == "function" and n["config"]["outputs"] == 3
+    code = n["config"]["code"]
+    assert '"command": "notify-send"' in code  # the original settings are kept as a comment
+    assert "to rewrite: exec" in code and 'node.status("yellow"' in code
+    assert call(n, {"payload": 1}) is None  # drops every message
+    assert any("no BlueNode equivalent for “exec”" in w for w in warnings(r))
+    valid(n)
+
+
+# ------------------------------------------------------------------ generated Python, run for real
+
+
+CHANGE_RULES = [
+    {"t": "set", "p": "payload", "pt": "msg", "to": "ON", "tot": "str"},  # set str payload
+    {"t": "set", "p": "topic", "pt": "msg", "to": "home/ac/set", "tot": "str"},  # set msg.topic
+    {"t": "change", "p": "data.text", "pt": "msg", "from": "\\d+", "fromt": "re", "to": "N", "tot": "str"},  # regex
+    {"t": "move", "p": "data.secret", "pt": "msg", "to": "token", "tot": "msg"},  # move
+    {"t": "delete", "p": "data.old", "pt": "msg"},  # delete a prop
+]
+
+
+async def test_switch_with_checkall_false_sends_to_the_first_match_only():
+    rules = [{"t": "gt", "v": "20", "vt": "num"}, {"t": "btwn", "v": "0", "vt": "num", "v2": "20", "v2t": "num"}, {"t": "else"}]
+    conv = one(switch(rules, checkall="false", wires=[[], [], []]))
+    rt = await deployed(conv, 3, feed=(25, 10, -5, 20))
+    await fire(rt, ["in0", "in1", "in2", "in3"])
+    assert payloads(rt, "dbg0") == [25]
+    assert payloads(rt, "dbg1") == [10, 20]  # 20 is in 0..20, not above 20
+    assert payloads(rt, "dbg2") == [-5]  # the otherwise output
+    await rt.stop()
+
+
+async def test_switch_with_checkall_true_sends_to_every_matching_output():
+    rules = [{"t": "gt", "v": "20", "vt": "num"}, {"t": "btwn", "v": "0", "vt": "num", "v2": "30", "v2t": "num"}, {"t": "else"}]
+    conv = one(switch(rules, checkall="true", wires=[[], [], []]))
+    rt = await deployed(conv, 3, feed=(25, 10, 50, -5))
+    await fire(rt, ["in0", "in1", "in2", "in3"])
+    assert payloads(rt, "dbg0") == [25, 50]  # both 25 rules match 25; otherwise is for nothing matched
+    assert payloads(rt, "dbg1") == [10, 25]
+    assert payloads(rt, "dbg2") == [-5]
+    await rt.stop()
+
+
+async def test_multi_rule_change_runs_each_rule_in_order():
+    conv = one(N("change", rules=CHANGE_RULES))
+    rt = await deployed(conv, 1)
+    msg = {"payload": "x", "topic": "in", "data": {"text": "room 42", "secret": "s3", "old": 1}}
+    assert rt.inject(conv["id"], msg)
+    await asyncio.sleep(0.05)
+    [out] = received(rt, "dbg0")
+    assert out["payload"] == "ON"  # set str payload
+    assert out["topic"] == "home/ac/set"  # set msg.topic
+    assert out["data"] == {"text": "room N"}  # regex change; the moved and deleted keys are gone
+    assert out["token"] == "s3"  # move
+    await rt.stop()
+
+
+# ------------------------------------------------------------------ subflows
+
+
+def fixture_subflow() -> dict[str, Any]:
+    [sf] = [i for i in fixture() if i["type"] == "subflow"]
+    return sf
+
+
+def test_subflow_ports_become_subflow_in_and_numbered_subflow_out():
+    sub = convert(fixture())["subflows"][0]
+    nodes = {n["id"]: n for n in sub["nodes"]}
+    assert nodes["aa11bb22cc33dd44-in"]["type"] == "subflow-in"
+    assert (nodes["aa11bb22cc33dd44-out1"]["type"], nodes["aa11bb22cc33dd44-out1"]["config"]) == ("subflow-out", {"port": 1})
+    assert (nodes["aa11bb22cc33dd44-out2"]["type"], nodes["aa11bb22cc33dd44-out2"]["config"]) == ("subflow-out", {"port": 2})
+
+
+def test_subflow_wires_through_ports_including_the_pass_through():
+    sub = convert(fixture())["subflows"][0]
+    edges = {(e["source"], e["output"], e["target"]) for e in sub["edges"]}
+    assert edges == {
+        ("aa11bb22cc33dd44-in", 0, "5f5f5f5f5f5f5f5f"),  # the input feeds the inner function
+        ("5f5f5f5f5f5f5f5f", 0, "aa11bb22cc33dd44-out1"),  # its result leaves by port 1
+        ("aa11bb22cc33dd44-in", 0, "aa11bb22cc33dd44-out2"),  # the input wired straight to port 2
+    }
+
+
+def test_subflow_parameters_have_types_and_defaults():
+    sub = convert(fixture())["subflows"][0]
+    assert sub["params"] == [
+        {"name": "window", "label": "window", "type": "num", "default": 5.0},
+        {"name": "unit", "label": "unit", "type": "str", "default": "°C"},
+        {"name": "secret", "label": "secret", "type": "str", "default": ""},
+    ]
+    assert sub["label"] == "Smooth" and sub["description"].startswith("# Smooth")
+
+
+def test_subflow_credential_parameter_becomes_text_with_a_warning():
+    r = convert(fixture())
+    assert any("parameter 'secret' of type 'cred' imported as text" in w for w in warnings(r))
+
+
+def test_subflow_status_port_is_reported():
+    r = convert(fixture())
+    assert any("the subflow status port is not supported" in w for w in warnings(r))
+
+
+def test_subflow_instance_env_overrides_the_default_as_a_number():
+    lights_climate = tab_of(convert(fixture()), "Climate")
+    [instance] = [n for n in lights_climate["nodes"] if n["type"].startswith("subflow:")]
+    assert instance["type"] == "subflow:aa11bb22cc33dd44"
+    assert instance["config"] == {"window": 10.0}
+
+
+def test_subflow_output_ports_are_fed_from_their_inner_outputs():
+    inner_switch = {"id": "sw", "type": "switch", "z": "s1", "property": "payload", "propertyType": "msg", "rules": [{"t": "gt", "v": "1", "vt": "num"}, {"t": "else"}], "wires": [[], []], "x": 0, "y": 0}
+    split = {
+        "id": "s1",
+        "type": "subflow",
+        "name": "Split",
+        "in": [{"x": 40, "y": 40, "wires": [{"id": "sw"}]}],
+        "out": [{"x": 400, "y": 40, "wires": [{"id": "sw", "port": 0}]}, {"x": 400, "y": 120, "wires": [{"id": "sw", "port": 1}]}],
+        "env": [],
+    }
+    [sub] = convert([split, inner_switch])["subflows"]
+    assert {n["id"]: n["type"] for n in sub["nodes"]} == {"s1-in": "subflow-in", "s1-out1": "subflow-out", "s1-out2": "subflow-out", "sw": "switch"}
+    assert {(e["source"], e["output"], e["target"]) for e in sub["edges"]} == {("s1-in", 0, "sw"), ("sw", 0, "s1-out1"), ("sw", 1, "s1-out2")}
+
+
+def test_subflow_parameter_types_and_renamed_names():
+    env = [
+        {"name": "gain", "type": "num", "value": "2.5"},
+        {"name": "on", "type": "bool", "value": "true"},
+        {"name": "my-param", "type": "str", "value": "x"},
+        {"name": "1st", "type": "str", "value": "y"},
+        {"name": "name", "type": "str", "value": "z"},
+        {"name": "bad", "type": "num", "value": "nope"},
+    ]
+    [sub] = convert([{"id": "s1", "type": "subflow", "name": "G", "in": [], "out": [], "env": env}])["subflows"]
+    assert [(p["name"], p["type"], p["default"]) for p in sub["params"]] == [
+        ("gain", "num", 2.5),
+        ("on", "bool", True),
+        ("my_param", "str", "x"),
+        ("p_1st", "str", "y"),
+        ("p_name", "str", "z"),
+        ("bad", "num", 0),
+    ]
+
+
+def test_subflow_instance_values_follow_the_definition_types():
+    split = {"id": "s1", "type": "subflow", "name": "G", "in": [], "out": [], "env": [{"name": "gain", "type": "num", "value": "1"}, {"name": "on", "type": "bool", "value": "false"}, {"name": "name", "type": "str", "value": ""}]}
+    instance = N("subflow:s1", "u1", env=[{"name": "gain", "value": "3"}, {"name": "on", "value": "true"}, {"name": "name", "value": "q"}])
+    r = convert([TAB, split, instance])
+    [node] = tab_of(r, "Test")["nodes"]
+    assert node["config"] == {"gain": 3.0, "on": True, "p_name": "q"}
+
+
+# ------------------------------------------------------------------ robustness
+
+
+@pytest.mark.parametrize("data", ["x", {}, [], [1, 2], [{"no": "type"}], None, 42], ids=repr)
+def test_non_exports_are_refused_with_a_value_error(data):
+    with pytest.raises(ValueError, match="not a Node-RED export"):
+        convert(data)
+
+
+def test_selection_without_its_tab_imports_as_an_imported_tab():
+    r = convert([{"id": "a", "type": "inject", "z": "gone", "x": 0, "y": 0, "payloadType": "str", "payload": "x", "wires": [["b"]]}, {"id": "b", "type": "debug", "z": "gone", "x": 0, "y": 0, "wires": []}])
+    [tab] = r["tabs"]
+    assert tab["label"] == "Imported"
+    assert [n["id"] for n in tab["nodes"]] == ["a", "b"]
+    assert tab["edges"] == [{"source": "a", "output": 0, "target": "b"}]
+
+
+def test_nodes_without_any_flow_are_gathered_in_an_imported_tab():
+    r = convert([{"id": "a", "type": "debug", "wires": []}])
+    assert [(t["label"], [n["id"] for n in t["nodes"]]) for t in r["tabs"]] == [("Imported", ["a"])]
+
+
+def test_long_names_and_labels_are_truncated_to_the_api_limits():
+    r = convert([{"id": "t9", "type": "tab", "label": "L" * 300}, N("debug", name="n" * 300, z="t9")])
+    assert len(r["tabs"][0]["label"]) == 200
+    assert len(r["tabs"][0]["nodes"][0]["config"]["name"]) == 200
+    ApiFlows.model_validate({"tabs": r["tabs"], "subflows": r["subflows"]})
+
+
+GARBAGE = [
+    N("inject", payloadType="str", payload="x", repeat="abc"),
+    N("range", minin="x", maxin="y"),
+    switch([{"t": "gt", "v": "abc", "vt": "num"}, {"t": "else"}]),
+    switch([{"t": "gt", "v": "abc", "vt": "num"}, {"t": "weird"}, None]),
+    switch([None]),
+    N("change", rules="nope"),
+    N("change", rules=[{"t": "set", "p": "a", "pt": "bogus", "to": {"x": 1}, "tot": "json"}]),
+    N("mqtt in", broker="nope", qos="x"),
+    N("mqtt out", broker=None, qos="x"),
+    N("trigger", op1type="num", op1="abc", duration="abc", units="?"),
+    N("delay", pauseType="rate", rate="abc"),
+    N("delay", timeout="abc"),
+    N("http response", statusCode="abc"),
+    N("function", func="pass", outputs="abc"),
+    N("inject", props="x"),
+    N("ui_gauge", min="abc", max="x"),
+    N("ui_toast", displayTime="never"),
+    N("json", property=None, action=7),
+    N("file", filename=None, overwriteFile=None),
+    N("template", template=None, output=["a"]),
+    N("rbe", func="deadband", gap="%%"),
+    N("debug", x="abc", y=None),
+]
+
+
+@pytest.mark.parametrize("node", GARBAGE, ids=[f"{i}-{n['type']}" for i, n in enumerate(GARBAGE)])
+def test_garbage_settings_convert_without_raising(node):
+    nodes = tab_of(convert_nodes(node), "Test")["nodes"]
+    assert len(nodes) == 1
+    valid(nodes[0])
+
+
+REPORTED = [
+    pytest.param(N("inject", payloadType="str", payload="x", repeat="abc"), id="inject-repeat"),
+    pytest.param(
+        N("range", minin="x"),
+        id="range-minin",
+    ),
+    pytest.param(
+        switch([{"t": "gt", "v": "abc", "vt": "num"}, {"t": "else"}]),
+        id="switch-num-abc",
+    ),
+    pytest.param(switch([{"t": "gt", "v": "abc", "vt": "num"}, {"t": "eq", "v": "x", "vt": "str"}, {"t": "else"}]), id="switch-several-num-abc"),
+    pytest.param(
+        N("mqtt in", broker="nope", topic="a"),
+        id="mqtt-in-unknown-broker",
+    ),
+]
+
+
+@pytest.mark.parametrize("node", REPORTED)
+def test_garbage_settings_are_reported(node):
+    assert warnings(convert_nodes(node)), "a warning is expected for a setting that could not be understood"
+
+
+# ------------------------------------------------------------------ regressions (bugs found and fixed)
+
+
+@pytest.mark.parametrize("repeat", ["0", "-5"])
+def test_inject_zero_or_negative_repeat_means_no_repeat(repeat):
+    cfg = one(N("inject", payloadType="str", payload="x", repeat=repeat))["config"]
+    assert cfg.get("repeat", "none") == "none"
+
+
+def test_mqtt_out_retain_given_as_a_boolean():
+    assert one(N("mqtt out", broker="b0", topic="t", qos=0, retain=True))["config"]["retain"] is True
+
+
+
+
+@pytest.mark.parametrize(
+    "node",
+    [
+        pytest.param(N("function", func="return msg", outputs=12), id="function-12"),
+        pytest.param(
+            switch([{"t": "eq", "v": str(i), "vt": "str"} for i in range(11)] + [{"t": "else"}], checkall="true"),
+            id="switch-12",
+        ),
+    ],
+)
+def test_converted_outputs_are_within_the_bluenode_limit(node):
+    assert one(node)["config"]["outputs"] <= 10
+
+
+def test_rule_value_with_a_newline_still_compiles():
+    r = convert_nodes(switch([{"t": "cont", "v": "a\nb", "vt": "str"}, {"t": "eq", "v": "x", "vt": "str"}, {"t": "else"}], checkall="true", wires=[[], [], []]))
+    valid(tab_of(r, "Test")["nodes"][0])
+
+
+def test_infinite_number_in_a_rule_runs():
+    conv = one(switch([{"t": "gt", "v": "Infinity", "vt": "num"}, {"t": "eq", "v": "x", "vt": "str"}, {"t": "else"}], checkall="true", wires=[[], [], []]))
+    call(conv, {"payload": 5})
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        pytest.param(
+            "from",
+            id="keyword",
+        ),
+        pytest.param(
+            "température",
+            id="non-ascii",
+        ),
+        pytest.param("my-param", id="dash-renamed"),
+    ],
+)
+def test_subflow_parameter_names_are_accepted_by_the_api(name):
+    r = convert([{"id": "s1", "type": "subflow", "name": "S", "in": [], "out": [], "env": [{"name": name, "type": "str", "value": "x"}]}])
+    ApiFlows.model_validate({"tabs": r["tabs"], "subflows": r["subflows"]})
+
+
+def test_subflow_parameter_with_null_value_is_accepted_by_the_api():
+    r = convert([{"id": "s1", "type": "subflow", "name": "S", "in": [], "out": [], "env": [{"name": "k", "type": "str", "value": None}]}])
+    ApiFlows.model_validate({"tabs": r["tabs"], "subflows": r["subflows"]})
+
+
+# ------------------------------------------------------------------ the HTTP endpoint
+
+
+def test_api_import_converts_the_fixture_and_deploys_nothing(tmp_path):
+    app = create_app(tmp_path)
+    with TestClient(app) as c:
+        r = c.post("/api/import/node-red", json={"flows": fixture(), "taken": []})
+        assert r.status_code == 200
+        body = r.json()
+        assert [t["label"] for t in body["tabs"]] == ["Climate", "Lights"]
+        assert body["stats"]["subflows"] == 1
+        assert app.state.runtime.defs == {}  # the editor adds the result; nothing is deployed
+
+
+def test_api_import_renames_the_ids_the_editor_already_uses(tmp_path):
+    with TestClient(create_app(tmp_path)) as c:
+        body = c.post("/api/import/node-red", json={"flows": fixture(), "taken": ["1111111111111111"]}).json()
+    ids = [n["id"] for t in body["tabs"] for n in t["nodes"]]
+    assert "1111111111111111" not in ids and "1111111111111111-2" in ids
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        {"flows": "nope"},
+        {"flows": []},
+        {"flows": fixture(), "taken": "1111111111111111"},
+    ],
+    ids=["text", "empty", "taken-not-a-list"],
+)
+def test_api_import_refuses_invalid_input_with_422(tmp_path, body):
+    with TestClient(create_app(tmp_path)) as c:
+        assert c.post("/api/import/node-red", json=body).status_code == 422

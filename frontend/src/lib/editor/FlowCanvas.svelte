@@ -10,7 +10,7 @@
     type EdgeTypes,
     type Node,
   } from '@xyflow/svelte';
-  import { Plus, ZoomIn, ZoomOut, Maximize, Wand2, Map as MapIcon, Undo2, Redo2, Boxes, X } from '@lucide/svelte';
+  import { Plus, ZoomIn, ZoomOut, Maximize, Wand2, Map as MapIcon, Undo2, Redo2, Boxes, X, FileUp } from '@lucide/svelte';
   import { live } from '../stores/live.svelte';
   import type { ClipboardData } from '../stores/flows.svelte';
   import BlueNode from './BlueNode.svelte';
@@ -174,6 +174,9 @@
       </button>
     {/each}
     <button class="tab add" onclick={() => flows.addTab()} aria-label="Add flow" title="New flow"><Plus size={14} /></button>
+    <button class="tab add" onclick={() => (ui.importOpen = true)} aria-label="Import Node-RED flows" title="Import Node-RED flows">
+      <FileUp size={14} />
+    </button>
     {#each flows.openSubflows as sid (sid)}
       {@const sf = flows.subflow(sid)}
       {#if sf}
