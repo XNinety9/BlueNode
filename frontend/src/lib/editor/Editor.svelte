@@ -1,0 +1,156 @@
+<script lang="ts">
+  import { SvelteFlowProvider } from '@xyflow/svelte';
+  import { SlidersVertical, Bug, PanelRightClose, PanelRightOpen } from '@lucide/svelte';
+  import Palette from './Palette.svelte';
+  import FlowCanvas from './FlowCanvas.svelte';
+  import Inspector from './Inspector.svelte';
+  import DebugPanel from './DebugPanel.svelte';
+  import { live } from '../stores/live.svelte';
+  import { flows } from '../stores/flows.svelte';
+  import { ui } from '../stores/ui.svelte';
+
+  // ids are monotonic, so this stays correct once the console buffer is capped
+  const lastId = $derived(live.debug.at(-1)?.id ?? 0);
+  let seen = $state(0);
+  const unread = $derived(ui.sideTab === 'debug' ? 0 : Math.max(0, lastId - seen));
+  $effect(() => {
+    if (ui.sideTab === 'debug') seen = lastId;
+  });
+</script>
+
+<div class="editor" class:closed={!ui.sideOpen}>
+  <Palette />
+
+  <SvelteFlowProvider>
+    <FlowCanvas
+      onselect={() => {
+        ui.sideTab = 'inspector';
+        ui.sideOpen = true;
+      }}
+    />
+  </SvelteFlowProvider>
+
+  <aside class="side">
+    <div class="side-tabs">
+      <button class:active={ui.sideTab === 'inspector'} onclick={() => ((ui.sideTab = 'inspector'), (ui.sideOpen = true))}>
+        <SlidersVertical size={14} /> Inspector
+        {#if flows.selected}<span class="dot"></span>{/if}
+      </button>
+      <button class:active={ui.sideTab === 'debug'} onclick={() => ((ui.sideTab = 'debug'), (ui.sideOpen = true))}>
+        <Bug size={14} /> Console
+        {#if unread}<span class="count">{unread > 99 ? '99+' : unread}</span>{/if}
+      </button>
+      <button class="collapse" onclick={() => (ui.sideOpen = !ui.sideOpen)} title={ui.sideOpen ? 'Collapse' : 'Expand'}>
+        {#if ui.sideOpen}<PanelRightClose size={15} />{:else}<PanelRightOpen size={15} />{/if}
+      </button>
+    </div>
+    {#if ui.sideOpen}
+      <div class="side-body" class:pad={ui.sideTab === 'inspector'}>
+        {#if ui.sideTab === 'inspector'}
+          <Inspector />
+        {:else}
+          <DebugPanel />
+        {/if}
+      </div>
+    {/if}
+  </aside>
+</div>
+
+<style>
+  .editor {
+    display: grid;
+    grid-template-columns: 232px minmax(0, 1fr) 380px;
+    height: 100%;
+    transition: grid-template-columns 260ms var(--ease);
+  }
+  .editor.closed {
+    grid-template-columns: 232px minmax(0, 1fr) 52px;
+  }
+  .side {
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    min-width: 0;
+    background: var(--surface);
+    border-left: 1px solid var(--border);
+  }
+  .side-tabs {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    height: 40px;
+    padding: 0 var(--space-2);
+    border-bottom: 1px solid var(--border);
+  }
+  .closed .side-tabs {
+    flex-direction: column;
+    height: auto;
+    padding: var(--space-2) 0;
+    border: 0;
+  }
+  .closed .side-tabs button:not(.collapse) {
+    display: none;
+  }
+  .side-tabs button {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    height: 30px;
+    padding: 0 10px;
+    border: 0;
+    border-radius: var(--radius-sm);
+    background: none;
+    color: var(--text-2);
+    font-size: var(--text-sm);
+    font-weight: 550;
+  }
+  .side-tabs button:hover {
+    background: var(--surface-hover);
+    color: var(--text);
+  }
+  .side-tabs button.active {
+    background: var(--surface-3);
+    color: var(--text);
+  }
+  .collapse {
+    margin-left: auto;
+    width: 32px;
+    justify-content: center;
+    padding: 0 !important;
+  }
+  .closed .collapse {
+    margin: 0;
+  }
+  .dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--accent);
+  }
+  .count {
+    padding: 0 6px;
+    border-radius: 999px;
+    background: var(--accent);
+    color: var(--accent-contrast);
+    font-size: 10px;
+    font-weight: 700;
+    line-height: 16px;
+  }
+  .side-body {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+  }
+  .side-body.pad {
+    padding: var(--space-4);
+  }
+
+  @media (max-width: 900px) {
+    .editor {
+      grid-template-columns: 0 minmax(0, 1fr) 320px;
+    }
+    .editor :global(.palette) {
+      display: none;
+    }
+  }
+</style>

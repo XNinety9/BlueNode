@@ -1,0 +1,19 @@
+# dependencies & builds
+node_modules/
+frontend/dist/
+.venv/
+__pycache__/
+*.py[oc]
+*.egg-info/
+build/
+dist/
+
+# tooling
+.pytest_cache/
+.svelte-kit/
+.vite/
+.DS_Store
+*.log
+
+# local runtime data
+examples/**/errors.log

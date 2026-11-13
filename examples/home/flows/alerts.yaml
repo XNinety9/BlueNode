@@ -1,0 +1,34 @@
+id: alerts
+label: Alerts
+nodes:
+- id: a-catch
+  type: catch
+  x: 0
+  y: 0
+  config:
+    name: Any error
+  wires: [[a-tpl]]
+- id: a-tpl
+  type: template
+  x: 240
+  y: 0
+  config:
+    name: Format
+    template: '⚠ {{ error.source.name }}: {{ error.message }}'
+  wires: [[a-ntf, a-file]]
+- id: a-ntf
+  type: ui-notification
+  x: 480
+  y: -40
+  config:
+    name: Toast
+    level: error
+  wires: []
+- id: a-file
+  type: file-out
+  x: 480
+  y: 50
+  config:
+    name: errors.log
+    path: errors.log
+  wires: [[]]

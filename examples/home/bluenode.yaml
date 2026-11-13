@@ -1,0 +1,5 @@
+name: home-automation
+flows:
+- living
+- garden
+- alerts

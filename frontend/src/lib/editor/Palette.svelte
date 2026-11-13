@@ -1,0 +1,213 @@
+<script lang="ts">
+  import { Search, ChevronDown, Package } from '@lucide/svelte';
+  import { slide } from 'svelte/transition';
+  import { categories, nodeTypes, type NodeType } from '../catalog';
+  import { canvas } from './canvas';
+
+  let query = $state('');
+  let collapsed = $state<Record<string, boolean>>({});
+
+  const groups = $derived(
+    categories
+      .map((c) => ({
+        ...c,
+        items: nodeTypes.filter(
+          (t) =>
+            t.category === c.id &&
+            (!query ||
+              t.label.toLowerCase().includes(query.toLowerCase()) ||
+              t.description.toLowerCase().includes(query.toLowerCase())),
+        ),
+      }))
+      .filter((g) => g.items.length),
+  );
+
+  function ondragstart(e: DragEvent, t: NodeType) {
+    e.dataTransfer?.setData('application/bluenode', t.type);
+    if (e.dataTransfer) e.dataTransfer.effectAllowed = 'move';
+  }
+</script>
+
+<aside class="palette">
+  <div class="search">
+    <Search size={14} />
+    <input placeholder="Filter nodes" bind:value={query} />
+  </div>
+
+  <div class="list">
+    {#each groups as g (g.id)}
+      <section>
+        <button class="cat" onclick={() => (collapsed[g.id] = !collapsed[g.id])}>
+          <span class="swatch" style="background: var(--cat-{g.id})"></span>
+          <span class="label">{g.label}</span>
+          <span class="count">{g.items.length}</span>
+          <span class="chev" class:closed={collapsed[g.id] && !query}><ChevronDown size={14} /></span>
+        </button>
+        {#if !collapsed[g.id] || query}
+          <div class="items" transition:slide={{ duration: 160 }}>
+            {#each g.items as t (t.type)}
+              <div
+                class="item"
+                role="button"
+                tabindex="0"
+                draggable="true"
+                title={t.description}
+                style="--cat: var(--cat-{t.category})"
+                ondragstart={(e) => ondragstart(e, t)}
+                ondblclick={() => canvas.addAtCenter(t.type)}
+                onkeydown={(e) => e.key === 'Enter' && canvas.addAtCenter(t.type)}
+              >
+                <span class="icon"><t.icon size={14} strokeWidth={2.1} /></span>
+                <span class="name">{t.label}</span>
+                {#if t.widget}<span class="tag">UI</span>{/if}
+              </div>
+            {/each}
+          </div>
+        {/if}
+      </section>
+    {/each}
+  </div>
+
+  <button class="manage">
+    <Package size={14} /> Manage palette
+  </button>
+</aside>
+
+<style>
+  .palette {
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    background: var(--surface);
+    border-right: 1px solid var(--border);
+  }
+  .search {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    margin: var(--space-3);
+    padding: 0 10px;
+    height: 34px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    background: var(--surface-2);
+    color: var(--text-3);
+  }
+  .search:focus-within {
+    border-color: var(--accent);
+    box-shadow: 0 0 0 3px var(--accent-soft);
+  }
+  .search input {
+    flex: 1;
+    min-width: 0;
+    border: 0;
+    outline: 0;
+    background: none;
+    font-size: var(--text-sm);
+  }
+  .list {
+    flex: 1;
+    overflow-y: auto;
+    padding: 0 var(--space-2) var(--space-3);
+  }
+  section + section {
+    margin-top: var(--space-1);
+  }
+  .cat {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    width: 100%;
+    padding: 8px 6px;
+    border: 0;
+    background: none;
+    border-radius: var(--radius-sm);
+  }
+  .cat:hover {
+    background: var(--surface-hover);
+  }
+  .swatch {
+    width: 8px;
+    height: 8px;
+    border-radius: 3px;
+  }
+  .count {
+    margin-left: auto;
+    font-size: var(--text-xs);
+    color: var(--text-3);
+  }
+  .chev {
+    display: flex;
+    color: var(--text-3);
+    transition: rotate var(--dur) var(--ease);
+  }
+  .chev.closed {
+    rotate: -90deg;
+  }
+  .items {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    padding: 2px 0 6px;
+  }
+  .item {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 5px 8px 5px 5px;
+    border: 1px solid transparent;
+    border-radius: var(--radius-sm);
+    cursor: grab;
+    font-size: var(--text-sm);
+    user-select: none;
+    transition:
+      background var(--dur-fast) var(--ease),
+      border-color var(--dur-fast) var(--ease);
+  }
+  .item:hover {
+    background: var(--surface-2);
+    border-color: var(--border);
+  }
+  .item:active {
+    cursor: grabbing;
+  }
+  .icon {
+    display: grid;
+    place-items: center;
+    width: 26px;
+    height: 26px;
+    border-radius: 7px;
+    color: var(--cat);
+    background: color-mix(in srgb, var(--cat) 14%, transparent);
+  }
+  .name {
+    font-weight: 500;
+  }
+  .tag {
+    margin-left: auto;
+    padding: 1px 6px;
+    border-radius: 999px;
+    background: var(--accent-soft);
+    color: var(--accent);
+    font-size: 9.5px;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+  }
+  .manage {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: var(--space-2);
+    margin: var(--space-3);
+    height: 34px;
+    border: 1px dashed var(--border-strong);
+    border-radius: var(--radius-sm);
+    background: none;
+    color: var(--text-2);
+    font-size: var(--text-sm);
+  }
+  .manage:hover {
+    color: var(--accent);
+    border-color: var(--accent);
+  }
+</style>

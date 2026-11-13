@@ -1,0 +1,73 @@
+"""Event bus: runtime → editor/dashboard clients (over WebSocket).
+
+Events are small JSON dicts with a "t" (type) key. Messages are sanitized
+before leaving the runtime: bytes become {"$bytes": <base64 preview>, "size": n},
+long strings and deep structures are truncated, unknown objects are repr()'d.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import base64
+import logging
+from typing import Any
+
+log = logging.getLogger("bluenode.events")
+
+MAX_STR = 4000
+MAX_BYTES_PREVIEW = 512
+MAX_DEPTH = 8
+MAX_ITEMS = 200
+
+
+def sanitize(value: Any, depth: int = 0) -> Any:
+    """Make any message value JSON-serializable and reasonably small."""
+    if value is None or isinstance(value, bool | int | float):
+        return value
+    if isinstance(value, str):
+        return value if len(value) <= MAX_STR else value[:MAX_STR] + "…"
+    if isinstance(value, bytes | bytearray | memoryview):
+        raw = bytes(value)
+        return {"$bytes": base64.b64encode(raw[:MAX_BYTES_PREVIEW]).decode(), "size": len(raw)}
+    if depth >= MAX_DEPTH:
+        return "…"
+    if isinstance(value, dict):
+        out = {}
+        for i, (k, v) in enumerate(value.items()):
+            if i >= MAX_ITEMS:
+                out["…"] = f"{len(value) - MAX_ITEMS} more keys"
+                break
+            out[str(k)] = sanitize(v, depth + 1)
+        return out
+    if isinstance(value, list | tuple | set | frozenset):
+        items = list(value)
+        out_list = [sanitize(v, depth + 1) for v in items[:MAX_ITEMS]]
+        if len(items) > MAX_ITEMS:
+            out_list.append(f"… {len(items) - MAX_ITEMS} more items")
+        return out_list
+    return repr(value)
+
+
+class EventBus:
+    def __init__(self) -> None:
+        self._subscribers: set[asyncio.Queue[dict[str, Any]]] = set()
+
+    def subscribe(self) -> asyncio.Queue[dict[str, Any]]:
+        q: asyncio.Queue[dict[str, Any]] = asyncio.Queue(maxsize=2000)
+        self._subscribers.add(q)
+        return q
+
+    def unsubscribe(self, q: asyncio.Queue[dict[str, Any]]) -> None:
+        self._subscribers.discard(q)
+
+    def emit(self, event: dict[str, Any]) -> None:
+        for q in list(self._subscribers):
+            try:
+                q.put_nowait(event)
+            except asyncio.QueueFull:
+                # slow client: drop the oldest event rather than blocking the runtime
+                try:
+                    q.get_nowait()
+                    q.put_nowait(event)
+                except (asyncio.QueueEmpty, asyncio.QueueFull):
+                    pass

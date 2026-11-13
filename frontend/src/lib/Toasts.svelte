@@ -1,0 +1,57 @@
+<script lang="ts">
+  import { fly } from 'svelte/transition';
+  import { flip } from 'svelte/animate';
+  import { Info, CircleCheck, TriangleAlert, CircleX } from '@lucide/svelte';
+  import { live } from './stores/live.svelte';
+
+  const icons = { info: Info, success: CircleCheck, warning: TriangleAlert, error: CircleX };
+</script>
+
+<div class="toasts" aria-live="polite">
+  {#each live.toasts as t (t.id)}
+    {@const Icon = icons[t.level]}
+    <div class="toast {t.level}" in:fly={{ y: 16, duration: 220 }} out:fly={{ x: 40, duration: 180 }} animate:flip={{ duration: 200 }}>
+      <Icon size={16} />
+      <span>{t.text}</span>
+    </div>
+  {/each}
+</div>
+
+<style>
+  .toasts {
+    position: fixed;
+    right: var(--space-4);
+    bottom: var(--space-4);
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+    z-index: 100;
+    pointer-events: none;
+  }
+  .toast {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    min-width: 260px;
+    max-width: 380px;
+    padding: 10px 14px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md);
+    background: var(--surface);
+    box-shadow: var(--shadow-lg);
+    font-size: var(--text-sm);
+    pointer-events: auto;
+  }
+  .toast.info :global(svg) {
+    color: var(--accent);
+  }
+  .toast.success :global(svg) {
+    color: var(--ok);
+  }
+  .toast.warning :global(svg) {
+    color: var(--warn);
+  }
+  .toast.error :global(svg) {
+    color: var(--danger);
+  }
+</style>

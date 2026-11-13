@@ -1,0 +1,341 @@
+<script lang="ts">
+  import {
+    SvelteFlow,
+    Background,
+    BackgroundVariant,
+    MiniMap,
+    Panel,
+    useSvelteFlow,
+    type NodeTypes,
+    type EdgeTypes,
+    type Node,
+  } from '@xyflow/svelte';
+  import { Plus, ZoomIn, ZoomOut, Maximize, Wand2, Map as MapIcon } from '@lucide/svelte';
+  import BlueNode from './BlueNode.svelte';
+  import PulseEdge from './PulseEdge.svelte';
+  import { flows } from '../stores/flows.svelte';
+  import { ui } from '../stores/ui.svelte';
+  import { nodeTypeMap } from '../catalog';
+  import type { BNData } from '../types';
+  import { canvas } from './canvas';
+  import { autoLayout } from './layout';
+  import EdgePeek from './EdgePeek.svelte';
+  import { peek } from './peek.svelte';
+
+  let { onselect }: { onselect: () => void } = $props();
+
+  const nodeTypes: NodeTypes = { bn: BlueNode as NodeTypes[string] };
+  const edgeTypes: EdgeTypes = { pulse: PulseEdge };
+
+  const { screenToFlowPosition, fitView, zoomIn, zoomOut, setCenter, getViewport } = useSvelteFlow();
+  let wrapper: HTMLDivElement;
+  let showMinimap = $state(true);
+  let dragOver = $state(false);
+
+  canvas.addAtCenter = (type) => {
+    const r = wrapper.getBoundingClientRect();
+    const p = screenToFlowPosition({ x: r.left + r.width / 2 - 85, y: r.top + r.height / 2 - 24 });
+    flows.addNode(type, p);
+    onselect();
+  };
+  canvas.fitView = () => fitView({ padding: 0.2, maxZoom: 1.2, duration: 400 });
+  canvas.autoLayout = () => {
+    flows.active.nodes = autoLayout(flows.active.nodes, flows.active.edges);
+    flows.markStructureChanged();
+    setTimeout(() => fitView({ padding: 0.2, maxZoom: 1.2, duration: 500 }), 30);
+  };
+  canvas.focusNode = (id) => {
+    const tab = flows.tabs.find((t) => t.nodes.some((n) => n.id === id));
+    if (!tab) return;
+    flows.activeId = tab.id;
+    flows.selectedId = id;
+    tab.nodes = tab.nodes.map((n) => ({ ...n, selected: n.id === id }));
+    setTimeout(() => {
+      const n = tab.nodes.find((x) => x.id === id);
+      if (n) setCenter(n.position.x + 90, n.position.y + 24, { zoom: Math.max(getViewport().zoom, 1.1), duration: 500 });
+    }, 60);
+    onselect();
+  };
+
+  function ondrop(e: DragEvent) {
+    e.preventDefault();
+    dragOver = false;
+    const type = e.dataTransfer?.getData('application/bluenode');
+    if (!type) return;
+    const p = screenToFlowPosition({ x: e.clientX - 85, y: e.clientY - 24 });
+    flows.addNode(type, p);
+    onselect();
+  }
+
+  function ondragover(e: DragEvent) {
+    if (!e.dataTransfer?.types.includes('application/bluenode')) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = 'move';
+    dragOver = true;
+  }
+
+  function minimapClass(n: Node) {
+    return `mm mm-${nodeTypeMap[(n.data as BNData).type]?.category ?? 'common'}`;
+  }
+</script>
+
+<div class="canvas-wrap">
+  <div class="tabs">
+    {#each flows.tabs as tab (tab.id)}
+      <button
+        class="tab"
+        class:active={tab.id === flows.activeId}
+        onclick={() => ((flows.activeId = tab.id), (peek.edgeId = null))}
+      >
+        {tab.label}
+        <span class="n">{tab.nodes.length}</span>
+      </button>
+    {/each}
+    <button class="tab add" onclick={() => flows.addTab()} aria-label="Add flow"><Plus size={14} /></button>
+  </div>
+
+  <div
+    class="canvas"
+    class:drag-over={dragOver}
+    bind:this={wrapper}
+    {ondrop}
+    {ondragover}
+    ondragleave={() => (dragOver = false)}
+    role="application"
+  >
+    {#key flows.activeId}
+      <SvelteFlow
+        bind:nodes={flows.active.nodes}
+        bind:edges={flows.active.edges}
+        {nodeTypes}
+        {edgeTypes}
+        colorMode={ui.theme}
+        defaultEdgeOptions={{ type: 'pulse' }}
+        fitView
+        fitViewOptions={{ padding: 0.25, maxZoom: 1 }}
+        initialViewport={{ x: 80, y: 80, zoom: 1 }}
+        snapGrid={[10, 10]}
+        minZoom={0.2}
+        maxZoom={2.5}
+        deleteKey={['Backspace', 'Delete']}
+        proOptions={{ hideAttribution: true }}
+        onconnect={() => flows.markStructureChanged()}
+        ondelete={() => flows.markStructureChanged()}
+        onnodedragstop={({ nodes }) => nodes.forEach((n) => flows.changed.add(n.id))}
+        onselectionchange={({ nodes }) => {
+          flows.selectedId = nodes[0]?.id ?? null;
+          if (nodes.length) onselect();
+        }}
+      >
+        <Background variant={BackgroundVariant.Dots} gap={22} size={1.6} />
+        {#if showMinimap}
+          <MiniMap
+            nodeClass={minimapClass}
+            nodeBorderRadius={6}
+            pannable
+            zoomable
+            position="bottom-right"
+            width={180}
+            height={110}
+          />
+        {/if}
+        <Panel position="bottom-left">
+          <div class="toolbar">
+            <button onclick={() => zoomIn({ duration: 200 })} title="Zoom in"><ZoomIn size={15} /></button>
+            <button onclick={() => zoomOut({ duration: 200 })} title="Zoom out"><ZoomOut size={15} /></button>
+            <button onclick={() => canvas.fitView()} title="Fit view"><Maximize size={15} /></button>
+            <span class="sep"></span>
+            <button onclick={() => canvas.autoLayout()} title="Auto-arrange"><Wand2 size={15} /></button>
+            <button class:on={showMinimap} onclick={() => (showMinimap = !showMinimap)} title="Minimap">
+              <MapIcon size={15} />
+            </button>
+          </div>
+        </Panel>
+      </SvelteFlow>
+    {/key}
+
+    <EdgePeek />
+
+    {#if flows.active.nodes.length === 0}
+      <div class="empty">
+        <p class="title">This flow is empty</p>
+        <p>Drag a node from the palette, or press <span class="kbd">Ctrl K</span> to add one.</p>
+      </div>
+    {/if}
+  </div>
+</div>
+
+<style>
+  .canvas-wrap {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    min-height: 0;
+    background: var(--bg-canvas);
+  }
+  .tabs {
+    display: flex;
+    align-items: flex-end;
+    gap: 2px;
+    height: 40px;
+    padding: 0 var(--space-3);
+    border-bottom: 1px solid var(--border);
+    background: var(--surface);
+    overflow-x: auto;
+  }
+  .tab {
+    position: relative;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    height: 32px;
+    padding: 0 var(--space-3);
+    border: 0;
+    border-radius: 8px 8px 0 0;
+    background: none;
+    color: var(--text-2);
+    font-size: var(--text-sm);
+    font-weight: 500;
+    white-space: nowrap;
+  }
+  .tab:hover {
+    color: var(--text);
+    background: var(--surface-hover);
+  }
+  .tab.active {
+    color: var(--text);
+  }
+  .tab.active::after {
+    content: '';
+    position: absolute;
+    left: 10px;
+    right: 10px;
+    bottom: -1px;
+    height: 2px;
+    border-radius: 2px;
+    background: var(--accent);
+  }
+  .tab .n {
+    padding: 0 6px;
+    border-radius: 999px;
+    background: var(--surface-3);
+    color: var(--text-3);
+    font-size: 10.5px;
+  }
+  .tab.add {
+    width: 32px;
+    justify-content: center;
+    padding: 0;
+  }
+
+  .canvas {
+    position: relative;
+    flex: 1;
+    min-height: 0;
+  }
+  .canvas.drag-over {
+    outline: 2px dashed var(--accent);
+    outline-offset: -8px;
+  }
+
+  .toolbar {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    padding: 4px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md);
+    background: var(--surface);
+    box-shadow: var(--shadow-md);
+  }
+  .toolbar button {
+    display: grid;
+    place-items: center;
+    width: 30px;
+    height: 30px;
+    border: 0;
+    border-radius: 7px;
+    background: none;
+    color: var(--text-2);
+  }
+  .toolbar button:hover {
+    background: var(--surface-hover);
+    color: var(--text);
+  }
+  .toolbar button.on {
+    color: var(--accent);
+  }
+  .sep {
+    width: 1px;
+    height: 18px;
+    margin: 0 3px;
+    background: var(--border);
+  }
+
+  .empty {
+    position: absolute;
+    inset: 0;
+    display: grid;
+    place-content: center;
+    text-align: center;
+    color: var(--text-3);
+    pointer-events: none;
+  }
+  .empty p {
+    margin: 4px;
+  }
+  .empty .title {
+    color: var(--text-2);
+    font-weight: 600;
+    font-size: var(--text-lg);
+  }
+
+  /* Svelte Flow theming */
+  .canvas :global(.svelte-flow) {
+    --xy-background-color: var(--bg-canvas);
+    --xy-background-pattern-color: var(--grid-dot);
+    --xy-selection-background-color: var(--accent-soft);
+    --xy-selection-border: 1px solid var(--accent);
+    --xy-connectionline-stroke: var(--accent);
+    --xy-connectionline-stroke-width: 2;
+    --xy-minimap-background-color: var(--surface);
+    --xy-minimap-mask-background-color: color-mix(in srgb, var(--bg) 70%, transparent);
+    --xy-edge-label-background-color: transparent;
+    background: var(--bg-canvas);
+  }
+  .canvas :global(.svelte-flow__minimap) {
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md);
+    overflow: hidden;
+    box-shadow: var(--shadow-md);
+  }
+  .canvas :global(.mm) {
+    fill: var(--cat-common);
+  }
+  .canvas :global(.mm-function) {
+    fill: var(--cat-function);
+  }
+  .canvas :global(.mm-logic) {
+    fill: var(--cat-logic);
+  }
+  .canvas :global(.mm-network) {
+    fill: var(--cat-network);
+  }
+  .canvas :global(.mm-dashboard) {
+    fill: var(--cat-dashboard);
+  }
+  .canvas :global(.mm-storage) {
+    fill: var(--cat-storage);
+  }
+  .canvas :global(.svelte-flow__node) {
+    border: 0;
+    background: none;
+    padding: 0;
+    box-shadow: none;
+  }
+  .canvas :global(.svelte-flow__edge-label) {
+    background: none;
+    padding: 0;
+    z-index: 20;
+  }
+</style>

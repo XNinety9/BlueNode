@@ -1,0 +1,261 @@
+<script lang="ts">
+  import { Handle, Position, type NodeProps } from '@xyflow/svelte';
+  import { LayoutDashboard, Play } from '@lucide/svelte';
+  import { typeOf, outputCount } from '../catalog';
+  import { flows } from '../stores/flows.svelte';
+  import { live } from '../stores/live.svelte';
+  import type { BNNode } from '../types';
+
+  let { id, data, selected }: NodeProps<BNNode> = $props();
+
+  const t = $derived(typeOf(data.type));
+  const outs = $derived(outputCount(t, data.config));
+  const name = $derived(String(data.config.name || t.label));
+  const status = $derived(live.status.get(id));
+  const changed = $derived(flows.changed.has(id));
+
+  // flash when a message leaves this node
+  let flash = $state(false);
+  let lastPulse = 0;
+  $effect(() => {
+    let latest = 0;
+    for (const e of flows.allEdges) if (e.source === id) latest = Math.max(latest, live.pulses.get(e.id) ?? 0);
+    if (latest > lastPulse) {
+      lastPulse = latest;
+      flash = true;
+      setTimeout(() => (flash = false), 300);
+    }
+  });
+
+  function outTop(i: number, count: number) {
+    return `${((i + 1) / (count + 1)) * 100}%`;
+  }
+</script>
+
+{#if data.type === 'comment'}
+  <div class="comment" class:selected>{name}</div>
+{:else}
+  <div class="node" class:selected class:flash style="--cat: var(--cat-{t.category})">
+    {#if data.type === 'inject'}
+      <button class="inject nodrag" title="Inject now" onclick={() => live.inject(id)}>
+        <Play size={10} fill="currentColor" />
+      </button>
+    {/if}
+
+    <div class="icon"><t.icon size={16} strokeWidth={2.1} /></div>
+    <div class="text">
+      <div class="name">{name}</div>
+      {#if data.config.name}<div class="kind">{t.label}</div>{/if}
+    </div>
+    {#if t.widget}
+      <span class="widget" title="Has a dashboard widget"><LayoutDashboard size={12} /></span>
+    {/if}
+    {#if changed}<span class="changed" title="Modified — not deployed"></span>{/if}
+
+    {#if t.inputs > 0}
+      <Handle type="target" position={Position.Left} id="in" />
+    {/if}
+    {#each Array(outs) as _, i}
+      <Handle
+        type="source"
+        position={Position.Right}
+        id="out-{i}"
+        style="top: {outTop(i, outs)}"
+        title={t.outputLabels?.[i]}
+      />
+      {#if t.outputLabels && outs > 1}
+        <span class="out-label" style="top: {outTop(i, outs)}">{t.outputLabels[i]}</span>
+      {/if}
+    {/each}
+
+    {#if status}
+      <div class="status">
+        <span class="dot {status.color}"></span>{status.text}
+      </div>
+    {/if}
+  </div>
+{/if}
+
+<style>
+  .node {
+    position: relative;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-width: 170px;
+    max-width: 240px;
+    height: 48px;
+    padding: 0 14px 0 6px;
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    background: var(--surface);
+    box-shadow: var(--shadow-sm);
+    transition:
+      box-shadow var(--dur) var(--ease),
+      border-color var(--dur) var(--ease);
+  }
+  .node::before {
+    content: '';
+    position: absolute;
+    inset: -1px;
+    border-radius: 12px;
+    pointer-events: none;
+    box-shadow: 0 0 0 0 color-mix(in srgb, var(--cat) 60%, transparent);
+    transition: box-shadow 300ms var(--ease);
+  }
+  .node.flash::before {
+    box-shadow: 0 0 0 4px color-mix(in srgb, var(--cat) 22%, transparent);
+  }
+  .node:hover {
+    box-shadow: var(--shadow-md);
+    border-color: var(--border-strong);
+  }
+  .node.selected {
+    border-color: var(--accent);
+    box-shadow:
+      0 0 0 3px var(--accent-soft),
+      var(--shadow-md);
+  }
+
+  .icon {
+    flex: none;
+    display: grid;
+    place-items: center;
+    width: 34px;
+    height: 34px;
+    border-radius: 9px;
+    color: var(--cat);
+    background: color-mix(in srgb, var(--cat) 14%, transparent);
+  }
+  .text {
+    min-width: 0;
+    line-height: 1.2;
+  }
+  .name {
+    font-size: 13px;
+    font-weight: 600;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .kind {
+    font-size: 11px;
+    color: var(--text-3);
+  }
+  .widget {
+    margin-left: auto;
+    padding-left: 6px;
+    color: var(--text-3);
+    display: flex;
+  }
+  .changed {
+    position: absolute;
+    top: -4px;
+    right: -4px;
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+    background: var(--accent);
+    border: 2px solid var(--bg-canvas);
+  }
+
+  .inject {
+    position: absolute;
+    left: -30px;
+    top: 50%;
+    translate: 0 -50%;
+    display: grid;
+    place-items: center;
+    width: 22px;
+    height: 22px;
+    border: 1px solid var(--border);
+    border-radius: 7px;
+    background: var(--surface);
+    color: var(--cat-common);
+    box-shadow: var(--shadow-sm);
+    transition: all var(--dur-fast) var(--ease);
+  }
+  .inject:hover {
+    color: var(--accent);
+    border-color: var(--accent);
+  }
+  .inject:active {
+    scale: 0.9;
+  }
+
+  .out-label {
+    position: absolute;
+    left: calc(100% + 10px);
+    translate: 0 -120%;
+    font-size: 10px;
+    color: var(--text-3);
+    white-space: nowrap;
+    pointer-events: none;
+  }
+
+  .status {
+    position: absolute;
+    top: calc(100% + 5px);
+    left: 8px;
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    font-size: 10.5px;
+    color: var(--text-2);
+    white-space: nowrap;
+  }
+  .dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+  }
+  .dot.green {
+    background: var(--ok);
+  }
+  .dot.blue {
+    background: var(--accent);
+  }
+  .dot.yellow {
+    background: var(--warn);
+  }
+  .dot.red {
+    background: var(--danger);
+  }
+  .dot.grey {
+    background: var(--text-3);
+  }
+
+  .comment {
+    max-width: 420px;
+    padding: 4px 8px;
+    border-radius: var(--radius-sm);
+    color: var(--text-3);
+    font-size: 12.5px;
+    font-weight: 500;
+    font-style: italic;
+  }
+  .comment.selected {
+    outline: 1px dashed var(--accent);
+  }
+
+  /* Handles */
+  .node :global(.svelte-flow__handle) {
+    width: 11px;
+    height: 11px;
+    border: 2px solid var(--surface);
+    background: var(--border-strong);
+    transition:
+      background var(--dur-fast) var(--ease),
+      scale var(--dur-fast) var(--ease);
+  }
+  .node :global(.svelte-flow__handle:hover) {
+    background: var(--accent);
+    scale: 1.3;
+  }
+  .node :global(.svelte-flow__handle-left) {
+    left: -6px;
+  }
+  .node :global(.svelte-flow__handle-right) {
+    right: -6px;
+  }
+</style>

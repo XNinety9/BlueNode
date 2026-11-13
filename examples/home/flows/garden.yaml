@@ -1,0 +1,62 @@
+id: garden
+label: Garden
+nodes:
+- id: g-inj
+  type: inject
+  x: 0
+  y: 0
+  config:
+    name: Every 10 min
+    repeat: interval
+    interval: 600
+    once: true
+  wires: [[g-http]]
+- id: g-http
+  type: http-request
+  x: 240
+  y: 0
+  config:
+    name: Weather API
+    url: https://api.open-meteo.com/v1/forecast?latitude=48.85&longitude=2.35&current=temperature_2m,relative_humidity_2m,wind_speed_10m
+  wires: [[g-tpl, g-hum]]
+- id: g-tpl
+  type: template
+  x: 500
+  y: -60
+  config:
+    name: Summary
+    template: '{{ payload.current.temperature_2m }}°C · wind {{ payload.current.wind_speed_10m }} km/h'
+  wires: [[g-txt]]
+- id: g-hum
+  type: function
+  x: 500
+  y: 60
+  config:
+    name: Needs watering?
+    code:
+      $file: garden/g-hum.py
+  wires: [[g-flt]]
+- id: g-txt
+  type: ui-text
+  x: 760
+  y: -60
+  config:
+    name: Weather
+    group: Garden
+    label: Outside
+  wires: []
+- id: g-flt
+  type: filter
+  x: 760
+  y: 60
+  config:
+    name: On change
+  wires: [[g-out]]
+- id: g-out
+  type: mqtt-out
+  x: 1000
+  y: 60
+  config:
+    name: Sprinkler
+    topic: garden/sprinkler/set
+  wires: []

@@ -1,0 +1,173 @@
+import asyncio
+from pathlib import Path
+
+from fastapi.testclient import TestClient
+
+from bluenode.project import Project
+from bluenode.registry import default_registry
+from bluenode.runtime import FlowDef, NodeDef, Runtime
+from bluenode.server import create_app
+
+REG = default_registry()
+
+DOUBLE = """
+async def on_message(msg, send):
+    msg["payload"] = msg["payload"] * 2
+    await send(msg)
+"""
+
+BOOM = """
+def on_message(msg, send):
+    raise ValueError("boom")
+"""
+
+
+def flow(*nodes: NodeDef) -> list[FlowDef]:
+    return [FlowDef(id="f1", label="Flow 1", nodes=list(nodes))]
+
+
+def nd(id: str, type: str, wires: list[list[str]] | None = None, **config) -> NodeDef:
+    return NodeDef(id=id, type=type, flow_id="f1", config=config, wires=wires or [])
+
+
+def debug_payloads(rt: Runtime) -> list:
+    return [e["value"].get("payload") for e in rt.debug_log if e["kind"] == "debug"]
+
+
+async def settle() -> None:
+    for _ in range(5):
+        await asyncio.sleep(0.01)
+
+
+async def test_messages_flow_through_wires() -> None:
+    rt = Runtime(REG)
+    await rt.deploy(
+        flow(
+            nd("inj", "inject", [["fn"]], payload="21"),
+            nd("fn", "function", [["dbg"]], code=DOUBLE),
+            nd("dbg", "debug"),
+        )
+    )
+    assert rt.inject("inj")
+    await settle()
+    assert debug_payloads(rt) == [42]
+    await rt.stop()
+
+
+async def test_fan_out_gives_each_branch_its_own_copy() -> None:
+    mutate = 'def on_message(msg, send):\n    msg["payload"] = "changed"\n    return msg\n'
+    rt = Runtime(REG)
+    await rt.deploy(
+        flow(
+            nd("inj", "inject", [["a", "b"]], payload='"orig"'),
+            nd("a", "function", [["dbg"]], code=mutate),
+            nd("b", "debug"),
+            nd("dbg", "debug"),
+        )
+    )
+    rt.inject("inj")
+    await settle()
+    assert sorted(debug_payloads(rt)) == ["changed", "orig"]
+    await rt.stop()
+
+
+async def test_errors_go_to_catch_nodes() -> None:
+    rt = Runtime(REG)
+    await rt.deploy(
+        flow(
+            nd("inj", "inject", [["fn"]]),
+            nd("fn", "function", [[]], code=BOOM),
+            nd("catch", "catch", [["dbg"]]),
+            nd("dbg", "debug"),
+        )
+    )
+    rt.inject("inj")
+    await settle()
+    caught = [e["value"] for e in rt.debug_log if e["kind"] == "debug"]
+    assert caught and "boom" in caught[0]["error"]["message"]
+    assert caught[0]["error"]["source"]["id"] == "fn"
+    await rt.stop()
+
+
+async def test_redeploy_only_restarts_changed_nodes() -> None:
+    rt = Runtime(REG)
+    nodes = [nd("inj", "inject", [["dbg"]]), nd("dbg", "debug")]
+    await rt.deploy(flow(*nodes))
+    inj, dbg = rt.nodes["inj"], rt.nodes["dbg"]
+
+    res = await rt.deploy(flow(nd("inj", "inject", [["dbg"]], payload='"x"'), nd("dbg", "debug")))
+    assert res.stopped == 1 and res.started == 1
+    assert rt.nodes["inj"] is not inj and rt.nodes["dbg"] is dbg
+    await rt.stop()
+
+
+async def test_redeploy_with_explicit_defaults_restarts_nothing() -> None:
+    rt = Runtime(REG)
+    await rt.deploy(flow(nd("inj", "inject", [["dbg"]], payload="1"), nd("dbg", "debug")))
+    # the editor sends full configs (defaults filled in) — that is not a change
+    res = await rt.deploy(
+        flow(
+            nd("inj", "inject", [["dbg"]], payload="1", topic="", repeat="none", interval=60, once=False, name=""),
+            nd("dbg", "debug", output="msg.payload", active=True, console=False),
+        )
+    )
+    assert (res.stopped, res.started) == (0, 0)
+    await rt.stop()
+
+
+async def test_invalid_config_and_unknown_type_are_reported() -> None:
+    rt = Runtime(REG)
+    res = await rt.deploy(flow(nd("a", "nope"), nd("b", "inject", interval=-5)))
+    assert set(res.errors) == {"a", "b"}
+    assert rt.statuses["a"]["color"] == "red"
+    await rt.stop()
+
+
+async def test_function_syntax_error_sets_status() -> None:
+    rt = Runtime(REG)
+    res = await rt.deploy(flow(nd("fn", "function", code="def on_message(msg, send)\n  pass")))
+    assert "fn" in res.errors
+    assert "syntax error" in rt.statuses["fn"]["text"]
+    await rt.stop()
+
+
+def test_project_roundtrip_keeps_code_in_py_files(tmp_path: Path) -> None:
+    proj = Project(tmp_path, REG)
+    flows = flow(nd("fn", "function", [["dbg"]], code=DOUBLE, name="Double"), nd("dbg", "debug"))
+    proj.save_flows(flows)
+    assert (tmp_path / "flows" / "f1" / "fn.py").read_text() == DOUBLE
+    assert "$file" in (tmp_path / "flows" / "f1.yaml").read_text()
+    loaded = proj.load_flows()
+    assert loaded[0].nodes[0].config["code"] == DOUBLE
+    assert loaded[0].nodes[0].wires == [["dbg"]]
+
+    proj.save_flows(flow(nd("dbg", "debug")))  # function node deleted → its file too
+    assert not (tmp_path / "flows" / "f1" / "fn.py").exists()
+
+
+def test_api_deploy_inject_and_http_in(tmp_path: Path) -> None:
+    app = create_app(tmp_path, registry=REG)
+    with TestClient(app) as client:
+        assert {t["type"] for t in client.get("/api/node-types").json()} >= {"inject", "function", "ui-gauge"}
+        tabs = {
+            "tabs": [
+                {
+                    "id": "api",
+                    "label": "API",
+                    "nodes": [
+                        {"id": "in", "type": "http-in", "config": {"method": "GET", "url": "/hello"}},
+                        {"id": "tpl", "type": "template", "config": {"template": "Hello {{ payload.name }}"}},
+                        {"id": "out", "type": "http-response", "config": {}},
+                    ],
+                    "edges": [{"source": "in", "target": "tpl"}, {"source": "tpl", "target": "out"}],
+                }
+            ]
+        }
+        r = client.put("/api/flows", json=tabs)
+        assert r.status_code == 200 and r.json()["errors"] == {}
+        assert client.get("/hello", params={"name": "Ada"}).text == "Hello Ada"
+        assert client.get("/api/flows").json()["tabs"][0]["edges"][1] == {"source": "tpl", "output": 0, "target": "out"}
+        assert (tmp_path / "flows" / "api.yaml").exists()
+
+        with client.websocket_connect("/api/ws") as ws:
+            assert ws.receive_json()["t"] == "snapshot"

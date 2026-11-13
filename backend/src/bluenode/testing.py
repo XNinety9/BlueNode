@@ -1,0 +1,83 @@
+"""Helpers to unit-test a node in isolation, without the full runtime.
+
+    async def test_multiply():
+        h = NodeHarness(Multiply, {"factor": 3})
+        await h.start()
+        await h.input({"payload": 2})
+        assert h.sent == [(0, {"payload": 6})]
+        await h.stop()
+"""
+
+from __future__ import annotations
+
+import asyncio
+from typing import Any
+
+from .node import Context, Msg, Node
+
+
+class FakeRuntime:
+    def __init__(self) -> None:
+        self.sent: list[tuple[int, Msg]] = []
+        self.statuses: dict[str, dict[str, str] | None] = {}
+        self.errors: list[tuple[str, Exception, Msg | None]] = []
+        self.widget_values: dict[str, Any] = {}
+        self.widget_series: dict[str, list[float]] = {}
+        self.toasts: list[tuple[str, str]] = []
+        self.global_context = Context()
+        self._flow_ctx: dict[str, Context] = {}
+        self.services: dict[str, Any] = {}
+        self.error_hooks: list[Any] = []
+
+    async def route(self, node: Node, msg: Msg, output: int) -> None:
+        self.sent.append((output, msg))
+
+    def set_status(self, node_id: str, status: dict[str, str] | None) -> None:
+        self.statuses[node_id] = status
+
+    def report_error(self, node: Node, exc: Exception, msg: Msg | None) -> None:
+        self.errors.append((node.id, exc, msg))
+
+    def flow_context(self, flow_id: str) -> Context:
+        return self._flow_ctx.setdefault(flow_id, Context())
+
+    def set_widget_value(self, node_id: str, value: Any) -> None:
+        self.widget_values[node_id] = value
+
+    def append_widget_point(self, node_id: str, value: float, keep: int) -> None:
+        self.widget_series.setdefault(node_id, []).append(value)
+        del self.widget_series[node_id][:-keep]
+
+    def toast(self, text: str, level: str, duration: float | None = None) -> None:
+        self.toasts.append((text, level))
+
+
+class NodeHarness:
+    def __init__(self, node_cls: type[Node], config: dict[str, Any] | None = None, node_id: str = "n1") -> None:
+        self.rt = FakeRuntime()
+        cfg = node_cls.Config.model_validate(config or {})
+        self.node = node_cls(node_id, cfg, self.rt, "flow1")  # type: ignore[arg-type]
+
+    @property
+    def sent(self) -> list[tuple[int, Msg]]:
+        return self.rt.sent
+
+    @property
+    def status(self) -> dict[str, str] | None:
+        return self.rt.statuses.get(self.node.id)
+
+    async def start(self) -> None:
+        await self.node.on_start()
+
+    async def stop(self) -> None:
+        await self.node._stop()
+
+    async def input(self, msg: Msg) -> None:
+        """Feed one message directly to on_message (synchronously awaited)."""
+        await self.node.on_message(msg, self.node.send)
+
+    async def widget(self, value: Any) -> None:
+        await self.node.on_widget(value, self.node.send)
+
+    async def wait(self, seconds: float) -> None:
+        await asyncio.sleep(seconds)

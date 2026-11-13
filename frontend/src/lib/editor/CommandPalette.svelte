@@ -1,0 +1,287 @@
+<script lang="ts">
+  import { onMount, type Component } from 'svelte';
+  import { fade, scale } from 'svelte/transition';
+  import {
+    Search,
+    Rocket,
+    SunMoon,
+    LayoutDashboard,
+    Workflow,
+    Maximize,
+    Wand2,
+    Plus,
+    CornerDownLeft,
+  } from '@lucide/svelte';
+  import { nodeTypes, typeOf } from '../catalog';
+  import { flows } from '../stores/flows.svelte';
+  import { ui } from '../stores/ui.svelte';
+  import { canvas } from './canvas';
+
+  let { onclose, ondeploy }: { onclose: () => void; ondeploy: () => void } = $props();
+
+  interface Cmd {
+    id: string;
+    group: 'Actions' | 'Add node' | 'Go to node';
+    label: string;
+    hint?: string;
+    icon: Component;
+    color?: string;
+    run: () => void;
+  }
+
+  const inEditor = (fn: () => void) => () => {
+    if (ui.view !== 'editor') {
+      ui.setView('editor');
+      setTimeout(fn, 80);
+    } else fn();
+  };
+
+  const commands: Cmd[] = [
+    { id: 'deploy', group: 'Actions', label: 'Deploy changes', hint: 'Ctrl D', icon: Rocket, run: () => ondeploy() },
+    { id: 'theme', group: 'Actions', label: 'Toggle light / dark theme', icon: SunMoon, run: () => ui.toggleTheme() },
+    { id: 'dash', group: 'Actions', label: 'Open dashboard', icon: LayoutDashboard, run: () => ui.setView('dashboard') },
+    { id: 'flows', group: 'Actions', label: 'Open flow editor', icon: Workflow, run: () => ui.setView('editor') },
+    { id: 'fit', group: 'Actions', label: 'Fit view', icon: Maximize, run: inEditor(() => canvas.fitView()) },
+    { id: 'layout', group: 'Actions', label: 'Auto-arrange current flow', icon: Wand2, run: inEditor(() => canvas.autoLayout()) },
+    { id: 'newflow', group: 'Actions', label: 'New flow tab', icon: Plus, run: inEditor(() => flows.addTab()) },
+    ...nodeTypes.map<Cmd>((t) => ({
+      id: `add-${t.type}`,
+      group: 'Add node',
+      label: t.label,
+      hint: t.description,
+      icon: t.icon,
+      color: `var(--cat-${t.category})`,
+      run: inEditor(() => canvas.addAtCenter(t.type)),
+    })),
+    ...flows.tabs.flatMap((tab) =>
+      tab.nodes
+        .filter((n) => n.data.type !== 'comment')
+        .map<Cmd>((n) => {
+          const t = typeOf(n.data.type);
+          return {
+            id: `go-${n.id}`,
+            group: 'Go to node',
+            label: String(n.data.config.name || t.label),
+            hint: `${t.label} · ${tab.label}`,
+            icon: t.icon,
+            color: `var(--cat-${t.category})`,
+            run: inEditor(() => canvas.focusNode(n.id)),
+          };
+        }),
+    ),
+  ];
+
+  let query = $state('');
+  let index = $state(0);
+  let listEl: HTMLDivElement | undefined = $state();
+  let inputEl: HTMLInputElement | undefined = $state();
+  onMount(() => {
+    // steal focus from whatever had it (e.g. the Monaco editor)
+    requestAnimationFrame(() => inputEl?.focus());
+  });
+
+  function score(c: Cmd, q: string): number {
+    if (!q) return c.group === 'Actions' ? 2 : c.group === 'Add node' ? 1 : 0;
+    const l = c.label.toLowerCase();
+    if (l.startsWith(q)) return 10;
+    if (l.includes(q)) return 6;
+    if ((c.hint ?? '').toLowerCase().includes(q)) return 3;
+    // subsequence match
+    let i = 0;
+    for (const ch of l) if (ch === q[i]) i++;
+    return i === q.length ? 1 : -1;
+  }
+
+  const results = $derived.by(() => {
+    const q = query.trim().toLowerCase();
+    return commands
+      .map((c) => ({ c, s: score(c, q) }))
+      .filter((r) => r.s >= 0)
+      .sort((a, b) => b.s - a.s)
+      .slice(0, q ? 40 : 14)
+      .map((r) => r.c);
+  });
+
+  const grouped = $derived.by(() => {
+    const out: { group: string; items: { c: Cmd; i: number }[] }[] = [];
+    results.forEach((c, i) => {
+      let g = out.find((x) => x.group === c.group);
+      if (!g) out.push((g = { group: c.group, items: [] }));
+      g.items.push({ c, i });
+    });
+    return out;
+  });
+
+  $effect(() => {
+    query;
+    index = 0;
+  });
+
+  function run(c: Cmd | undefined) {
+    if (!c) return;
+    onclose();
+    c.run();
+  }
+
+  function onkeydown(e: KeyboardEvent) {
+    if (e.key === 'Escape') onclose();
+    else if (e.key === 'ArrowDown') {
+      e.preventDefault();
+      index = (index + 1) % results.length;
+    } else if (e.key === 'ArrowUp') {
+      e.preventDefault();
+      index = (index - 1 + results.length) % results.length;
+    } else if (e.key === 'Enter') {
+      e.preventDefault();
+      run(results[index]);
+    } else return;
+    queueMicrotask(() => listEl?.querySelector('.sel')?.scrollIntoView({ block: 'nearest' }));
+  }
+</script>
+
+<svelte:window onkeydown={(e) => e.key === 'Escape' && onclose()} />
+
+<div class="overlay" transition:fade={{ duration: 120 }} onclick={onclose} role="presentation"></div>
+<div class="palette" role="dialog" aria-label="Command palette" transition:scale={{ start: 0.97, duration: 160 }}>
+  <div class="search">
+    <Search size={17} />
+    <input
+      bind:this={inputEl}
+      placeholder="Type a command, a node to add, or a node to find…"
+      bind:value={query}
+      {onkeydown}
+    />
+    <span class="kbd">Esc</span>
+  </div>
+  <div class="list" bind:this={listEl}>
+    {#each grouped as g (g.group)}
+      <div class="group label">{g.group}</div>
+      {#each g.items as { c, i } (c.id)}
+        <button class="item" class:sel={i === index} onmouseenter={() => (index = i)} onclick={() => run(c)}>
+          <span class="icon" style:--c={c.color ?? 'var(--text-2)'}><c.icon size={15} /></span>
+          <span class="lbl">{c.label}</span>
+          {#if c.hint}<span class="hint">{c.hint}</span>{/if}
+          {#if i === index}<span class="enter"><CornerDownLeft size={13} /></span>{/if}
+        </button>
+      {/each}
+    {:else}
+      <div class="none">No results for “{query}”</div>
+    {/each}
+  </div>
+  <footer>
+    <span><span class="kbd">↑</span><span class="kbd">↓</span> navigate</span>
+    <span><span class="kbd">↵</span> run</span>
+  </footer>
+</div>
+
+<style>
+  .overlay {
+    position: fixed;
+    inset: 0;
+    background: var(--overlay);
+    backdrop-filter: blur(2px);
+    z-index: 50;
+  }
+  .palette {
+    position: fixed;
+    top: 14vh;
+    left: 50%;
+    translate: -50% 0;
+    width: min(620px, calc(100vw - 32px));
+    max-height: 64vh;
+    display: flex;
+    flex-direction: column;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-lg);
+    background: var(--surface);
+    box-shadow: var(--shadow-lg);
+    overflow: hidden;
+    z-index: 51;
+  }
+  .search {
+    display: flex;
+    align-items: center;
+    gap: var(--space-3);
+    padding: 0 var(--space-4);
+    height: 54px;
+    border-bottom: 1px solid var(--border);
+    color: var(--text-3);
+  }
+  .search input {
+    flex: 1;
+    border: 0;
+    outline: 0;
+    background: none;
+    font-size: 15px;
+    color: var(--text);
+  }
+  .list {
+    flex: 1;
+    overflow-y: auto;
+    padding: var(--space-2);
+  }
+  .group {
+    padding: 10px 10px 4px;
+  }
+  .item {
+    display: flex;
+    align-items: center;
+    gap: var(--space-3);
+    width: 100%;
+    height: 40px;
+    padding: 0 10px;
+    border: 0;
+    border-radius: var(--radius-sm);
+    background: none;
+    text-align: left;
+    font-size: var(--text-md);
+  }
+  .item.sel {
+    background: var(--accent-soft);
+  }
+  .icon {
+    display: grid;
+    place-items: center;
+    width: 26px;
+    height: 26px;
+    border-radius: 7px;
+    color: var(--c);
+    background: color-mix(in srgb, var(--c) 13%, transparent);
+  }
+  .lbl {
+    font-weight: 500;
+    white-space: nowrap;
+  }
+  .hint {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--text-3);
+    font-size: var(--text-sm);
+  }
+  .enter {
+    margin-left: auto;
+    color: var(--accent);
+    display: flex;
+  }
+  .none {
+    padding: 32px;
+    text-align: center;
+    color: var(--text-3);
+  }
+  footer {
+    display: flex;
+    gap: var(--space-4);
+    padding: 8px var(--space-4);
+    border-top: 1px solid var(--border);
+    font-size: var(--text-xs);
+    color: var(--text-3);
+  }
+  footer span {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+  }
+</style>

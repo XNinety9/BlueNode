@@ -1,0 +1,187 @@
+<script lang="ts">
+  import type { Component } from 'svelte';
+  import { GripVertical, X } from '@lucide/svelte';
+  import { flows } from '../stores/flows.svelte';
+  import { typeOf } from '../catalog';
+  import ButtonWidget from './widgets/ButtonWidget.svelte';
+  import SwitchWidget from './widgets/SwitchWidget.svelte';
+  import SliderWidget from './widgets/SliderWidget.svelte';
+  import TextWidget from './widgets/TextWidget.svelte';
+  import GaugeWidget from './widgets/GaugeWidget.svelte';
+  import ChartWidget from './widgets/ChartWidget.svelte';
+
+  type WidgetProps = { nodeId: string; config: Record<string, unknown> };
+  const widgets: Record<string, Component<WidgetProps>> = {
+    'ui-button': ButtonWidget,
+    'ui-switch': SwitchWidget,
+    'ui-slider': SliderWidget,
+    'ui-text': TextWidget,
+    'ui-gauge': GaugeWidget,
+    'ui-chart': ChartWidget,
+  };
+
+  let {
+    nodeId,
+    editing,
+    compact,
+    ondragstart,
+    onresizestart,
+    onremove,
+  }: {
+    nodeId: string;
+    editing: boolean;
+    compact: boolean;
+    ondragstart: (e: PointerEvent) => void;
+    onresizestart: (e: PointerEvent) => void;
+    onremove: () => void;
+  } = $props();
+
+  const node = $derived(flows.findNode(nodeId));
+  const t = $derived(node ? typeOf(node.data.type) : null);
+  const Widget = $derived(node ? widgets[node.data.type] : null);
+  const title = $derived(String(node?.data.config.label || node?.data.config.name || ''));
+</script>
+
+<div class="card" class:editing class:compact>
+  {#if node && t && Widget}
+    <!-- svelte-ignore a11y_no_static_element_interactions -->
+    <header
+      class:draggable={editing}
+      onpointerdown={(e) => editing && !(e.target as Element).closest('.rm') && ondragstart(e)}
+    >
+      {#if editing}
+        <span class="grip"><GripVertical size={14} /></span>
+      {/if}
+      <span class="icon"><t.icon size={13} /></span>
+      <span class="title">{title}</span>
+      {#if editing}
+        <button class="rm" onclick={onremove} aria-label="Remove from page"><X size={14} /></button>
+      {/if}
+    </header>
+    <div class="body" inert={editing}>
+      <Widget {nodeId} config={node.data.config} />
+    </div>
+    {#if editing}
+      <div class="resize" onpointerdown={onresizestart} role="presentation" title="Resize">
+        <svg viewBox="0 0 12 12" width="12" height="12" aria-hidden="true">
+          <circle cx="10" cy="10" r="1.3" /><circle cx="10" cy="5.5" r="1.3" /><circle cx="5.5" cy="10" r="1.3" />
+          <circle cx="10" cy="1" r="1.3" /><circle cx="5.5" cy="5.5" r="1.3" /><circle cx="1" cy="10" r="1.3" />
+        </svg>
+      </div>
+    {/if}
+  {:else}
+    <div class="missing">Widget node deleted</div>
+  {/if}
+</div>
+
+<style>
+  .card {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    width: 100%;
+    height: 100%;
+    padding: 12px 14px 14px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-lg);
+    background: var(--surface);
+    box-shadow: var(--shadow-sm);
+    transition:
+      box-shadow var(--dur) var(--ease),
+      border-color var(--dur) var(--ease);
+    overflow: hidden;
+  }
+  .card:hover {
+    box-shadow: var(--shadow-md);
+  }
+  .card.editing {
+    border-style: dashed;
+    border-color: var(--border-strong);
+  }
+  header {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    height: 22px;
+    margin-bottom: 6px;
+    flex: none;
+  }
+  .icon {
+    display: flex;
+    color: var(--text-3);
+  }
+  .title {
+    flex: 1;
+    min-width: 0;
+    font-size: var(--text-sm);
+    font-weight: 600;
+    color: var(--text-2);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .grip,
+  .rm {
+    display: grid;
+    place-items: center;
+    width: 22px;
+    height: 22px;
+    padding: 0;
+    border: 0;
+    border-radius: 6px;
+    background: var(--surface-3);
+    color: var(--text-2);
+  }
+  header.draggable {
+    cursor: grab;
+    touch-action: none;
+    user-select: none;
+    margin: -12px -14px 6px;
+    padding: 12px 14px 0;
+    height: 34px;
+  }
+  header.draggable:active {
+    cursor: grabbing;
+  }
+  header.draggable:hover .grip {
+    background: var(--accent-soft);
+    color: var(--accent);
+  }
+  .rm:hover {
+    background: color-mix(in srgb, var(--danger) 15%, transparent);
+    color: var(--danger);
+  }
+  .body {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+  }
+  .editing .body {
+    opacity: 0.75;
+  }
+  .resize {
+    position: absolute;
+    right: 0;
+    bottom: 0;
+    display: grid;
+    place-items: center;
+    width: 26px;
+    height: 26px;
+    cursor: nwse-resize;
+    touch-action: none;
+    color: var(--text-3);
+    transition: color var(--dur-fast) var(--ease);
+  }
+  .resize svg {
+    fill: currentColor;
+    translate: -3px -3px;
+  }
+  .resize:hover {
+    color: var(--accent);
+  }
+  .missing {
+    margin: auto;
+    color: var(--text-3);
+    font-size: var(--text-sm);
+  }
+</style>

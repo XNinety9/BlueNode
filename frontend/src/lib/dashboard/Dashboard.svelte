@@ -1,0 +1,403 @@
+<script lang="ts">
+  import { fade, fly } from 'svelte/transition';
+  import { Pencil, Check, Plus, Smartphone, Monitor, LayoutGrid } from '@lucide/svelte';
+  import { dashboard, COLS, type Placement } from '../stores/dashboard.svelte';
+  import { typeOf } from '../catalog';
+  import WidgetCard from './WidgetCard.svelte';
+
+  const ROW = 88;
+  const GAP = 14;
+
+  let width = $state(0);
+  let newPage = $state<string | null>(null);
+  let preview = $state<'auto' | 'mobile'>('auto');
+  const compact = $derived(preview === 'mobile' || width < 680);
+  const colW = $derived((width - GAP * (COLS - 1)) / COLS);
+
+  // live drag/resize state
+  let active = $state<{
+    id: string;
+    mode: 'move' | 'resize';
+    start: { x: number; y: number };
+    orig: Placement;
+    dx: number;
+    dy: number;
+    target: Placement;
+    valid: boolean;
+  } | null>(null);
+
+  const rect = (p: Pick<Placement, 'x' | 'y' | 'w' | 'h'>) => ({
+    left: p.x * (colW + GAP),
+    top: p.y * (ROW + GAP),
+    width: p.w * colW + (p.w - 1) * GAP,
+    height: p.h * ROW + (p.h - 1) * GAP,
+  });
+
+  // mobile: single column, ordered by position
+  const stacked = $derived(
+    [...dashboard.layout].sort((a, b) => a.y - b.y || a.x - b.x),
+  );
+
+  const rows = $derived(
+    Math.max(4, ...dashboard.layout.map((p) => p.y + p.h), active ? active.target.y + active.target.h + 1 : 0),
+  );
+
+  function begin(e: PointerEvent, p: Placement, mode: 'move' | 'resize') {
+    e.preventDefault();
+    (e.currentTarget as Element).setPointerCapture(e.pointerId);
+    active = { id: p.id, mode, start: { x: e.clientX, y: e.clientY }, orig: p, dx: 0, dy: 0, target: p, valid: true };
+  }
+
+  function onpointermove(e: PointerEvent) {
+    if (!active) return;
+    const dx = e.clientX - active.start.x;
+    const dy = e.clientY - active.start.y;
+    const cx = Math.round(dx / (colW + GAP));
+    const cy = Math.round(dy / (ROW + GAP));
+    const o = active.orig;
+    let target: Placement;
+    if (active.mode === 'move') {
+      target = { ...o, x: Math.max(0, Math.min(COLS - o.w, o.x + cx)), y: Math.max(0, o.y + cy) };
+    } else {
+      target = { ...o, w: Math.max(2, Math.min(COLS - o.x, o.w + cx)), h: Math.max(1, o.h + cy) };
+    }
+    active.dx = dx;
+    active.dy = dy;
+    active.target = target;
+    active.valid = !dashboard.collides(target, o.id);
+  }
+
+  function onpointerup() {
+    if (!active) return;
+    if (active.valid) dashboard.move(active.id, active.target);
+    active = null;
+  }
+
+  function style(p: Placement) {
+    let r = rect(p);
+    if (active?.id === p.id) {
+      if (active.mode === 'move') r = { ...r, left: r.left + active.dx, top: r.top + active.dy };
+      else r = { ...r, width: Math.max(colW * 2, r.width + active.dx), height: Math.max(ROW, r.height + active.dy) };
+    }
+    return `left:${r.left}px;top:${r.top}px;width:${r.width}px;height:${r.height}px`;
+  }
+</script>
+
+<svelte:window {onpointermove} {onpointerup} />
+
+<div class="dash">
+  <div class="head">
+    <nav class="pages">
+      {#each dashboard.pages as p}
+        <button class:active={dashboard.page === p} onclick={() => (dashboard.page = p)}>{p}</button>
+      {/each}
+      {#if dashboard.editing}
+        {#if newPage !== null}
+          <!-- svelte-ignore a11y_autofocus -->
+          <input
+            class="input page-input"
+            placeholder="Page name"
+            autofocus
+            bind:value={newPage}
+            onkeydown={(e) => {
+              if (e.key === 'Enter') {
+                dashboard.addPage(newPage ?? '');
+                newPage = null;
+              } else if (e.key === 'Escape') newPage = null;
+            }}
+            onblur={() => (newPage = null)}
+          />
+        {:else}
+          <button class="add-page" title="Add page" onclick={() => (newPage = '')}><Plus size={14} /></button>
+        {/if}
+      {/if}
+    </nav>
+    <div class="tools">
+      <div class="preview">
+        <button class:on={preview === 'auto'} onclick={() => (preview = 'auto')} title="Desktop"><Monitor size={15} /></button>
+        <button class:on={preview === 'mobile'} onclick={() => (preview = 'mobile')} title="Mobile preview"><Smartphone size={15} /></button>
+      </div>
+      {#if dashboard.editing}
+        <button class="btn btn-primary" onclick={() => (dashboard.editing = false)}><Check size={15} /> Done</button>
+      {:else}
+        <button class="btn" onclick={() => ((dashboard.editing = true), (preview = 'auto'))} disabled={compact}>
+          <Pencil size={14} /> Edit layout
+        </button>
+      {/if}
+    </div>
+  </div>
+
+  <div class="scroll">
+    <div class="frame" class:mobile={preview === 'mobile'} bind:clientWidth={width}>
+      {#if dashboard.editing && dashboard.unplaced.length}
+        <div class="tray" transition:fly={{ y: -8, duration: 180 }}>
+          <span class="label">Available widgets</span>
+          {#each dashboard.unplaced as n (n.id)}
+            {@const t = typeOf(n.data.type)}
+            <button class="chip" onclick={() => dashboard.place(n.id, n.data.type)}>
+              <t.icon size={13} />
+              {n.data.config.label || n.data.config.name || t.label}
+              <Plus size={13} />
+            </button>
+          {/each}
+        </div>
+      {/if}
+
+      {#key dashboard.page}
+        <div in:fade={{ duration: 180 }}>
+          {#if dashboard.layout.length === 0}
+            <div class="empty">
+              <LayoutGrid size={30} strokeWidth={1.4} />
+              <p class="t">This page is empty</p>
+              <p>
+                Add a dashboard node (Button, Gauge, Chart…) in the flow editor and set its page to
+                <b>{dashboard.page}</b>, then place it here in edit mode.
+              </p>
+            </div>
+          {:else if compact}
+            <div class="stack">
+              {#each stacked as p (p.id)}
+                <div class="cell" style="height: {p.h * ROW + (p.h - 1) * GAP}px">
+                  <WidgetCard
+                    nodeId={p.id}
+                    editing={false}
+                    compact
+                    ondragstart={() => {}}
+                    onresizestart={() => {}}
+                    onremove={() => {}}
+                  />
+                </div>
+              {/each}
+            </div>
+          {:else}
+            <div
+              class="grid"
+              class:editing={dashboard.editing}
+              style="height: {rows * (ROW + GAP) - GAP}px; --col: {colW + GAP}px; --row: {ROW + GAP}px"
+            >
+              {#if active}
+                {@const r = rect(active.target)}
+                <div
+                  class="ghost"
+                  class:invalid={!active.valid}
+                  style="left:{r.left}px;top:{r.top}px;width:{r.width}px;height:{r.height}px"
+                ></div>
+              {/if}
+              {#each dashboard.layout as p (p.id)}
+                <div class="item" class:dragging={active?.id === p.id} style={style(p)}>
+                  <WidgetCard
+                    nodeId={p.id}
+                    editing={dashboard.editing}
+                    compact={false}
+                    ondragstart={(e) => begin(e, p, 'move')}
+                    onresizestart={(e) => begin(e, p, 'resize')}
+                    onremove={() => dashboard.remove(p.id)}
+                  />
+                </div>
+              {/each}
+            </div>
+          {/if}
+        </div>
+      {/key}
+    </div>
+  </div>
+</div>
+
+<style>
+  .dash {
+    display: flex;
+    flex-direction: column;
+    height: 100%;
+    background: var(--bg);
+  }
+  .head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-3);
+    padding: var(--space-4) var(--space-5) 0;
+    flex-wrap: wrap;
+  }
+  .pages {
+    display: flex;
+    gap: var(--space-1);
+    overflow-x: auto;
+  }
+  .pages button {
+    height: 34px;
+    padding: 0 var(--space-4);
+    border: 0;
+    border-radius: 999px;
+    background: none;
+    color: var(--text-2);
+    font-size: var(--text-md);
+    font-weight: 550;
+    white-space: nowrap;
+    transition: all var(--dur-fast) var(--ease);
+  }
+  .pages button:hover {
+    color: var(--text);
+    background: var(--surface-hover);
+  }
+  .pages button.active {
+    background: var(--text);
+    color: var(--bg);
+  }
+  .page-input {
+    width: 150px;
+    height: 34px;
+    border-radius: 999px;
+  }
+  .pages .add-page {
+    width: 34px;
+    padding: 0;
+    display: grid;
+    place-items: center;
+    border: 1px dashed var(--border-strong);
+  }
+  .tools {
+    display: flex;
+    gap: var(--space-2);
+  }
+  .preview {
+    display: flex;
+    padding: 2px;
+    border-radius: var(--radius-sm);
+    background: var(--surface-3);
+  }
+  .preview button {
+    display: grid;
+    place-items: center;
+    width: 30px;
+    height: 28px;
+    border: 0;
+    border-radius: 5px;
+    background: none;
+    color: var(--text-3);
+  }
+  .preview button.on {
+    background: var(--surface);
+    color: var(--text);
+    box-shadow: var(--shadow-sm);
+  }
+  .btn:disabled {
+    opacity: 0.5;
+    cursor: default;
+  }
+
+  .scroll {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    padding: var(--space-5);
+  }
+  .frame {
+    max-width: 1400px;
+    margin: 0 auto;
+    transition: max-width 300ms var(--ease);
+  }
+  .frame.mobile {
+    max-width: 390px;
+    padding: var(--space-4);
+    border: 1px solid var(--border);
+    border-radius: 28px;
+    background: var(--bg);
+    box-shadow: var(--shadow-lg);
+  }
+
+  .tray {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: var(--space-2);
+    margin-bottom: var(--space-4);
+    padding: var(--space-3);
+    border: 1px dashed var(--accent);
+    border-radius: var(--radius-md);
+    background: var(--accent-soft);
+  }
+  .tray .label {
+    margin-right: var(--space-2);
+  }
+  .chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    height: 28px;
+    padding: 0 10px;
+    border: 1px solid var(--border);
+    border-radius: 999px;
+    background: var(--surface);
+    font-size: var(--text-sm);
+    font-weight: 500;
+  }
+  .chip:hover {
+    border-color: var(--accent);
+    color: var(--accent);
+  }
+
+  .grid {
+    position: relative;
+    transition: height var(--dur) var(--ease);
+  }
+  .grid.editing {
+    background-image:
+      linear-gradient(to right, color-mix(in srgb, var(--accent) 4%, transparent) calc(100% - 14px), transparent 0),
+      linear-gradient(to bottom, color-mix(in srgb, var(--accent) 4%, transparent) calc(100% - 14px), transparent 0);
+    background-size:
+      var(--col) var(--row),
+      var(--col) var(--row);
+    background-blend-mode: multiply;
+    border-radius: var(--radius-md);
+  }
+  .item {
+    position: absolute;
+    transition:
+      left 220ms var(--ease),
+      top 220ms var(--ease),
+      width 220ms var(--ease),
+      height 220ms var(--ease);
+  }
+  .item.dragging {
+    transition: none;
+    z-index: 5;
+    filter: drop-shadow(0 18px 30px rgba(0, 0, 0, 0.2));
+  }
+  .ghost {
+    position: absolute;
+    border: 2px dashed var(--accent);
+    border-radius: var(--radius-lg);
+    background: var(--accent-soft);
+    transition: all 120ms var(--ease);
+  }
+  .ghost.invalid {
+    border-color: var(--danger);
+    background: color-mix(in srgb, var(--danger) 10%, transparent);
+  }
+
+  .stack {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+
+  .empty {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    max-width: 420px;
+    margin: 80px auto;
+    text-align: center;
+    color: var(--text-3);
+    font-size: var(--text-sm);
+  }
+  .empty p {
+    margin: 4px 0;
+  }
+  .empty .t {
+    margin-top: var(--space-3);
+    color: var(--text-2);
+    font-size: var(--text-lg);
+    font-weight: 600;
+  }
+</style>

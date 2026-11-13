@@ -1,0 +1,313 @@
+<script lang="ts">
+  import { Workflow, LayoutDashboard, Moon, Sun, Search, Rocket, Check } from '@lucide/svelte';
+  import { ui } from './lib/stores/ui.svelte';
+  import { flows } from './lib/stores/flows.svelte';
+  import { live } from './lib/stores/live.svelte';
+  import Editor from './lib/editor/Editor.svelte';
+  import Dashboard from './lib/dashboard/Dashboard.svelte';
+  import CommandPalette from './lib/editor/CommandPalette.svelte';
+  import Toasts from './lib/Toasts.svelte';
+  import { preloadMonaco } from './lib/editor/monaco';
+  import { api } from './lib/api';
+
+  $effect(() => {
+    document.documentElement.dataset.theme = ui.theme;
+  });
+
+  preloadMonaco();
+
+  let project = $state('');
+  api.get<{ name: string }>('/api/info').then((i) => (project = i.name)).catch(() => {});
+
+  let deployed = $state(false);
+  async function deploy() {
+    if (!flows.dirty || flows.deploying) return;
+    try {
+      const res = await flows.deploy();
+      const errors = Object.entries(res.errors);
+      if (errors.length) {
+        const [id, err] = errors[0];
+        const name = flows.findNode(id)?.data.config.name || id;
+        live.toast(`Deployed with ${errors.length} error(s) — ${name}: ${err}`, 'warning');
+      } else {
+        const n = res.started;
+        live.toast(n ? `Deployed — ${n} node${n > 1 ? 's' : ''} (re)started` : 'Deployed — wiring updated', 'success');
+      }
+      deployed = true;
+      setTimeout(() => (deployed = false), 1600);
+    } catch (e) {
+      live.toast(`Deploy failed: ${e instanceof Error ? e.message : e}`, 'error');
+    }
+  }
+
+  function onkeydown(e: KeyboardEvent) {
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+      e.preventDefault();
+      ui.paletteOpen = !ui.paletteOpen;
+    }
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'd' && ui.view === 'editor') {
+      e.preventDefault();
+      deploy();
+    }
+  }
+</script>
+
+<svelte:window {onkeydown} />
+
+<div class="shell">
+  <header class="topbar">
+    <div class="brand">
+      <img src="/logo.svg" alt="" width="26" height="26" />
+      <span class="name">BlueNode</span>
+      {#if project}<span class="project">{project}</span>{/if}
+    </div>
+
+    <nav class="seg" aria-label="View">
+      <button class:active={ui.view === 'editor'} onclick={() => ui.setView('editor')}>
+        <Workflow size={15} /> Flows
+      </button>
+      <button class:active={ui.view === 'dashboard'} onclick={() => ui.setView('dashboard')}>
+        <LayoutDashboard size={15} /> Dashboard
+      </button>
+      <span class="seg-thumb" class:right={ui.view === 'dashboard'}></span>
+    </nav>
+
+    <div class="actions">
+      <button class="search" onclick={() => (ui.paletteOpen = true)}>
+        <Search size={14} />
+        <span>Search or run a command…</span>
+        <span class="kbd">Ctrl K</span>
+      </button>
+      <span class="runtime" class:off={!live.connected} title={live.connected ? 'Runtime connected' : 'Reconnecting to the runtime…'}>
+        <span class="live"></span> {live.connected ? 'Running' : 'Offline'}
+      </span>
+      <button class="btn btn-ghost btn-icon" onclick={() => ui.toggleTheme()} aria-label="Toggle theme">
+        {#if ui.theme === 'dark'}<Sun size={16} />{:else}<Moon size={16} />{/if}
+      </button>
+      <button
+        class="btn deploy"
+        class:btn-primary={flows.dirty}
+        disabled={(!flows.dirty && !deployed) || flows.deploying}
+        onclick={deploy}
+        title="Deploy (Ctrl+D)"
+      >
+        {#if deployed}
+          <Check size={15} /> Deployed
+        {:else}
+          <Rocket size={15} /> Deploy
+          {#if flows.dirty}<span class="badge">{Math.max(flows.changed.size, 1)}</span>{/if}
+        {/if}
+      </button>
+    </div>
+  </header>
+
+  <main>
+    {#if ui.view === 'editor'}
+      <Editor />
+    {:else}
+      <Dashboard />
+    {/if}
+  </main>
+</div>
+
+{#if ui.paletteOpen}
+  <CommandPalette onclose={() => (ui.paletteOpen = false)} ondeploy={deploy} />
+{/if}
+<Toasts />
+
+<style>
+  .shell {
+    display: grid;
+    grid-template-rows: 52px 1fr;
+    height: 100%;
+  }
+  main {
+    min-height: 0;
+    position: relative;
+  }
+
+  .topbar {
+    display: grid;
+    grid-template-columns: 1fr auto 1fr;
+    align-items: center;
+    gap: var(--space-4);
+    padding: 0 var(--space-3) 0 var(--space-4);
+    background: var(--surface);
+    border-bottom: 1px solid var(--border);
+    z-index: 10;
+  }
+  .brand {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    min-width: 0;
+  }
+  .name {
+    font-weight: 700;
+    font-size: 15px;
+    letter-spacing: -0.01em;
+  }
+  .project {
+    margin-left: var(--space-2);
+    padding: 2px 8px;
+    border-radius: 999px;
+    background: var(--surface-3);
+    color: var(--text-2);
+    font-size: var(--text-xs);
+    font-family: var(--font-mono);
+    white-space: nowrap;
+  }
+
+  .seg {
+    position: relative;
+    display: flex;
+    padding: 3px;
+    border-radius: 10px;
+    background: var(--surface-3);
+  }
+  .seg button {
+    position: relative;
+    z-index: 1;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    width: 124px;
+    justify-content: center;
+    height: 30px;
+    border: 0;
+    background: none;
+    color: var(--text-2);
+    font-size: var(--text-sm);
+    font-weight: 550;
+    transition: color var(--dur) var(--ease);
+  }
+  .seg button.active {
+    color: var(--text);
+  }
+  .seg-thumb {
+    position: absolute;
+    top: 3px;
+    left: 3px;
+    width: 124px;
+    height: 30px;
+    border-radius: 8px;
+    background: var(--surface);
+    box-shadow: var(--shadow-sm);
+    transition: transform 260ms var(--ease);
+  }
+  .seg-thumb.right {
+    transform: translateX(124px);
+  }
+
+  .actions {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: var(--space-2);
+  }
+  .search {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    height: 32px;
+    width: 280px;
+    flex-shrink: 1;
+    min-width: 0;
+    padding: 0 6px 0 10px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    background: var(--surface-2);
+    color: var(--text-3);
+    font-size: var(--text-sm);
+    transition: border-color var(--dur-fast) var(--ease);
+  }
+  .search:hover {
+    border-color: var(--border-strong);
+  }
+  .search span:nth-child(2) {
+    flex: 1;
+    text-align: left;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .runtime {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 0 var(--space-2);
+    color: var(--text-2);
+    font-size: var(--text-sm);
+  }
+  .live {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: var(--ok);
+    box-shadow: 0 0 0 0 var(--ok);
+    animation: live 2s infinite;
+  }
+  @keyframes live {
+    0% {
+      box-shadow: 0 0 0 0 rgba(18, 184, 134, 0.5);
+    }
+    70% {
+      box-shadow: 0 0 0 7px rgba(18, 184, 134, 0);
+    }
+    100% {
+      box-shadow: 0 0 0 0 rgba(18, 184, 134, 0);
+    }
+  }
+  .runtime.off .live {
+    background: var(--danger);
+    animation: none;
+  }
+  .runtime.off {
+    color: var(--danger);
+  }
+  .deploy {
+    min-width: 108px;
+    justify-content: center;
+  }
+  .deploy:disabled {
+    opacity: 0.55;
+    cursor: default;
+  }
+  .badge {
+    display: inline-grid;
+    place-items: center;
+    min-width: 18px;
+    height: 18px;
+    padding: 0 5px;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.25);
+    font-size: 11px;
+    font-weight: 700;
+  }
+
+  @media (max-width: 1100px) {
+    .search span:nth-child(2),
+    .project,
+    .runtime {
+      display: none;
+    }
+    .search {
+      width: auto;
+    }
+  }
+  @media (max-width: 720px) {
+    .topbar {
+      grid-template-columns: auto 1fr auto;
+    }
+    .name {
+      display: none;
+    }
+    .seg button,
+    .seg-thumb {
+      width: 96px;
+    }
+    .seg-thumb.right {
+      transform: translateX(96px);
+    }
+  }
+</style>

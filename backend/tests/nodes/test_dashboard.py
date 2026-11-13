@@ -1,0 +1,845 @@
+"""Tests for the dashboard widget nodes (bluenode.nodes.dashboard).
+
+Sections follow the checklist in tests/README.md:
+1 metadata & schema, 2 config validation, 3 happy path per widget,
+4 input edge cases, 5 message preservation, 6 errors, 7 status,
+8 lifecycle, 9 timing (not applicable: no timers), 10 integration.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import math
+import time
+from typing import Any
+
+import pytest
+from jinja2 import TemplateSyntaxError
+from pydantic import ValidationError
+
+from bluenode.nodes.dashboard import (
+    NODES,
+    UiButton,
+    UiChart,
+    UiGauge,
+    UiNotification,
+    UiSlider,
+    UiSwitch,
+    UiText,
+)
+from bluenode.registry import default_registry
+from bluenode.runtime import FlowDef, NodeDef, Runtime
+from bluenode.testing import NodeHarness
+
+REG = default_registry()
+ALL_WIDGETS = [UiButton, UiSwitch, UiSlider, UiText, UiGauge, UiChart, UiNotification]
+
+
+# ----------------------------------------------------------------- helpers
+
+
+def flow(*nodes: NodeDef) -> list[FlowDef]:
+    return [FlowDef(id="f1", label="Flow 1", nodes=list(nodes))]
+
+
+def nd(id: str, type: str, wires: list[list[str]] | None = None, **config: Any) -> NodeDef:
+    return NodeDef(id=id, type=type, flow_id="f1", config=config, wires=wires or [])
+
+
+def debug_entries(rt: Runtime) -> list[dict[str, Any]]:
+    return [e for e in rt.debug_log if e["kind"] == "debug"]
+
+
+async def until(pred, timeout: float = 0.5) -> None:
+    """Poll `pred` until true. Returns at once when it already holds; only a broken test waits the full timeout."""
+    loop = asyncio.get_running_loop()
+    end = loop.time() + timeout
+    while not pred():
+        if loop.time() > end:
+            raise AssertionError("condition not reached in time")
+        await asyncio.sleep(0.001)
+
+
+async def wait_event(queue: asyncio.Queue, kind: str, timeout: float = 0.5) -> dict[str, Any]:
+    """Return the next bus event of the given kind."""
+
+    async def _find() -> dict[str, Any]:
+        while True:
+            event = await queue.get()
+            if event.get("t") == kind:
+                return event
+
+    return await asyncio.wait_for(_find(), timeout)
+
+
+def only(h: NodeHarness) -> tuple[int, dict[str, Any]]:
+    assert len(h.sent) == 1, h.sent
+    return h.sent[0]
+
+
+@pytest.fixture
+async def rt():
+    runtime = Runtime(REG)
+    yield runtime
+    await runtime.stop()
+
+
+# ------------------------------------------------ 1. metadata & schema
+
+
+@pytest.mark.parametrize(
+    ("cls", "type_", "widget", "inputs", "outputs"),
+    [
+        (UiButton, "ui-button", "button", 1, 1),
+        (UiSwitch, "ui-switch", "switch", 1, 1),
+        (UiSlider, "ui-slider", "slider", 1, 1),
+        (UiText, "ui-text", "text", 1, 0),
+        (UiGauge, "ui-gauge", "gauge", 1, 0),
+        (UiChart, "ui-chart", "chart", 1, 0),
+        (UiNotification, "ui-notification", "notification", 1, 0),
+    ],
+)
+def test_describe_reports_type_widget_category_and_ports(cls, type_, widget, inputs, outputs) -> None:
+    d = cls.describe()
+    assert d["type"] == type_
+    assert d["widget"] == widget
+    assert d["category"] == "dashboard"
+    assert (d["inputs"], d["outputs"]) == (inputs, outputs)
+    assert d["config"] == cls.Config.model_json_schema()
+
+
+def test_describe_takes_description_from_docstring() -> None:
+    assert UiButton.describe()["description"] == "A dashboard button that emits a message when pressed."
+
+
+def test_all_seven_widgets_are_exported_and_registered() -> None:
+    assert NODES == ALL_WIDGETS
+    for cls in ALL_WIDGETS:
+        assert cls.type in REG
+
+
+@pytest.mark.parametrize("cls", ALL_WIDGETS)
+def test_every_schema_field_has_a_title_and_a_default(cls) -> None:
+    props = cls.Config.model_json_schema()["properties"]
+    assert "name" in props  # inherited from Node.Config
+    for field, prop in props.items():
+        assert prop.get("title"), f"{field} has no title"
+        assert "default" in prop, f"{field} has no default"
+
+
+# UiNotification has no `group`: toasts are shown on every connected dashboard.
+@pytest.mark.parametrize("cls", [c for c in ALL_WIDGETS if c is not UiNotification])
+def test_group_field_is_a_dashboard_page_selector_defaulting_to_home(cls) -> None:
+    prop = cls.Config.model_json_schema()["properties"]["group"]
+    assert prop["format"] == "dashboard-page"
+    assert prop["default"] == "Home"
+
+
+@pytest.mark.parametrize("cls", ALL_WIDGETS)
+def test_default_config_is_valid(cls) -> None:
+    assert cls.Config().name == ""
+
+
+# ------------------------------------------------ 2. config validation
+
+
+@pytest.mark.parametrize("points", [1, 0, -5, 1001, 2.5, "many"])
+def test_chart_points_out_of_bounds_or_wrong_type_are_rejected(points) -> None:
+    with pytest.raises(ValidationError):
+        UiChart.Config(points=points)
+
+
+@pytest.mark.parametrize("points", [2, 40, 1000])
+def test_chart_points_bounds_are_accepted(points) -> None:
+    assert UiChart.Config(points=points).points == points
+
+
+@pytest.mark.parametrize("kind", ["pie", "LINE", ""])
+def test_chart_unknown_kind_is_rejected(kind) -> None:
+    with pytest.raises(ValidationError):
+        UiChart.Config(kind=kind)
+
+
+@pytest.mark.parametrize("kind", ["line", "area", "bar"])
+def test_chart_kinds_are_accepted(kind) -> None:
+    assert UiChart.Config(kind=kind).kind == kind
+
+
+@pytest.mark.parametrize("level", ["debug", "INFO", "danger", ""])
+def test_notification_unknown_level_is_rejected(level) -> None:
+    with pytest.raises(ValidationError):
+        UiNotification.Config(level=level)
+
+
+@pytest.mark.parametrize("level", ["info", "success", "warning", "error"])
+def test_notification_levels_are_accepted(level) -> None:
+    assert UiNotification.Config(level=level).level == level
+
+
+@pytest.mark.parametrize(
+    ("cls", "field", "bad"),
+    [
+        (UiButton, "payload", {"cmd": 1}),  # payload is text; JSON is written as text
+        (UiSwitch, "on", ["ON"]),
+        (UiSwitch, "off", None),
+        (UiText, "format", 5),
+        (UiSlider, "min", "low"),
+        (UiSlider, "max", None),
+        (UiSlider, "step", [1]),
+        (UiGauge, "min", "zero"),
+        (UiGauge, "max", {"v": 1}),
+    ],
+)
+def test_wrong_types_are_rejected(cls, field, bad) -> None:
+    with pytest.raises(ValidationError):
+        cls.Config(**{field: bad})
+
+
+def test_slider_accepts_negative_and_zero_bounds() -> None:
+    cfg = UiSlider.Config(min=-10, max=0, step=0.5)
+    assert (cfg.min, cfg.max, cfg.step) == (-10, 0, 0.5)
+
+
+def test_unknown_config_keys_are_ignored() -> None:
+    assert UiButton.Config(label="Go", no_such_key=1).label == "Go"
+
+
+# ------------------------------------------------ 3. happy path, every mode
+
+
+@pytest.mark.parametrize(
+    ("payload", "expected"),
+    [
+        ("toggle", "toggle"),  # plain text
+        ('{"cmd": "reboot"}', {"cmd": "reboot"}),  # JSON object
+        ("42", 42),
+        ("[1, 2]", [1, 2]),
+        ('"quoted"', "quoted"),
+        ("true", True),
+        ("null", None),
+    ],
+)
+async def test_button_press_emits_parsed_payload_with_label_as_topic(payload, expected) -> None:
+    h = NodeHarness(UiButton, {"label": "Reboot", "payload": payload})
+    await h.start()
+    await h.widget(None)
+    out, msg = only(h)
+    assert out == 0
+    assert msg["payload"] == expected
+    assert msg["topic"] == "Reboot"
+    assert isinstance(msg["_msgid"], str)
+
+
+async def test_button_default_label_is_the_topic() -> None:
+    h = NodeHarness(UiButton)
+    await h.start()
+    await h.widget(None)
+    _, msg = only(h)
+    assert msg["topic"] == "Press me"
+    assert msg["payload"] == "toggle"
+
+
+async def test_button_timestamp_payload_is_a_millisecond_clock_value() -> None:
+    h = NodeHarness(UiButton, {"payload": "timestamp"})
+    before = time.time() * 1000
+    await h.widget(None)
+    after = time.time() * 1000
+    _, msg = only(h)
+    assert isinstance(msg["payload"], int)
+    assert before - 1 <= msg["payload"] <= after + 1
+
+
+async def test_button_passes_incoming_messages_through() -> None:
+    # UiButton has no inbound behaviour of its own: it relies on the base Node pass-through.
+    h = NodeHarness(UiButton)
+    await h.start()
+    msg = {"_msgid": "m1", "payload": 1, "topic": "t"}
+    await h.input(msg)
+    assert h.sent == [(0, msg)]
+    assert h.sent[0][1] is msg
+
+
+async def test_switch_starts_off_on_the_dashboard() -> None:
+    h = NodeHarness(UiSwitch)
+    await h.start()
+    assert h.rt.widget_values[h.node.id] is False
+    assert h.sent == []
+
+
+async def test_switch_widget_on_sends_on_payload_and_stores_state() -> None:
+    h = NodeHarness(UiSwitch, {"label": "Lights", "on": "ON", "off": "OFF"})
+    await h.start()
+    await h.widget(True)
+    assert h.rt.widget_values[h.node.id] is True
+    out, msg = only(h)
+    assert out == 0
+    assert msg["payload"] == "ON"
+    assert msg["topic"] == "Lights"
+
+
+async def test_switch_widget_off_sends_off_payload_and_stores_state() -> None:
+    h = NodeHarness(UiSwitch, {"on": "ON", "off": "OFF"})
+    await h.start()
+    await h.widget(True)
+    await h.widget(False)
+    assert h.rt.widget_values[h.node.id] is False
+    assert [m["payload"] for _, m in h.sent] == ["ON", "OFF"]
+
+
+async def test_switch_payloads_are_parsed_as_json() -> None:
+    h = NodeHarness(UiSwitch, {"on": '{"power": true}', "off": "0"})
+    await h.start()
+    await h.widget(True)
+    await h.widget(False)
+    assert [m["payload"] for _, m in h.sent] == [{"power": True}, 0]
+
+
+@pytest.mark.parametrize(
+    ("payload", "state"),
+    [
+        ("ON", True),
+        ("OFF", False),
+        (True, True),
+        (False, False),
+        ("true", True),
+        ("1", True),
+        (1, True),
+        ("maybe", False),
+        (None, False),
+    ],
+)
+async def test_incoming_message_sets_the_switch_state(payload, state) -> None:
+    h = NodeHarness(UiSwitch)
+    await h.start()
+    h.rt.set_widget_value(h.node.id, not state)  # start from the opposite state
+    await h.input({"payload": payload})
+    assert h.rt.widget_values[h.node.id] is state
+
+
+async def test_incoming_message_matches_a_custom_on_text() -> None:
+    h = NodeHarness(UiSwitch, {"on": "HIGH"})
+    await h.start()
+    await h.input({"payload": "HIGH"})
+    assert h.rt.widget_values[h.node.id] is True
+    await h.input({"payload": "ON"})
+    assert h.rt.widget_values[h.node.id] is False
+
+
+async def test_incoming_message_is_passed_through_unchanged() -> None:
+    h = NodeHarness(UiSwitch)
+    await h.start()
+    msg = {"_msgid": "abc12345", "topic": "home/light", "payload": "ON", "extra": 1}
+    await h.input(msg)
+    assert h.sent == [(0, msg)]
+    assert h.sent[0][1] is msg
+
+
+async def test_slider_starts_at_its_minimum() -> None:
+    h = NodeHarness(UiSlider, {"min": 10, "max": 50})
+    await h.start()
+    assert h.rt.widget_values[h.node.id] == 10
+
+
+@pytest.mark.parametrize(
+    ("payload", "expected"),
+    [(42.5, 42.5), (7, 7.0), ("12", 12.0), ("-3.5", -3.5)],
+)
+async def test_slider_numeric_message_moves_the_widget_and_passes_through(payload, expected) -> None:
+    h = NodeHarness(UiSlider)
+    await h.start()
+    await h.input({"payload": payload})
+    assert h.rt.widget_values[h.node.id] == expected
+    assert len(h.sent) == 1
+    assert h.sent[0][1]["payload"] == payload  # the message itself is forwarded untouched
+
+
+@pytest.mark.parametrize(("value", "expected"), [(33, 33.0), ("12", 12.0), (0.5, 0.5)])
+async def test_slider_widget_value_is_numeric_and_emitted_with_label_topic(value, expected) -> None:
+    h = NodeHarness(UiSlider, {"label": "Volume"})
+    await h.start()
+    await h.widget(value)
+    out, msg = only(h)
+    assert out == 0
+    assert msg["payload"] == expected
+    assert msg["topic"] == "Volume"
+    assert h.rt.widget_values[h.node.id] == expected
+
+
+async def test_text_default_format_shows_the_payload() -> None:
+    h = NodeHarness(UiText)
+    await h.start()
+    await h.input({"payload": 21})
+    assert h.rt.widget_values[h.node.id] == "21"
+
+
+@pytest.mark.parametrize(("payload", "expected"), [("hi", "hi"), (21.5, "21.5"), ("", "")])
+async def test_text_default_format_renders_common_payloads(payload, expected) -> None:
+    h = NodeHarness(UiText)
+    await h.start()
+    await h.input({"payload": payload})
+    assert h.rt.widget_values[h.node.id] == expected
+
+
+async def test_text_format_can_use_topic_and_unicode_literals() -> None:
+    h = NodeHarness(UiText, {"format": "{{ topic }}: {{ payload }} °C"})
+    await h.start()
+    await h.input({"topic": "kitchen", "payload": 21})
+    assert h.rt.widget_values[h.node.id] == "kitchen: 21 °C"
+
+
+async def test_text_format_can_reach_into_objects_and_lists() -> None:
+    h = NodeHarness(UiText, {"format": "{{ payload.temp }} °C / {{ payload.hum[0] }} %"})
+    await h.start()
+    await h.input({"payload": {"temp": 19, "hum": [55]}})
+    assert h.rt.widget_values[h.node.id] == "19 °C / 55 %"
+
+
+async def test_text_is_not_html_escaped() -> None:
+    h = NodeHarness(UiText)
+    await h.start()
+    await h.input({"payload": "<b>Tom & Jerry</b>"})
+    assert h.rt.widget_values[h.node.id] == "<b>Tom & Jerry</b>"
+
+
+async def test_text_has_no_output() -> None:
+    h = NodeHarness(UiText)
+    await h.start()
+    await h.input({"payload": "x"})
+    assert h.sent == []
+
+
+@pytest.mark.parametrize(("payload", "expected"), [(17, 17.0), ("17.5", 17.5), (0, 0.0), (-4, -4.0), ("  9 ", 9.0)])
+async def test_gauge_numeric_payload_sets_the_value(payload, expected) -> None:
+    h = NodeHarness(UiGauge)
+    await h.start()
+    await h.input({"payload": payload})
+    assert h.rt.widget_values[h.node.id] == expected
+    assert h.sent == []
+
+
+async def test_gauge_has_no_status_after_a_valid_value() -> None:
+    h = NodeHarness(UiGauge)
+    await h.start()
+    await h.input({"payload": 3})
+    assert h.status is None
+
+
+async def test_chart_keeps_only_the_last_points_values() -> None:
+    h = NodeHarness(UiChart, {"points": 3})
+    await h.start()
+    for v in range(1, 6):
+        await h.input({"payload": v})
+    assert h.rt.widget_series[h.node.id] == [3.0, 4.0, 5.0]
+    assert h.sent == []
+
+
+async def test_chart_default_keeps_40_points() -> None:
+    h = NodeHarness(UiChart)
+    await h.start()
+    for v in range(45):
+        await h.input({"payload": v})
+    series = h.rt.widget_series[h.node.id]
+    assert len(series) == 40
+    assert series[0] == 5.0 and series[-1] == 44.0
+
+
+async def test_chart_with_two_points_keeps_the_last_two() -> None:
+    h = NodeHarness(UiChart, {"points": 2})
+    await h.start()
+    for v in ("1", "2", "3"):
+        await h.input({"payload": v})
+    assert h.rt.widget_series[h.node.id] == [2.0, 3.0]
+
+
+@pytest.mark.parametrize(("level", "text"), [("info", "Door open"), ("success", "Door open")])
+async def test_notification_shows_payload_as_toast_with_configured_level(level, text) -> None:
+    h = NodeHarness(UiNotification, {"level": level})
+    await h.start()
+    await h.input({"payload": text})
+    assert h.rt.toasts == [(text, level)]
+    assert h.sent == []
+
+
+@pytest.mark.parametrize("level", ["info", "success", "warning", "error"])
+async def test_notification_every_level_reaches_the_toast(level) -> None:
+    h = NodeHarness(UiNotification, {"level": level})
+    await h.start()
+    await h.input({"payload": "x"})
+    assert h.rt.toasts == [("x", level)]
+
+
+async def test_notification_default_level_is_info() -> None:
+    h = NodeHarness(UiNotification)
+    await h.start()
+    await h.input({"payload": "Door open"})
+    assert h.rt.toasts == [("Door open", "info")]
+
+
+# ------------------------------------------------ 4. input edge cases
+
+
+@pytest.mark.parametrize("payload", ["abc", None, "", {"v": 1}, [1]])
+async def test_slider_ignores_non_numeric_messages_but_still_passes_them_on(payload) -> None:
+    h = NodeHarness(UiSlider, {"min": 10})
+    await h.start()
+    await h.input({"payload": payload})
+    assert h.rt.widget_values[h.node.id] == 10
+    assert len(h.sent) == 1
+
+
+async def test_slider_message_without_payload_is_ignored() -> None:
+    h = NodeHarness(UiSlider, {"min": 10})
+    await h.start()
+    await h.input({"topic": "x"})
+    assert h.rt.widget_values[h.node.id] == 10
+
+
+@pytest.mark.parametrize("value", ["abc", None, [], {}])
+async def test_slider_ignores_non_numeric_widget_values(value) -> None:
+    h = NodeHarness(UiSlider, {"min": 5})
+    await h.start()
+    await h.widget(value)
+    assert h.sent == []
+    assert h.rt.widget_values[h.node.id] == 5
+
+
+@pytest.mark.parametrize("payload", ["n/a", None, {"v": 1}, ""])
+async def test_gauge_non_numeric_payload_sets_yellow_status_and_keeps_value(payload) -> None:
+    h = NodeHarness(UiGauge)
+    await h.start()
+    await h.input({"payload": payload})
+    assert h.status == {"color": "yellow", "text": "payload is not a number"}
+    assert h.node.id not in h.rt.widget_values
+    assert h.sent == []
+
+
+async def test_gauge_non_numeric_unicode_payload_is_yellow() -> None:
+    h = NodeHarness(UiGauge)
+    await h.start()
+    await h.input({"payload": "température"})
+    assert h.status == {"color": "yellow", "text": "payload is not a number"}
+
+
+@pytest.mark.parametrize("payload", ["n/a", None, {"v": 1}])
+async def test_chart_non_numeric_payload_is_not_plotted(payload) -> None:
+    h = NodeHarness(UiChart)
+    await h.start()
+    await h.input({"payload": payload})
+    assert h.status == {"color": "yellow", "text": "payload is not a number"}
+    assert h.node.id not in h.rt.widget_series
+    assert h.sent == []
+
+
+async def test_notification_converts_non_text_payloads_to_text() -> None:
+    h = NodeHarness(UiNotification)
+    await h.start()
+    await h.input({"payload": 42})
+    assert h.rt.toasts == [("42", "info")]
+
+
+async def test_notification_accepts_unicode_text() -> None:
+    h = NodeHarness(UiNotification, {"level": "warning"})
+    await h.start()
+    await h.input({"payload": "Température élevée ☃"})
+    assert h.rt.toasts == [("Température élevée ☃", "warning")]
+
+
+async def test_notification_without_payload_still_shows_one_toast() -> None:
+    # The exact text for a missing payload is not specified (it is currently "None"),
+    # so only the presence of exactly one toast is asserted.
+    h = NodeHarness(UiNotification)
+    await h.start()
+    await h.input({"topic": "x"})
+    assert len(h.rt.toasts) == 1
+
+
+async def test_text_message_without_payload_renders_empty_field() -> None:
+    h = NodeHarness(UiText, {"format": "[{{ payload }}]"})
+    await h.start()
+    await h.input({"topic": "t"})
+    assert h.rt.widget_values[h.node.id] == "[]"
+
+
+# ------------------------------------------------ 5. message preservation
+
+
+async def test_notification_and_gauge_never_emit_messages() -> None:
+    for cls in (UiNotification, UiGauge, UiChart, UiText):
+        h = NodeHarness(cls)
+        await h.start()
+        await h.input({"_msgid": "keep", "topic": "t", "payload": 1})
+        assert h.sent == [], cls.__name__
+
+
+# ------------------------------------------------ 6. errors
+
+
+async def test_text_invalid_template_fails_at_start() -> None:
+    h = NodeHarness(UiText, {"format": "{{ payload "})
+    with pytest.raises(TemplateSyntaxError):
+        await h.start()
+
+
+async def test_text_render_error_is_raised_and_leaves_no_value() -> None:
+    h = NodeHarness(UiText, {"format": "{{ 1 / 0 }}"})
+    await h.start()
+    with pytest.raises(ZeroDivisionError):
+        await h.input({"payload": 1})
+    assert h.node.id not in h.rt.widget_values
+
+
+# ------------------------------------------------ 7. status
+
+
+@pytest.mark.parametrize(
+    ("cls", "payload"),
+    [(UiButton, None), (UiSwitch, "ON"), (UiSlider, 3), (UiText, "x"), (UiNotification, "x")],
+)
+async def test_widgets_without_status_leave_it_unset(cls, payload) -> None:
+    h = NodeHarness(cls)
+    await h.start()
+    await h.input({"payload": payload})
+    assert h.status is None
+
+
+async def test_gauge_status_is_cleared_after_a_valid_value() -> None:
+    h = NodeHarness(UiGauge)
+    await h.start()
+    await h.input({"payload": "hot"})
+    await h.input({"payload": 21})
+    assert h.status is None
+
+
+async def test_chart_status_is_cleared_after_a_valid_value() -> None:
+    h = NodeHarness(UiChart)
+    await h.start()
+    await h.input({"payload": "hot"})
+    await h.input({"payload": 21})
+    assert h.status is None
+
+
+# ------------------------------------------------ 4/6 bugs found on edge inputs
+
+
+async def test_switch_widget_string_false_turns_it_off() -> None:
+    h = NodeHarness(UiSwitch)
+    await h.start()
+    await h.widget("false")
+    assert h.rt.widget_values[h.node.id] is False
+
+
+@pytest.mark.parametrize("raw", ["nan", "inf"])
+async def test_slider_rejects_non_finite_numbers(raw) -> None:
+    h = NodeHarness(UiSlider, {"min": 0})
+    await h.start()
+    await h.input({"payload": raw})
+    assert math.isfinite(h.rt.widget_values[h.node.id])
+
+
+# ------------------------------------------------ 8. lifecycle
+
+
+async def test_slider_restart_resets_to_minimum() -> None:
+    h = NodeHarness(UiSlider, {"min": 5})
+    await h.start()
+    await h.widget("40")
+    await h.stop()
+    await h.start()
+    assert h.rt.widget_values[h.node.id] == 5
+
+
+async def test_switch_restart_resets_state_to_off() -> None:
+    h = NodeHarness(UiSwitch)
+    await h.start()
+    await h.widget(True)
+    await h.stop()
+    await h.start()
+    assert h.rt.widget_values[h.node.id] is False
+
+
+async def test_text_restart_recompiles_the_template() -> None:
+    h = NodeHarness(UiText, {"format": "A{{ payload }}"})
+    await h.start()
+    await h.input({"payload": 1})
+    assert h.rt.widget_values[h.node.id] == "A1"
+    await h.stop()
+    await h.start()
+    await h.input({"payload": 2})
+    assert h.rt.widget_values[h.node.id] == "A2"
+
+
+# ------------------------------------------------ 9. timing
+# Not applicable: dashboard nodes own no timers or background tasks; widget updates are synchronous.
+
+
+# ------------------------------------------------ 10. integration (real Runtime + debug node)
+
+
+async def test_button_press_through_runtime_reaches_debug_with_label_topic(rt: Runtime) -> None:
+    await rt.deploy(
+        flow(
+            nd("btn", "ui-button", [["dbg"]], label="Go", payload='{"cmd": 1}'),
+            nd("dbg", "debug"),
+        )
+    )
+    assert await rt.widget_input("btn", None) is True
+    await until(lambda: debug_entries(rt))
+    entry = debug_entries(rt)[0]
+    assert entry["value"]["payload"] == {"cmd": 1}
+    assert entry["topic"] == "Go"
+
+
+async def test_switch_widget_input_updates_state_bus_and_debug(rt: Runtime) -> None:
+    await rt.deploy(flow(nd("sw", "ui-switch", [["dbg"]], label="Lights"), nd("dbg", "debug")))
+    assert rt.widget_values["sw"] is False
+    queue = rt.bus.subscribe()
+    await rt.widget_input("sw", True)
+    assert rt.widget_values["sw"] is True
+    assert await wait_event(queue, "value") == {"t": "value", "node": "sw", "value": True}
+    await until(lambda: debug_entries(rt))
+    assert debug_entries(rt)[0]["value"]["payload"] == "ON"
+    rt.bus.unsubscribe(queue)
+
+
+async def test_incoming_message_sets_switch_and_passes_it_on(rt: Runtime) -> None:
+    await rt.deploy(
+        flow(
+            nd("inj", "inject", [["sw"]], payload='"ON"'),
+            nd("sw", "ui-switch", [["dbg"]]),
+            nd("dbg", "debug"),
+        )
+    )
+    rt.inject("inj")
+    await until(lambda: rt.widget_values.get("sw") is True and debug_entries(rt))
+    assert debug_entries(rt)[0]["value"]["payload"] == "ON"
+
+
+async def test_slider_widget_input_is_numeric_and_reaches_debug(rt: Runtime) -> None:
+    await rt.deploy(flow(nd("sl", "ui-slider", [["dbg"]], label="Vol"), nd("dbg", "debug")))
+    await rt.widget_input("sl", "42")
+    assert rt.widget_values["sl"] == 42.0
+    await until(lambda: debug_entries(rt))
+    assert debug_entries(rt)[0]["value"]["payload"] == 42.0
+    assert debug_entries(rt)[0]["topic"] == "Vol"
+    # a non-numeric value is accepted by the runtime (node exists) but changes nothing
+    assert await rt.widget_input("sl", "loud") is True
+    assert rt.widget_values["sl"] == 42.0
+    assert len(debug_entries(rt)) == 1
+
+
+async def test_gauge_and_chart_are_fed_by_an_inject_node(rt: Runtime) -> None:
+    await rt.deploy(
+        flow(
+            nd("inj", "inject", [["g", "c"]], payload="21.5"),
+            nd("g", "ui-gauge"),
+            nd("c", "ui-chart", points=5),
+        )
+    )
+    rt.inject("inj")
+    await until(lambda: rt.widget_values.get("g") == 21.5 and rt.widget_series.get("c"))
+    point = rt.widget_series["c"][-1]
+    assert point["v"] == 21.5
+    assert set(point) == {"t", "v"}
+
+
+async def test_gauge_non_numeric_message_shows_yellow_status_in_runtime(rt: Runtime) -> None:
+    await rt.deploy(flow(nd("inj", "inject", [["g"]], payload='"hot"'), nd("g", "ui-gauge")))
+    rt.inject("inj")
+    await until(lambda: rt.statuses.get("g"))
+    assert rt.statuses["g"] == {"color": "yellow", "text": "payload is not a number"}
+    assert "g" not in rt.widget_values
+
+
+async def test_text_widget_renders_inject_payload_in_runtime(rt: Runtime) -> None:
+    await rt.deploy(
+        flow(
+            nd("inj", "inject", [["t"]], payload='"hi"'),
+            nd("t", "ui-text", format="[{{ payload }}]"),
+        )
+    )
+    rt.inject("inj")
+    await until(lambda: rt.widget_values.get("t"))
+    assert rt.widget_values["t"] == "[hi]"
+
+
+async def test_notification_emits_toast_event_with_level(rt: Runtime) -> None:
+    await rt.deploy(
+        flow(
+            nd("inj", "inject", [["n"]], payload='"Hello"'),
+            nd("n", "ui-notification", level="success"),
+        )
+    )
+    queue = rt.bus.subscribe()
+    rt.inject("inj")
+    assert await wait_event(queue, "toast") == {"t": "toast", "text": "Hello", "level": "success", "duration": 4}
+    rt.bus.unsubscribe(queue)
+
+
+async def test_notification_duration_reaches_the_toast_event(rt: Runtime) -> None:
+    await rt.deploy(
+        flow(
+            nd("inj", "inject", [["n"]], payload='"Hello"'),
+            nd("n", "ui-notification", duration=2.5),
+        )
+    )
+    queue = rt.bus.subscribe()
+    rt.inject("inj")
+    event = await wait_event(queue, "toast")
+    assert event["duration"] == 2.5
+    rt.bus.unsubscribe(queue)
+
+
+async def test_error_in_text_template_is_logged_as_runtime_error(rt: Runtime) -> None:
+    await rt.deploy(
+        flow(
+            nd("inj", "inject", [["t"]], payload="1"),
+            nd("t", "ui-text", format="{{ 1 / 0 }}"),
+        )
+    )
+    rt.inject("inj")
+    await until(lambda: any(e["kind"] == "error" for e in rt.debug_log))
+    err = next(e for e in rt.debug_log if e["kind"] == "error")
+    assert err["nodeId"] == "t"
+    assert "ZeroDivisionError" in err["value"]["error"]["message"]
+
+
+async def test_removing_a_widget_clears_its_value_status_and_stops_input(rt: Runtime) -> None:
+    await rt.deploy(
+        flow(
+            nd("inj", "inject", [["g"]], payload='"hot"'),
+            nd("g", "ui-gauge"),
+            nd("sw", "ui-switch", [["dbg"]]),
+            nd("dbg", "debug"),
+        )
+    )
+    rt.inject("inj")
+    await until(lambda: rt.statuses.get("g"))
+    await rt.widget_input("sw", True)
+    assert rt.widget_values["sw"] is True
+
+    res = await rt.deploy([])  # remove every node
+    assert res.stopped == 4
+    assert "sw" not in rt.widget_values
+    assert "g" not in rt.statuses
+    before = len(debug_entries(rt))
+    assert await rt.widget_input("sw", False) is False
+    assert len(debug_entries(rt)) == before
+
+
+async def test_changed_config_restarts_switch_with_fresh_state(rt: Runtime) -> None:
+    await rt.deploy(flow(nd("sw", "ui-switch", label="A")))
+    await rt.widget_input("sw", True)
+    res = await rt.deploy(flow(nd("sw", "ui-switch", label="B")))
+    assert res.stopped == 1 and res.started == 1
+    assert rt.widget_values["sw"] is False
+
+
+async def test_invalid_chart_config_is_reported_by_deploy(rt: Runtime) -> None:
+    res = await rt.deploy(flow(nd("c", "ui-chart", points=1)))
+    assert "c" in res.errors
+    assert "points" in res.errors["c"]
+    assert rt.statuses["c"]["color"] == "red"
+
+
+async def test_widget_input_on_unknown_node_returns_false(rt: Runtime) -> None:
+    assert await rt.widget_input("nope", 1) is False

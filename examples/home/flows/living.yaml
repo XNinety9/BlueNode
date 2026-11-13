@@ -1,0 +1,155 @@
+id: living
+label: Living room
+nodes:
+- id: c1
+  type: comment
+  x: 0
+  y: -90
+  config:
+    name: Climate — smooth sensor, drive AC and dashboard
+  wires: []
+- id: tick
+  type: inject
+  x: 0
+  y: 0
+  config:
+    name: Every 2.5 s
+    repeat: interval
+    interval: 2.5
+  wires: [[fake]]
+- id: fake
+  type: function
+  x: 250
+  y: 0
+  config:
+    name: Fake sensor
+    code:
+      $file: living/fake.py
+  wires: [[t-fn]]
+- id: t-in
+  type: mqtt-in
+  x: 250
+  y: 100
+  config:
+    name: Living temp
+    topic: home/living/temperature
+  wires: [[t-fn]]
+- id: t-fn
+  type: function
+  x: 510
+  y: 40
+  config:
+    name: Smooth reading
+    code:
+      $file: living/t-fn.py
+  wires: [[t-sw, gauge, chart]]
+- id: t-sw
+  type: switch
+  x: 770
+  y: -40
+  config:
+    name: Too hot?
+  wires: [[ac], [dbg]]
+- id: ac
+  type: mqtt-out
+  x: 1040
+  y: -80
+  config:
+    name: AC on
+    topic: home/ac/set
+  wires: []
+- id: dbg
+  type: debug
+  x: 1040
+  y: 10
+  config:
+    name: Comfort log
+  wires: []
+- id: gauge
+  type: ui-gauge
+  x: 770
+  y: 90
+  config:
+    name: Temperature
+    group: Living room
+    min: 10
+    max: 35
+  wires: []
+- id: chart
+  type: ui-chart
+  x: 770
+  y: 170
+  config:
+    name: Temp history
+    group: Living room
+    label: Temperature history
+  wires: []
+- id: c2
+  type: comment
+  x: 0
+  y: 300
+  config:
+    name: Lights
+  wires: []
+- id: sw-l
+  type: ui-switch
+  x: 0
+  y: 380
+  config:
+    name: Ceiling light
+    group: Living room
+    label: Ceiling light
+  wires: [[l-out, st]]
+- id: btn
+  type: ui-button
+  x: 0
+  y: 460
+  config:
+    name: All off
+    group: Living room
+    label: All off
+    payload: 'OFF'
+  wires: [[l-out, sw-l]]
+- id: sl
+  type: ui-slider
+  x: 0
+  y: 540
+  config:
+    name: Brightness
+    group: Living room
+  wires: [[rg]]
+- id: rg
+  type: range
+  x: 250
+  y: 540
+  config:
+    name: '% → 0..255'
+    from_max: 100
+    to_max: 255
+    round: true
+  wires: [[b-out]]
+- id: l-out
+  type: mqtt-out
+  x: 510
+  y: 420
+  config:
+    name: Light power
+    topic: home/living/light/set
+  wires: []
+- id: b-out
+  type: mqtt-out
+  x: 510
+  y: 540
+  config:
+    name: Light level
+    topic: home/living/light/level
+  wires: []
+- id: st
+  type: ui-text
+  x: 780
+  y: 440
+  config:
+    name: Light state
+    group: Living room
+    label: Light state
+  wires: []
