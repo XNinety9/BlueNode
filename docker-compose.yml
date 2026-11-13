@@ -1,0 +1,29 @@
+# BlueNode + a Mosquitto broker.
+#   docker compose up --build   → http://localhost:1890
+services:
+  bluenode:
+    build: .
+    image: bluenode:latest
+    ports:
+      - "1890:1890"
+    environment:
+      MQTT_BROKER: mosquitto:1883   # used by the example's MQTT nodes: ${MQTT_BROKER:-localhost:1883}
+      BLUENODE_EXAMPLE: "1"         # seed an empty project volume with the example
+    volumes:
+      - bluenode-data:/data
+    depends_on:
+      - mosquitto
+    restart: unless-stopped
+
+  mosquitto:
+    image: eclipse-mosquitto:2.0
+    ports:
+      - "1883:1883"
+    volumes:
+      - ./docker/mosquitto.conf:/mosquitto/config/mosquitto.conf:ro
+      - mosquitto-data:/mosquitto/data
+    restart: unless-stopped
+
+volumes:
+  bluenode-data:
+  mosquitto-data:

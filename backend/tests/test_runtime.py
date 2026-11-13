@@ -5,7 +5,7 @@ from fastapi.testclient import TestClient
 
 from bluenode.project import Project
 from bluenode.registry import default_registry
-from bluenode.runtime import FlowDef, NodeDef, Runtime
+from bluenode.runtime import FlowDef, NodeDef, Runtime, expand_env
 from bluenode.server import create_app
 
 REG = default_registry()
@@ -171,3 +171,24 @@ def test_api_deploy_inject_and_http_in(tmp_path: Path) -> None:
 
         with client.websocket_connect("/api/ws") as ws:
             assert ws.receive_json()["t"] == "snapshot"
+
+
+def test_expand_env_substitutes_variables_and_defaults(monkeypatch) -> None:
+    monkeypatch.setenv("BN_HOST", "mosquitto")
+    monkeypatch.delenv("BN_MISSING", raising=False)
+    assert expand_env("${BN_HOST}:1883") == "mosquitto:1883"
+    assert expand_env("${BN_MISSING:-localhost}:1883") == "localhost:1883"
+    assert expand_env("${BN_MISSING}") == ""
+    assert expand_env({"a": ["${BN_HOST}", 3]}) == {"a": ["mosquitto", 3]}
+    assert expand_env("no $ref here, ${not valid}") == "no $ref here, ${not valid}"
+
+
+async def test_env_is_expanded_at_start_but_not_in_saved_config(monkeypatch) -> None:
+    monkeypatch.setenv("BN_PAYLOAD", '"from env"')
+    rt = Runtime(REG)
+    await rt.deploy(flow(nd("inj", "inject", [["dbg"]], payload="${BN_PAYLOAD}"), nd("dbg", "debug")))
+    rt.inject("inj")
+    await settle()
+    assert debug_payloads(rt) == ["from env"]
+    assert rt.defs["inj"].config["payload"] == "${BN_PAYLOAD}"  # what the editor/project sees
+    await rt.stop()

@@ -1,0 +1,46 @@
+# syntax=docker/dockerfile:1
+# BlueNode — one image: Python runtime + built UI. Multi-arch (amd64, arm64 / Raspberry Pi).
+
+# ---- 1. build the UI -------------------------------------------------------
+FROM node:22-alpine AS ui
+WORKDIR /src
+COPY frontend/package.json frontend/package-lock.json ./
+RUN npm ci --no-audit --no-fund
+COPY frontend/ ./
+RUN npm run build
+
+# ---- 2. runtime ------------------------------------------------------------
+FROM python:3.13-slim-bookworm
+COPY --from=ghcr.io/astral-sh/uv:0.13.8 /uv /usr/local/bin/uv
+
+ENV UV_COMPILE_BYTECODE=1 \
+    UV_LINK_MODE=copy \
+    UV_PYTHON_DOWNLOADS=never \
+    UV_PROJECT_ENVIRONMENT=/app/venv \
+    PATH="/app/venv/bin:$PATH" \
+    PYTHONUNBUFFERED=1 \
+    BLUENODE_UI_DIR=/app/ui \
+    BLUENODE_PORT=1890
+
+WORKDIR /app/backend
+# dependencies first (cached layer), then the project itself
+COPY backend/pyproject.toml backend/uv.lock backend/.python-version ./
+RUN uv sync --frozen --no-dev --no-install-project
+COPY backend/ ./
+RUN uv sync --frozen --no-dev
+
+COPY --from=ui /src/dist /app/ui
+COPY examples /app/examples
+COPY docker/entrypoint.sh /usr/local/bin/bluenode-entrypoint
+
+RUN useradd --create-home --uid 1000 bluenode \
+    && mkdir -p /data && chown bluenode:bluenode /data \
+    && chmod +x /usr/local/bin/bluenode-entrypoint
+USER bluenode
+VOLUME /data
+EXPOSE 1890
+
+HEALTHCHECK --interval=30s --timeout=5s --start-period=10s \
+    CMD python -c "import os, urllib.request; urllib.request.urlopen(f'http://127.0.0.1:{os.environ[\"BLUENODE_PORT\"]}/api/info', timeout=4)"
+
+ENTRYPOINT ["bluenode-entrypoint"]

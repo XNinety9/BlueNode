@@ -59,4 +59,5 @@ nodes:
   config:
     name: Sprinkler
     topic: garden/sprinkler/set
+    broker: ${MQTT_BROKER:-localhost:1883}
   wires: []

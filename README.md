@@ -3,7 +3,24 @@
 A modern take on Node-RED: wire nodes together in a visual editor, in **Python**,
 with a **native dashboard**. Specification (in French): [docs/cahier-des-charges.md](docs/cahier-des-charges.md).
 
-## Run it
+## Run it with Docker
+
+```bash
+docker compose up --build      # BlueNode + a Mosquitto broker → http://localhost:1890
+```
+
+The project lives in the `bluenode-data` volume (seeded with the example on first start,
+`BLUENODE_EXAMPLE=1`). To use your own folder instead, mount it on `/data`:
+
+```bash
+docker build -t bluenode .
+docker run -p 1890:1890 -v "$PWD/my-project:/data" -e MQTT_BROKER=192.168.1.10:1883 bluenode
+```
+
+Node configs can reference environment variables: `${MQTT_BROKER:-localhost:1883}`
+(resolved when the node starts; the project keeps the placeholder).
+
+## Run it without Docker
 
 Requirements: Python ≥ 3.13 with [uv](https://docs.astral.sh/uv/), Node.js ≥ 20.
 

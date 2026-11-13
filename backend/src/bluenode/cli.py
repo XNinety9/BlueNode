@@ -38,6 +38,10 @@ def main() -> None:
 
     project = args.project.resolve()
     project.mkdir(parents=True, exist_ok=True)
-    app = create_app(project, args.ui or _default_ui_dir())
+    ui = args.ui or _default_ui_dir()
+    ui_dir = ui.resolve() if ui else None
+    # relative paths in nodes (e.g. File out "errors.log") are relative to the project
+    os.chdir(project)
+    app = create_app(project, ui_dir)
     print(f"BlueNode — project {project} — http://localhost:{args.port}")  # noqa: T201
     uvicorn.run(app, host=args.host, port=args.port, log_level="warning")

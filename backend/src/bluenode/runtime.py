@@ -5,6 +5,8 @@ from __future__ import annotations
 import asyncio
 import copy
 import logging
+import os
+import re
 import time
 import traceback
 from collections import deque
@@ -21,6 +23,23 @@ from .registry import Registry
 log = logging.getLogger("bluenode.runtime")
 
 DEBUG_BUFFER = 500
+
+_ENV_REF = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-([^}]*))?\}")
+
+
+def expand_env(value: Any) -> Any:
+    """Replace ${VAR} / ${VAR:-default} in config strings with environment variables.
+
+    Applied when a node starts, never to what is saved: the project keeps the placeholder.
+    A value that is exactly one reference to a number stays a string — Pydantic coerces it.
+    """
+    if isinstance(value, str):
+        return _ENV_REF.sub(lambda m: os.environ.get(m.group(1), m.group(2) or ""), value)
+    if isinstance(value, dict):
+        return {k: expand_env(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [expand_env(v) for v in value]
+    return value
 
 
 @dataclass
@@ -145,7 +164,7 @@ class Runtime:
             self.set_status(d.id, {"color": "red", "text": f"unknown type {d.type}"})
             return f"unknown node type {d.type!r}"
         try:
-            cfg = cls.Config.model_validate(d.config)
+            cfg = cls.Config.model_validate(expand_env(d.config))
         except ValidationError as exc:
             first = exc.errors()[0]
             text = f"{'.'.join(map(str, first['loc']))}: {first['msg']}"
