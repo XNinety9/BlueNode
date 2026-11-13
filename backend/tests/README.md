@@ -33,3 +33,23 @@ integration test.
 
 External services are never hit for real: fake the MQTT client, use `httpx.MockTransport`,
 use `tmp_path` for files.
+
+## Fuzzing (property-based, Hypothesis)
+
+Example-based tests only cover the cases someone thought of. `tests/fuzz/` generates random,
+nasty inputs and checks invariants that hold for **every** node and endpoint:
+
+- `test_fuzz_nodes.py` — every built-in node, with configs derived from its schema and random
+  message sequences: it may refuse input with a *deliberate* error (`ValueError`, `OSError`…),
+  never with a bug-type error (`TypeError`, `AttributeError`, `KeyError`…); everything sent is a
+  dict on an existing output and strict JSON once sanitized; nothing is sent after `stop()`.
+- `test_fuzz_api.py` — random bodies (NaN/Infinity included), ids and paths: the server never
+  answers 500 and never writes outside the project folder.
+
+A new node is covered automatically. Everyday runs use 20 examples per node; for a deep campaign:
+
+```bash
+FUZZ_EXAMPLES=500 uv run pytest tests/fuzz
+```
+
+Hypothesis remembers failing inputs (`.hypothesis/`) and replays them first.

@@ -12,6 +12,7 @@ from typing import Any, Literal
 import aiomqtt
 from pydantic import Field, field_validator
 
+from ..jsonutil import dumps
 from ..node import Msg, Node, SendFn
 
 log = logging.getLogger("bluenode.mqtt")
@@ -93,7 +94,10 @@ class BrokerConnection:
                         async for message in client.messages:
                             for listener, (topic, _) in list(self.subs.items()):
                                 if message.topic.matches(topic):
-                                    listener(message)
+                                    try:
+                                        listener(message)
+                                    except Exception:  # noqa: BLE001 - one bad listener must not drop the connection
+                                        log.exception("MQTT listener failed on %s", message.topic)
                     finally:
                         self.client = None
             except asyncio.CancelledError:
@@ -299,7 +303,7 @@ class MqttOut(_MqttNode):
             raise ValueError("no topic: set it in the node or in msg.topic")
         p = msg.get("payload")
         if isinstance(p, dict | list | bool):
-            data: Any = json.dumps(p)  # True → "true", like any JSON client expects
+            data: Any = dumps(p)  # True → "true"; nested bytes/NaN handled (see jsonutil)
         elif isinstance(p, bytes | str | int | float) or p is None:
             data = p
         else:

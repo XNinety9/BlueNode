@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import math
 import logging
 from typing import Any
 
@@ -22,8 +23,11 @@ MAX_ITEMS = 200
 
 def sanitize(value: Any, depth: int = 0) -> Any:
     """Make any message value JSON-serializable and reasonably small."""
-    if value is None or isinstance(value, bool | int | float):
+    if value is None or isinstance(value, bool | int):
         return value
+    if isinstance(value, float):
+        # NaN/Infinity are not JSON: the browser would drop the whole event frame
+        return value if math.isfinite(value) else repr(value).replace("inf", "Infinity").replace("nan", "NaN")
     if isinstance(value, str):
         return value if len(value) <= MAX_STR else value[:MAX_STR] + "…"
     if isinstance(value, bytes | bytearray | memoryview):

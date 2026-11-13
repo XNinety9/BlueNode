@@ -24,6 +24,7 @@ class FakeRuntime:
         self.widget_values: dict[str, Any] = {}
         self.widget_series: dict[str, list[float]] = {}
         self.toasts: list[tuple[str, str]] = []
+        self.debugged: list[Msg] = []
         self.global_context = Context()
         self._flow_ctx: dict[str, Context] = {}
         self.services: dict[str, Any] = {}
@@ -47,6 +48,9 @@ class FakeRuntime:
     def append_widget_point(self, node_id: str, value: float, keep: int) -> None:
         self.widget_series.setdefault(node_id, []).append(value)
         del self.widget_series[node_id][:-keep]
+
+    def debug(self, node: Node, value: Any) -> None:
+        self.debugged.append(value if isinstance(value, dict) else {"payload": value})
 
     def toast(self, text: str, level: str, duration: float | None = None) -> None:
         self.toasts.append((text, level))

@@ -54,7 +54,9 @@ const clean = (nodes: BNNode[]): BNNode[] =>
   }));
 
 let counter = 0;
-const uid = (prefix: string) => `${prefix}-${Date.now().toString(36)}${(counter++).toString(36)}`;
+// ids become file names on the server: letters, digits, '-' and '_' only
+const uid = (prefix: string) =>
+  `${prefix.replace(/[^A-Za-z0-9_-]/g, '-').replace(/^[^A-Za-z0-9]+/, '') || 'node'}-${Date.now().toString(36)}${(counter++).toString(36)}`;
 
 function fromApi(t: ApiTab): FlowTab {
   const nodes: BNNode[] = t.nodes.map((n) => ({

@@ -458,6 +458,8 @@ class Filter(Node):
 
     async def on_message(self, msg: Msg, send: SendFn) -> None:
         topic = msg.get("topic", "")
+        if not isinstance(topic, str):  # topics are text; anything else still gets its own slot
+            topic = repr(topic)
         if self.config.mode == "on change":
             payload = msg.get("payload")
             if topic in self._last and self._same(self._last[topic], payload):

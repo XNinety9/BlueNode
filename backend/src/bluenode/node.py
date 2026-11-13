@@ -41,6 +41,11 @@ Category = Literal["common", "function", "logic", "network", "dashboard", "stora
 log = logging.getLogger("bluenode.node")
 
 
+# What a node's code may raise without taking the node down. SystemExit / KeyboardInterrupt
+# (e.g. `sys.exit()` in a Function node) would otherwise silently kill the node's task.
+NODE_FAILURES: tuple[type[BaseException], ...] = (Exception, SystemExit, KeyboardInterrupt)
+
+
 def new_msgid() -> str:
     return uuid.uuid4().hex[:8]
 
@@ -72,6 +77,14 @@ def node_list_field(title: str = "Nodes", **conditions: Any) -> Any:
     if conditions:
         extra.update(show_if(**conditions))
     return Field(default=[], title=title, json_schema_extra=extra)  # pydantic copies it per instance
+
+
+def _check_msg(msg: Any, output: int) -> Msg:
+    if not isinstance(msg, dict):
+        raise ValueError(
+            f"send(): a message must be a dict such as {{'payload': ...}}, got {type(msg).__name__} on output {output}"
+        )
+    return msg
 
 
 class Context:
@@ -187,11 +200,13 @@ class Node:
         if msg is None:
             return
         if isinstance(msg, list):
-            for i, m in enumerate(msg):
-                if m is not None:
-                    await self._rt.route(self, m, i)
-        else:
-            await self._rt.route(self, msg, output)
+            batch = [(i, _check_msg(m, i)) for i, m in enumerate(msg) if m is not None]  # all or nothing
+            for i, m in batch:
+                await self._rt.route(self, m, i)
+            return
+        if isinstance(output, bool) or not isinstance(output, int) or output < 0:
+            raise ValueError(f"send(): output must be an index ≥ 0, got {output!r}")
+        await self._rt.route(self, _check_msg(msg, output), output)
 
     def status(self, color: StatusColor, text: str = "") -> None:
         """Show a status under the node in the editor."""
@@ -221,7 +236,7 @@ class Node:
             await coro
         except asyncio.CancelledError:
             raise
-        except Exception as exc:  # noqa: BLE001 - surface every error to the user
+        except NODE_FAILURES as exc:  # surface every error to the user; the node keeps running
             self._rt.report_error(self, exc, None)
 
     # ---- runtime plumbing (not for node authors) ----
@@ -239,7 +254,7 @@ class Node:
                 await self.on_message(msg, self.send)
             except asyncio.CancelledError:
                 raise
-            except Exception as exc:  # noqa: BLE001
+            except NODE_FAILURES as exc:
                 self._rt.report_error(self, exc, msg)
 
     async def _start(self) -> None:

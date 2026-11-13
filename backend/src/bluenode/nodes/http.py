@@ -15,6 +15,7 @@ from typing import Any, Literal
 import httpx
 from pydantic import Field, field_validator
 
+from ..jsonutil import dumps
 from ..node import Msg, Node, SendFn
 
 RESPONSE_TIMEOUT = 30.0
@@ -46,7 +47,8 @@ def http_table(node: Node) -> HttpTable:
 
         # a node failing while handling a request answers it now (500), not after the timeout
         def on_error(src: Node, exc: Exception, msg: Msg | None) -> None:
-            fut = table.pending.get((msg or {}).get("_msgid", ""))
+            msgid = (msg or {}).get("_msgid")
+            fut = table.pending.get(msgid) if isinstance(msgid, str) else None
             if fut is not None and not fut.done():
                 fut.set_result(HttpReply(500, {"error": f"{type(exc).__name__}: {exc}", "node": src.name}))
 
@@ -178,7 +180,8 @@ class HttpResponse(Node):
         status: int = Field(default=200, title="Status code", ge=100, le=599)
 
     async def on_message(self, msg: Msg, send: SendFn) -> None:
-        fut = http_table(self).pending.get(msg.get("_msgid", ""))
+        msgid = msg.get("_msgid")
+        fut = http_table(self).pending.get(msgid) if isinstance(msgid, str) else None
         if fut is None or fut.done():
             raise RuntimeError("no pending HTTP request for this message (was it from an HTTP in node?)")
         raw = msg.get("statusCode")
@@ -259,7 +262,10 @@ class HttpRequest(Node):
         if method in ("POST", "PUT"):
             p = msg.get("payload")
             if isinstance(p, dict | list | bool):
-                kwargs["json"] = p  # True → true, like MQTT out
+                # JSON body (True → true, like MQTT out); nested bytes/NaN handled (see jsonutil)
+                kwargs["content"] = dumps(p).encode()
+                kwargs.setdefault("headers", {})
+                kwargs["headers"] = {"content-type": "application/json", **kwargs["headers"]}
             elif isinstance(p, bytes):
                 kwargs["content"] = p
             elif p is not None:

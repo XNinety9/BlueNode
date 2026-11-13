@@ -469,13 +469,14 @@ async def test_unicode_text_and_json_round_trip(env: Env) -> None:
     assert json.loads(dict_json) == {"city": "Zürich"}
 
 
-async def test_dict_containing_bytes_cannot_be_encoded(env: Env) -> None:
+async def test_dict_containing_bytes_is_published_as_valid_json(env: Env) -> None:
+    # used to raise TypeError (found by the fuzzer); bytes become text, or base64 if not UTF-8
     h = env.node(MqttOut, {"topic": "out/x"})
     await h.start()
     await until(lambda: connected(h))
-    with pytest.raises(TypeError):
-        await h.input({"payload": {"raw": b"\x00"}})
-    assert env.broker.published == []
+    await h.input({"payload": {"raw": b"\xff\x00", "text": b"hi", "nan": float("nan")}})
+    [(topic, data, _, _)] = env.broker.published
+    assert json.loads(data) == {"raw": "/wA=", "text": "hi", "nan": None}
 
 
 async def test_bool_payload_is_published_as_json_true(env: Env) -> None:

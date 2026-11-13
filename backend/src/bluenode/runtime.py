@@ -17,7 +17,7 @@ from typing import Any
 from pydantic import ValidationError
 
 from .events import EventBus, sanitize
-from .node import Context, Msg, Node, new_msgid
+from .node import NODE_FAILURES, Context, Msg, Node, new_msgid
 from .registry import Registry
 
 log = logging.getLogger("bluenode.runtime")
@@ -187,7 +187,7 @@ class Runtime:
         self.nodes[d.id] = node
         try:
             await node._start()
-        except Exception as exc:  # noqa: BLE001
+        except NODE_FAILURES as exc:
             # a node that failed to start is not running: wires skip it instead of
             # queueing messages nobody will ever process
             self.nodes.pop(d.id, None)
@@ -196,7 +196,7 @@ class Runtime:
                 self.set_status(d.id, {"color": "red", "text": f"failed to start — {type(exc).__name__}: {exc}"})
             try:
                 await node._stop()
-            except Exception:  # noqa: BLE001
+            except NODE_FAILURES:
                 log.exception("cleanup after failed start of %s", d.id)
             return f"{type(exc).__name__}: {exc}"
         return None
@@ -210,7 +210,7 @@ class Runtime:
             return
         try:
             await asyncio.wait_for(node._stop(), timeout=5)
-        except Exception:  # noqa: BLE001
+        except NODE_FAILURES:
             log.exception("error while stopping %s", node_id)
 
     async def stop(self) -> None:
@@ -253,7 +253,7 @@ class Runtime:
             return False
         try:
             await node.on_widget(value, node.send)
-        except Exception as exc:  # noqa: BLE001
+        except NODE_FAILURES as exc:
             self.report_error(node, exc, None)
         return True
 
@@ -289,7 +289,7 @@ class Runtime:
             "status": {**status, "source": {"id": src.id, "type": src.type, "name": src.name}},
         }
 
-    def report_error(self, node: Node, exc: Exception, msg: Msg | None) -> None:
+    def report_error(self, node: Node, exc: BaseException, msg: Msg | None) -> None:
         text = f"{type(exc).__name__}: {exc}"
         log.warning("node %s (%s) error: %s", node.id, node.type, text)
         log.debug("".join(traceback.format_exception(exc)))

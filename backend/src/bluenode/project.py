@@ -12,6 +12,7 @@
 from __future__ import annotations
 
 import logging
+import re
 from pathlib import Path
 from typing import Any
 
@@ -23,6 +24,15 @@ from .runtime import FlowDef, NodeDef
 log = logging.getLogger("bluenode.project")
 
 FILE_REF = "$file"
+ID_PATTERN = r"^[A-Za-z0-9][A-Za-z0-9_-]*$"  # ids become file names: no dots, no slashes
+_ID_RE = re.compile(ID_PATTERN)
+
+
+def safe_id(value: str) -> str:
+    """Defence in depth: refuse an id that could escape the project folder."""
+    if not _ID_RE.match(value) or len(value) > 80:
+        raise ValueError(f"invalid id {value!r}: letters, digits, '-' and '_' only")
+    return value
 
 
 class _Dumper(yaml.SafeDumper):
@@ -99,8 +109,10 @@ class Project:
         self.flows_dir.mkdir(parents=True, exist_ok=True)
         keep: set[Path] = set()
         for flow in flows:
+            safe_id(flow.id)
             nodes = []
             for n in flow.nodes:
+                safe_id(n.id)
                 config = {}
                 defaults = self._defaults(n.type)
                 for key, value in n.config.items():

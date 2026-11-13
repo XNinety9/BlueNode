@@ -21,6 +21,7 @@ from starlette.websockets import WebSocket as StarletteWebSocket
 from starlette.websockets import WebSocketDisconnect
 from websockets.asyncio.client import ClientConnection, connect
 
+from ..jsonutil import dumps
 from ..node import Msg, Node, SendFn
 
 RECONNECT_DELAY = 3.0
@@ -33,7 +34,7 @@ def encode(payload: Any) -> str | bytes:
         return bytes(payload)
     if isinstance(payload, str):
         return payload
-    return json.dumps(payload, ensure_ascii=False, default=str)
+    return dumps(payload)
 
 
 def decode(data: str | bytes, mode: str) -> Any:

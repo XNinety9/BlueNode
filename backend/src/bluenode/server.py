@@ -4,21 +4,27 @@ from __future__ import annotations
 
 import asyncio
 import json
+import math
 import logging
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
 
 from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, Field
+from typing import Annotated
+
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, model_validator
 
 from . import __version__
 from .events import sanitize
-from .project import Project
+from .jsonutil import jsonable
+from .project import ID_PATTERN, Project
 from .registry import Registry, default_registry
 from .runtime import FlowDef, NodeDef, Runtime
+from .watchdog import LoopWatchdog
 from .studio import templates as studio_templates
 from .studio.service import Studio, StudioError
 
@@ -29,33 +35,82 @@ log = logging.getLogger("bluenode.server")
 # The editor's view of a flow: nodes with a position, and edges between ports.
 
 
+# Ids end up in file names (flows/<tab>.yaml, flows/<tab>/<node>.py): no dots, no slashes.
+ID = Annotated[str, Field(pattern=ID_PATTERN, max_length=80)]
+MAX_OUTPUTS = 64
+
+
 class ApiNode(BaseModel):
-    id: str
-    type: str
-    x: float = 0
-    y: float = 0
-    config: dict[str, Any] = Field(default_factory=dict)
+    model_config = ConfigDict(allow_inf_nan=False)
+    id: ID
+    type: str = Field(min_length=1, max_length=100)
+    x: float = Field(default=0, ge=-1e7, le=1e7)
+    y: float = Field(default=0, ge=-1e7, le=1e7)
+    config: dict[str, FiniteJson] = Field(default_factory=dict)
 
 
 class ApiEdge(BaseModel):
-    source: str
-    output: int = 0
-    target: str
+    source: ID
+    output: int = Field(default=0, ge=0, lt=MAX_OUTPUTS)
+    target: ID
 
 
 class ApiTab(BaseModel):
-    id: str
-    label: str
-    nodes: list[ApiNode] = Field(default_factory=list)
-    edges: list[ApiEdge] = Field(default_factory=list)
+    id: ID
+    label: str = Field(max_length=200)
+    nodes: list[ApiNode] = Field(default_factory=list, max_length=5000)
+    edges: list[ApiEdge] = Field(default_factory=list, max_length=20000)
 
 
 class ApiFlows(BaseModel):
-    tabs: list[ApiTab]
+    tabs: list[ApiTab] = Field(max_length=500)
+
+    @model_validator(mode="after")
+    def _unique_ids(self) -> ApiFlows:
+        tabs = [t.id for t in self.tabs]
+        if len(tabs) != len(set(tabs)):
+            raise ValueError("two flow tabs have the same id")
+        seen: set[str] = set()
+        for t in self.tabs:
+            for n in t.nodes:
+                if n.id in seen:
+                    raise ValueError(f"node id {n.id!r} is used twice")
+                seen.add(n.id)
+        return self
+
+
+class Placement(BaseModel):
+    id: ID
+    x: int = Field(ge=0, le=1000)
+    y: int = Field(ge=0, le=10000)
+    w: int = Field(ge=1, le=64)
+    h: int = Field(ge=1, le=100)
+
+
+class DashboardData(BaseModel):
+    pages: list[Annotated[str, Field(min_length=1, max_length=60)]] = Field(max_length=100)
+    layouts: dict[Annotated[str, Field(max_length=60)], list[Placement]] = Field(default_factory=dict)
+
+
+def finite_json(value: Any, _depth: int = 0) -> Any:
+    """Reject NaN/Infinity (Python's parser accepts them, but they are not JSON)."""
+    if isinstance(value, float) and not math.isfinite(value):
+        raise ValueError("NaN and Infinity are not valid JSON values")
+    if _depth < 100:
+        if isinstance(value, dict):
+            for v in value.values():
+                finite_json(v, _depth + 1)
+        elif isinstance(value, list):
+            for v in value:
+                finite_json(v, _depth + 1)
+    return value
+
+
+FiniteJson = Annotated[Any, AfterValidator(finite_json)]
 
 
 class WidgetInput(BaseModel):
-    value: Any = None
+    value: FiniteJson = None
 
 
 class StudioCode(BaseModel):
@@ -119,18 +174,27 @@ def create_app(project_dir: Path, ui_dir: Path | None = None, registry: Registry
     runtime = Runtime(registry)
     project = Project(project_dir, registry)
     studio = Studio(project_dir, registry, runtime.bus)
+    watchdog = LoopWatchdog(runtime)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):  # noqa: ANN202
         studio.load_all()  # project nodes must exist before the flows that use them start
         await runtime.deploy(project.load_flows())
+        await watchdog.start()
         yield
+        await watchdog.stop()
         await runtime.stop()
 
     app = FastAPI(title="BlueNode", version=__version__, lifespan=lifespan)
+
+    @app.exception_handler(RequestValidationError)
+    async def validation_error(request: Request, exc: RequestValidationError) -> JSONResponse:
+        # FastAPI echoes the invalid input back; it may hold NaN, bytes… → make it JSON-safe
+        return JSONResponse(status_code=422, content={"detail": jsonable(exc.errors())})
     app.state.runtime = runtime
     app.state.project = project
     app.state.studio = studio
+    app.state.watchdog = watchdog
 
     # ---- user endpoints created by "HTTP in" nodes -------------------------
     @app.middleware("http")
@@ -192,7 +256,8 @@ def create_app(project_dir: Path, ui_dir: Path | None = None, registry: Registry
         return project.load_dashboard()
 
     @app.put("/api/dashboard")
-    async def put_dashboard(data: dict[str, Any]) -> dict[str, Any]:
+    async def put_dashboard(body: DashboardData) -> dict[str, Any]:
+        data = body.model_dump()
         await asyncio.to_thread(project.save_dashboard, data)
         runtime.bus.emit({"t": "dashboard", "data": data})
         return {"ok": True}

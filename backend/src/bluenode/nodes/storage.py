@@ -1,12 +1,12 @@
 """Storage nodes: read and write files."""
 
 import asyncio
-import json
 from pathlib import Path
 from typing import Any, Literal
 
 from pydantic import Field
 
+from bluenode.jsonutil import dumps
 from bluenode.node import Msg, Node, SendFn
 
 
@@ -14,7 +14,7 @@ def _encode(payload: Any, newline: bool) -> bytes:
     if isinstance(payload, bytes):
         return payload
     # JSON for structures and JSON literals (None → null, True → true); plain text otherwise
-    text = payload if isinstance(payload, str) else json.dumps(payload, ensure_ascii=False, default=str)
+    text = payload if isinstance(payload, str) else dumps(payload)
     return (text + "\n" if newline else text).encode("utf-8")
 
 

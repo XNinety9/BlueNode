@@ -17,3 +17,4 @@ dist/
 
 # local runtime data
 examples/**/errors.log
+.hypothesis/
