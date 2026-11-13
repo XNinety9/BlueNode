@@ -52,5 +52,9 @@ def test_any_export_imports_as_deployable_flows_or_is_refused(export, taken) -> 
         n["id"] for t in result["tabs"] + result["subflows"] for n in t["nodes"]
     ]
     assert not set(produced) & set(taken), "imported ids must not reuse the editor's ids"
+    for graph in result["tabs"] + result["subflows"]:
+        for n in graph["nodes"]:
+            if n["type"] == "function":
+                compile(n["config"]["code"], n["id"], "exec")  # generated Python is always valid
     for r in result["report"]:
         assert r["level"] in ("info", "warning") and isinstance(r["message"], str)

@@ -160,6 +160,20 @@ def _param_value(value: Any, ptype: str) -> Any:
     return "" if value is None else str(value)
 
 
+def _items(value: Any) -> list[Any]:
+    """A list field of a Node-RED node, whatever it actually holds (exports may be hand-edited)."""
+    return value if isinstance(value, list) else []
+
+
+def _dicts(value: Any) -> list[dict[str, Any]]:
+    return [v for v in _items(value) if isinstance(v, dict)]
+
+
+def _first(value: Any) -> list[Any]:
+    wires = _items(value)
+    return _items(wires[0]) if wires else []
+
+
 def _is_number(value: Any) -> bool:
     try:
         return math.isfinite(float(value))
@@ -208,7 +222,7 @@ def _typed(value: Any, vtype: str | None, report: Report, node: dict[str, Any]) 
     if vt == "re":
         return repr(str(value)), set()
     report.add("warning", node, f"value type {vt!r} ({value!r}) is not supported: replaced by None")
-    return f"None  # TODO: Node-RED {vt} value {str(value)[:60]!r}", set()
+    return "None", set()
 
 
 # ------------------------------------------------------------------ converter
@@ -257,7 +271,12 @@ class Converter:
                 continue
             nodes, edges = self.graph(str(tab["id"]))
             out_tabs.append({"id": self.nid(tab["id"]), "label": str(tab.get("label") or "Flow")[:200], "nodes": nodes, "edges": edges})
-        out_subflows = [self.subflow(sf) for sf in subflows]
+        out_subflows = []
+        for sf in subflows:
+            try:
+                out_subflows.append(self.subflow(sf))
+            except Exception as exc:  # noqa: BLE001 - a malformed subflow must not abort the import
+                self.report.add("warning", sf, f"subflow skipped: could not convert ({type(exc).__name__}: {exc})")
         known = {"tab", "subflow"} | CONFIG_TYPES
         orphans = [i for i in self.items if i["type"] not in known and not i.get("z")]
         if orphans:
@@ -291,7 +310,7 @@ class Converter:
             if converted is None:
                 continue
             nodes.append(converted)
-            wires = [list(w or []) for w in m.get("wires") or []]
+            wires = [list(_items(w)) for w in _items(m.get("wires"))]
             for out, extra in (extra_wires or {}).get(str(m["id"]), {}).items():
                 while len(wires) <= out:
                     wires.append([])
@@ -324,14 +343,14 @@ class Converter:
             if depth > 50:
                 continue
             if node["type"] == "junction":
-                out += self.resolve((node.get("wires") or [[]])[0], z, src, depth + 1)
+                out += self.resolve(_first(node.get("wires")), z, src, depth + 1)
             elif node["type"] == "link out":
                 if node.get("mode") == "return":
                     self.report.add("warning", node, "“link out” in return mode (link call) is not supported")
                     continue
-                out += self.resolve(node.get("links") or [], z, src, depth + 1)
+                out += self.resolve(_items(node.get("links")), z, src, depth + 1)
             elif node["type"] == "link in":
-                out += self.resolve((node.get("wires") or [[]])[0], z, src, depth + 1)
+                out += self.resolve(_first(node.get("wires")), z, src, depth + 1)
         return out
 
     # ---- subflows
@@ -341,9 +360,9 @@ class Converter:
         extra: dict[str, dict[int, list[str]]] = {}
         port_nodes = []
         in_targets: list[str] = []
-        for i, port in enumerate(sf.get("in") or []):
+        for i, port in enumerate(_dicts(sf.get("in"))):
             in_id = self.nid(f"{sid}-in")
-            for w in port.get("wires") or []:
+            for w in _dicts(port.get("wires")):
                 in_targets.append(str(w.get("id")))
             port_nodes.append(
                 {"id": in_id, "type": "subflow-in", "x": _pos(port, 60)[0], "y": _pos(port)[1], "config": {}}
@@ -351,27 +370,34 @@ class Converter:
             if i:
                 self.report.add("warning", sf, "only one subflow input is supported")
         out_ids = []
-        for i, port in enumerate(sf.get("out") or []):
+        for i, port in enumerate(_dicts(sf.get("out"))):
             out_id = self.nid(f"{sid}-out{i + 1}")
             out_ids.append(out_id)
             port_nodes.append(
                 {"id": out_id, "type": "subflow-out", "x": _pos(port, 60)[0], "y": _pos(port)[1], "config": {"port": i + 1}}
             )
-            for w in port.get("wires") or []:
+            for w in _dicts(port.get("wires")):
                 src = str(w.get("id"))
                 if src == sid:  # the subflow's own input wired straight to this output
                     in_targets.append(f"@port:{out_id}")
                 else:
-                    extra.setdefault(src, {}).setdefault(int(w.get("port", 0)), []).append(f"@port:{out_id}")
+                    try:
+                        src_port = int(w.get("port", 0))
+                    except (TypeError, ValueError):
+                        src_port = -1
+                    if not 0 <= src_port < MAX_FN_OUTPUTS:
+                        self.report.add("warning", sf, f"output wire from port {w.get('port')!r} ignored")
+                        continue
+                    extra.setdefault(src, {}).setdefault(src_port, []).append(f"@port:{out_id}")
         if sf.get("status"):
             self.report.add("warning", sf, "the subflow status port is not supported")
         nodes, edges = self.graph(sid, extra)
-        if sf.get("in"):
+        if _dicts(sf.get("in")):
             in_id = self.nid(f"{sid}-in")
             for t in self.resolve(in_targets, sid, sf):
                 edges.append({"source": in_id, "output": 0, "target": t})
         params = []
-        for e in sf.get("env") or []:
+        for e in _dicts(sf.get("env")):
             ptype = {"str": "str", "num": "num", "bool": "bool"}.get(e.get("type"), "str")
             if e.get("type") not in ("str", "num", "bool"):
                 self.report.add("warning", sf, f"parameter {e.get('name')!r} of type {e.get('type')!r} imported as text")
@@ -430,7 +456,7 @@ class Converter:
                 "",
             ]
         )
-        return "function", {"code": code, "outputs": max(1, len(m.get("wires") or []))}
+        return "function", {"code": code, "outputs": max(1, len(_items(m.get("wires"))))}
 
     def _python(self, m: dict[str, Any], header: str, body: list[str], imports: set[str], outputs: int) -> tuple[str, dict[str, Any]]:
         outputs = min(outputs, MAX_FN_OUTPUTS)
@@ -442,7 +468,7 @@ class Converter:
     # common
 
     def _inject(self, m: dict[str, Any]) -> tuple[str, dict[str, Any]]:
-        props = {p.get("p"): p for p in m.get("props") or []}
+        props = {p.get("p"): p for p in _dicts(m.get("props"))}
         payload = props.get("payload", {"v": m.get("payload", ""), "vt": m.get("payloadType", "date")})
         value, vt = payload.get("v", m.get("payload", "")), payload.get("vt", m.get("payloadType", "str"))
         if vt == "date":
@@ -509,9 +535,9 @@ class Converter:
     def _subflow_instance(self, m: dict[str, Any]) -> tuple[str, dict[str, Any]]:
         sid = m["type"][len("subflow:") :]
         definition = self.by_id.get(sid, {})
-        names = {str(e.get("name")): e for e in definition.get("env") or []}
+        names = {str(e.get("name")): e for e in _dicts(definition.get("env"))}
         cfg: dict[str, Any] = {}
-        for e in m.get("env") or []:
+        for e in _dicts(m.get("env")):
             if not e.get("name"):
                 continue
             name = _param_name(e.get("name"))
@@ -571,7 +597,7 @@ class Converter:
     # logic
 
     def _switch(self, m: dict[str, Any]) -> tuple[str, dict[str, Any]]:
-        rules = list(m.get("rules") or [])
+        rules = _dicts(m.get("rules"))
         ptype = m.get("propertyType", "msg")
         simple_ops = {"gt": ">", "gte": ">=", "lt": "<", "lte": "<=", "eq": "==", "neq": "!=", "cont": "contains", "regex": "regex"}
         if ptype == "msg" and 1 <= len(rules) <= 2 and rules[0].get("t") in simple_ops and (len(rules) == 1 or rules[1].get("t") == "else"):
@@ -644,10 +670,10 @@ class Converter:
         if t == "else":
             return "not matched", set()
         self.report.add("warning", m, f"switch rule {t!r} not supported: never matches")
-        return f"False  # TODO: Node-RED rule {t!r}", set()
+        return "False", set()
 
     def _change(self, m: dict[str, Any]) -> tuple[str, dict[str, Any]]:
-        rules = list(m.get("rules") or [])
+        rules = _dicts(m.get("rules"))
         if not rules and m.get("action"):  # very old format
             rules = [{"t": m.get("action"), "p": m.get("property"), "to": m.get("to"), "from": m.get("from")}]
         if len(rules) == 1 and rules[0].get("pt", "msg") == "msg":
