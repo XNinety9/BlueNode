@@ -1,0 +1,35 @@
+name: Nightly fuzzing
+
+on:
+  schedule:
+    - cron: "17 3 * * *"
+  workflow_dispatch:
+    inputs:
+      examples:
+        description: Hypothesis examples per property
+        default: "300"
+
+jobs:
+  fuzz:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          version: "0.13.8"
+          enable-cache: true
+          cache-dependency-glob: backend/uv.lock
+      - run: uv sync --frozen
+      # the Hypothesis database keeps failing examples between runs, so a bug found once is replayed first
+      - uses: actions/cache@v4
+        with:
+          path: backend/.hypothesis
+          key: hypothesis-${{ github.run_id }}
+          restore-keys: hypothesis-
+      - run: uv run pytest tests/fuzz -q -p no:cacheprovider
+        env:
+          FUZZ_EXAMPLES: ${{ inputs.examples || '300' }}
