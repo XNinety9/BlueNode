@@ -77,7 +77,10 @@ def _classes_from(obj: Any) -> list[type[Node]]:
 def default_registry() -> Registry:
     from . import nodes
 
+    from .subflows import PORT_NODES
+
     reg = Registry()
     reg.register_all(nodes.load())
+    reg.register_all(PORT_NODES)
     reg.load_entry_points()  # third-party plugins (and core again, harmlessly)
     return reg

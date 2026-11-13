@@ -45,6 +45,8 @@ nasty inputs and checks invariants that hold for **every** node and endpoint:
   dict on an existing output and strict JSON once sanitized; nothing is sent after `stop()`.
 - `test_fuzz_api.py` — random bodies (NaN/Infinity included), ids and paths: the server never
   answers 500 and never writes outside the project folder.
+- `test_fuzz_subflows.py` — random nested subflow graphs (self-containing ones, port loops…):
+  expansion always yields unique ids, wires to existing nodes only, no port or instance left.
 
 A new node is covered automatically. Everyday runs use 20 examples per node; for a deep campaign:
 

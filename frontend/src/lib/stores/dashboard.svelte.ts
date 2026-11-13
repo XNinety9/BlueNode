@@ -3,7 +3,7 @@
 // config, its position/size is stored in the project's dashboard.yaml.
 import { api } from '../api';
 import { flows } from './flows.svelte';
-import { nodeTypeMap } from '../catalog.svelte';
+import { findType } from '../catalog.svelte';
 
 export interface Placement {
   id: string; // node id
@@ -51,7 +51,7 @@ class DashboardStore {
 
   /** Widget kind rendered for a node, if it has one that lives on a grid. */
   widgetOf(type: string): string | null {
-    const w = nodeTypeMap[type]?.widget;
+    const w = findType(type)?.widget;
     return w && w in DEFAULT_SIZE ? w : null;
   }
 

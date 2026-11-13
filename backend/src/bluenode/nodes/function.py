@@ -39,7 +39,9 @@ class Function(Node):
     - **Outputs** — number of outputs, from 1 to 10. Default 1. Each output is wired separately in the editor.
 
     ### Details
-    - Names available in the code: `context`, `flow`, `global_`, `node` and `send`.
+    - Names available in the code: `context`, `flow`, `global_`, `node`, `env` and `send`.
+    - `env` holds the parameters of the subflow instance the node runs in (a dict of strings;
+      empty outside a subflow). Inside a subflow, `flow` is the instance's own store.
     - The stores `context` (this node only), `flow` (every node of the same flow tab) and `global_` (every
       node) have `get(key, default=None)`, `set(key, value)`, `delete(key)` and `keys()`. They live in
       memory and are lost when BlueNode restarts.
@@ -93,6 +95,7 @@ class Function(Node):
             "flow": self.flow,
             "global_": self.global_,
             "node": self,
+            "env": self.env,
             "send": self._user_send,
         }
         try:

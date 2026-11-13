@@ -1,13 +1,16 @@
 <script lang="ts">
-  import { MousePointer2, LayoutDashboard, Copy, Trash2, ScrollText, BookOpen } from '@lucide/svelte';
+  import { MousePointer2, LayoutDashboard, Copy, Trash2, ScrollText, BookOpen, Boxes, Pencil } from '@lucide/svelte';
   import { consoleFilter } from '../stores/console.svelte';
   import { flows } from '../stores/flows.svelte';
   import { ui } from '../stores/ui.svelte';
   import { typeOf } from '../catalog.svelte';
   import SchemaForm from './SchemaForm.svelte';
+  import SubflowPanel from './SubflowPanel.svelte';
 
   const node = $derived(flows.selected);
   const t = $derived(node ? typeOf(node.data.type) : null);
+  const sub = $derived(node ? flows.subflowOfType(node.data.type) : undefined);
+  const selectedCount = $derived(flows.active?.nodes.filter((n) => n.selected).length ?? 0);
 
   function remove() {
     if (!node) return;
@@ -53,6 +56,22 @@
     </button>
   {/if}
 
+  {#if sub}
+    <button class="widget-link sub" onclick={() => flows.openSubflow(sub.id)}>
+      <Pencil size={15} />
+      <span>Instance of subflow <b>{sub.label}</b></span>
+      <span class="go">Edit →</span>
+    </button>
+  {/if}
+
+  {#if selectedCount > 1}
+    <button class="widget-link sub" onclick={() => flows.selectionToSubflow()}>
+      <Boxes size={15} />
+      <span>{selectedCount} nodes selected</span>
+      <span class="go">Group into subflow</span>
+    </button>
+  {/if}
+
   {#key node.id}
     <SchemaForm
       nodeId={node.id}
@@ -61,6 +80,8 @@
       onchange={(k, v) => flows.updateConfig(node.id, k, v)}
     />
   {/key}
+{:else if flows.active?.kind === 'subflow'}
+  <SubflowPanel sf={flows.active} />
 {:else}
   <div class="none">
     <MousePointer2 size={28} strokeWidth={1.5} />
@@ -126,6 +147,14 @@
   }
   .widget-link :global(svg) {
     color: var(--accent);
+  }
+  .widget-link.sub {
+    border-color: color-mix(in srgb, var(--cat-subflows) 35%, var(--border));
+    background: color-mix(in srgb, var(--cat-subflows) 8%, transparent);
+  }
+  .widget-link.sub :global(svg),
+  .sub .go {
+    color: var(--cat-subflows);
   }
   .go {
     margin-left: auto;

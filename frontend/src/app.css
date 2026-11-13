@@ -50,6 +50,7 @@
   --cat-network: #14b8a6;
   --cat-dashboard: #3b7bff;
   --cat-storage: #eab308;
+  --cat-subflows: #ec4899;
 
   /* Light surfaces (default) */
   --bg: #f4f6fb;
@@ -190,6 +191,12 @@ button {
   background: var(--surface-hover);
   border-color: transparent;
   color: var(--text);
+}
+.btn-sm {
+  height: 26px;
+  padding: 0 8px;
+  gap: 4px;
+  font-size: var(--text-xs);
 }
 .btn-icon {
   width: 32px;

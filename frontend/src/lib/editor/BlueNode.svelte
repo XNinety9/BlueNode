@@ -11,7 +11,21 @@
   const t = $derived(typeOf(data.type));
   const outs = $derived(outputCount(t, data.config));
   const name = $derived(String(data.config.name || t.label));
-  const status = $derived(live.status.get(id));
+  const sub = $derived(flows.subflowOfType(data.type));
+  // an instance shows its own status, else the first status of a node inside it (an error…)
+  const status = $derived.by(() => {
+    const own = live.status.get(id);
+    if (own || !sub) return own;
+    const prefix = `${id}~`;
+    let found: ReturnType<typeof live.status.get>;
+    for (const [k, v] of live.status) {
+      if (!k.startsWith(prefix)) continue;
+      if (v.color === 'red') return v;
+      found ??= v;
+    }
+    return found;
+  });
+  const portNo = $derived(data.type === 'subflow-out' ? Number(data.config.port) || 1 : null);
   const changed = $derived(flows.changed.has(id));
 
   // flash when a message leaves this node
@@ -35,7 +49,17 @@
 {#if data.type === 'comment'}
   <div class="comment" class:selected>{name}</div>
 {:else}
-  <div class="node" class:selected class:flash style="--cat: var(--cat-{t.category})">
+  <div
+    class="node"
+    class:selected
+    class:flash
+    class:instance={sub}
+    class:port={data.type === 'subflow-in' || data.type === 'subflow-out'}
+    style="--cat: var(--cat-{t.category})"
+    role="presentation"
+    ondblclick={() => sub && flows.openSubflow(sub.id)}
+    title={sub ? 'Double-click to edit the subflow' : undefined}
+  >
     {#if data.type === 'inject'}
       <button class="inject nodrag" title="Inject now" onclick={() => live.inject(id)}>
         <Play size={10} fill="currentColor" />
@@ -46,6 +70,7 @@
     <div class="text">
       <div class="name">{name}</div>
       {#if data.config.name}<div class="kind">{t.label}</div>{/if}
+      {#if portNo !== null}<div class="kind">port {portNo}</div>{/if}
     </div>
     {#if t.widget}
       <span class="widget" title="Has a dashboard widget"><LayoutDashboard size={12} /></span>
@@ -102,6 +127,18 @@
     pointer-events: none;
     box-shadow: 0 0 0 0 color-mix(in srgb, var(--cat) 60%, transparent);
     transition: box-shadow 300ms var(--ease);
+  }
+  /* a subflow instance looks like a stack of nodes */
+  .node.instance {
+    box-shadow:
+      4px 4px 0 -1px var(--surface),
+      4px 4px 0 0 color-mix(in srgb, var(--cat) 45%, var(--border)),
+      var(--shadow-sm);
+  }
+  .node.port {
+    min-width: 120px;
+    border-style: dashed;
+    border-color: color-mix(in srgb, var(--cat) 55%, var(--border));
   }
   .node.flash::before {
     box-shadow: 0 0 0 4px color-mix(in srgb, var(--cat) 22%, transparent);

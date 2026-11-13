@@ -1,9 +1,10 @@
 <script lang="ts">
-  import { Search, ChevronDown, Package } from '@lucide/svelte';
+  import { Search, ChevronDown, Package, Plus, Pencil } from '@lucide/svelte';
   import { slide } from 'svelte/transition';
   import { categories, allTypes, type NodeType } from '../catalog.svelte';
   import { canvas } from './canvas';
   import { ui } from '../stores/ui.svelte';
+  import { flows } from '../stores/flows.svelte';
 
   let query = $state('');
   let collapsed = $state<Record<string, boolean>>({});
@@ -15,13 +16,30 @@
         items: allTypes().filter(
           (t) =>
             t.category === c.id &&
+            placeable(t) &&
             (!query ||
               t.label.toLowerCase().includes(query.toLowerCase()) ||
               t.description.toLowerCase().includes(query.toLowerCase())),
         ),
       }))
-      .filter((g) => g.items.length),
+      // the Subflows group always shows, for its "New subflow" button
+      .filter((g) => g.items.length || (g.id === 'subflows' && !query)),
   );
+
+  /** Ports only inside a subflow; a subflow never inside itself. */
+  function placeable(t: NodeType): boolean {
+    const inSubflow = flows.active?.kind === 'subflow';
+    if (t.type === 'subflow-in' || t.type === 'subflow-out') return inSubflow;
+    const sf = flows.subflowOfType(t.type);
+    return !sf || flows.canPlace(sf.id);
+  }
+
+  function newSubflow() {
+    const sf = flows.newSubflow();
+    flows.openSubflow(sf.id);
+    ui.sideTab = 'inspector';
+    ui.sideOpen = true;
+  }
 
   function ondragstart(e: DragEvent, t: NodeType) {
     e.dataTransfer?.setData('application/bluenode', t.type);
@@ -46,6 +64,11 @@
         </button>
         {#if !collapsed[g.id] || query}
           <div class="items" transition:slide={{ duration: 160 }}>
+            {#if g.id === 'subflows'}
+              <button class="new-subflow" onclick={newSubflow} title="Create an empty subflow (or select nodes and press Ctrl+Shift+G)">
+                <Plus size={13} /> New subflow
+              </button>
+            {/if}
             {#each g.items as t (t.type)}
               <div
                 class="item"
@@ -60,6 +83,19 @@
               >
                 <span class="icon"><t.icon size={14} strokeWidth={2.1} /></span>
                 <span class="name">{t.label}</span>
+                {#if t.source === 'subflow'}
+                  <button
+                    class="help nodrag"
+                    title="Edit subflow"
+                    aria-label="Edit {t.label}"
+                    draggable="false"
+                    onclick={(e) => {
+                      e.stopPropagation();
+                      flows.openSubflow(t.type.slice('subflow:'.length));
+                    }}
+                    ondblclick={(e) => e.stopPropagation()}
+                  ><Pencil size={11} /></button>
+                {/if}
                 {#if t.source === 'project'}<span class="tag mine" title="Defined in this project (Node Studio)">MINE</span>
                 {:else if t.widget}<span class="tag">UI</span>{/if}
                 <button
@@ -94,6 +130,23 @@
     min-height: 0;
     background: var(--surface);
     border-right: 1px solid var(--border);
+  }
+  .new-subflow {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    width: 100%;
+    margin: 2px 0 4px;
+    padding: 6px 8px;
+    border: 1px dashed color-mix(in srgb, var(--cat-subflows) 45%, var(--border));
+    border-radius: var(--radius-sm);
+    background: none;
+    color: var(--text-2);
+    font-size: var(--text-sm);
+  }
+  .new-subflow:hover {
+    background: color-mix(in srgb, var(--cat-subflows) 8%, transparent);
+    color: var(--text);
   }
   .search {
     display: flex;
@@ -226,6 +279,9 @@
     font-weight: 700;
     opacity: 0;
     transition: opacity var(--dur-fast) var(--ease);
+  }
+  .help + .help {
+    margin-left: 4px;
   }
   .tag + .help {
     margin-left: 4px;

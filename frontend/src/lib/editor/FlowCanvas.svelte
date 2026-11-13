@@ -10,14 +10,14 @@
     type EdgeTypes,
     type Node,
   } from '@xyflow/svelte';
-  import { Plus, ZoomIn, ZoomOut, Maximize, Wand2, Map as MapIcon, Undo2, Redo2 } from '@lucide/svelte';
+  import { Plus, ZoomIn, ZoomOut, Maximize, Wand2, Map as MapIcon, Undo2, Redo2, Boxes, X } from '@lucide/svelte';
   import { live } from '../stores/live.svelte';
   import type { ClipboardData } from '../stores/flows.svelte';
   import BlueNode from './BlueNode.svelte';
   import PulseEdge from './PulseEdge.svelte';
   import { flows } from '../stores/flows.svelte';
   import { ui } from '../stores/ui.svelte';
-  import { nodeTypeMap } from '../catalog.svelte';
+  import { findType } from '../catalog.svelte';
   import type { BNData } from '../types';
   import { canvas } from './canvas';
   import { autoLayout } from './layout';
@@ -52,6 +52,9 @@
     } else if ((k === 'z' && e.shiftKey) || k === 'y') {
       e.preventDefault();
       flows.redo();
+    } else if (k === 'g' && e.shiftKey) {
+      e.preventDefault();
+      canvas.groupSelection();
     } else if (k === 'a') {
       e.preventDefault();
       flows.active.nodes = flows.active.nodes.map((n) => ({ ...n, selected: true }));
@@ -89,6 +92,11 @@
   }
 
   canvas.addAtCenter = (type) => {
+    const sf = flows.subflowOfType(type);
+    if (sf && !flows.canPlace(sf.id)) {
+      live.toast('A subflow cannot contain itself', 'warning', 3);
+      return;
+    }
     const r = wrapper.getBoundingClientRect();
     const p = screenToFlowPosition({ x: r.left + r.width / 2 - 85, y: r.top + r.height / 2 - 24 });
     flows.addNode(type, p);
@@ -102,8 +110,11 @@
     setTimeout(() => fitView({ padding: 0.2, maxZoom: 1.2, duration: 500 }), 30);
   };
   canvas.focusNode = (id) => {
-    const tab = flows.tabs.find((t) => t.nodes.some((n) => n.id === id));
+    // a node inside a subflow instance runs as "<instance>~<inner>": reveal the instance
+    id = id.split('~')[0];
+    const tab = flows.tabOf(id);
     if (!tab) return;
+    if (tab.kind === 'subflow') flows.openSubflow(tab.id);
     flows.activeId = tab.id;
     flows.selectedId = id;
     tab.nodes = tab.nodes.map((n) => ({ ...n, selected: n.id === id }));
@@ -114,11 +125,22 @@
     onselect();
   };
 
+  canvas.groupSelection = () => {
+    const sf = flows.selectionToSubflow();
+    if (sf) live.toast(`Created subflow “${sf.label}” — double-click the new node to edit it`, 'success', 4);
+    else live.toast('Select the nodes to group first', 'info', 2);
+  };
+
   function ondrop(e: DragEvent) {
     e.preventDefault();
     dragOver = false;
     const type = e.dataTransfer?.getData('application/bluenode');
     if (!type) return;
+    const sf = flows.subflowOfType(type);
+    if (sf && !flows.canPlace(sf.id)) {
+      live.toast(`A subflow cannot contain itself`, 'warning', 3);
+      return;
+    }
     const p = screenToFlowPosition({ x: e.clientX - 85, y: e.clientY - 24 });
     flows.addNode(type, p);
     onselect();
@@ -132,7 +154,7 @@
   }
 
   function minimapClass(n: Node) {
-    return `mm mm-${nodeTypeMap[(n.data as BNData).type]?.category ?? 'common'}`;
+    return `mm mm-${findType((n.data as BNData).type)?.category ?? 'common'}`;
   }
 </script>
 
@@ -151,7 +173,27 @@
         <span class="n">{tab.nodes.length}</span>
       </button>
     {/each}
-    <button class="tab add" onclick={() => flows.addTab()} aria-label="Add flow"><Plus size={14} /></button>
+    <button class="tab add" onclick={() => flows.addTab()} aria-label="Add flow" title="New flow"><Plus size={14} /></button>
+    {#each flows.openSubflows as sid (sid)}
+      {@const sf = flows.subflow(sid)}
+      {#if sf}
+        <div
+          class="tab subflow"
+          class:active={sf.id === flows.activeId}
+          role="button"
+          tabindex="0"
+          title="Subflow — edits apply to every instance"
+          onclick={() => ((flows.activeId = sf.id), (flows.selectedId = null), (peek.edgeId = null))}
+          onkeydown={(e) => e.key === 'Enter' && (flows.activeId = sf.id)}
+        >
+          <sf.iconComponent size={13} />
+          {sf.label}
+          <button class="close" aria-label="Close subflow" onclick={(e) => (e.stopPropagation(), flows.closeSubflow(sf.id))}>
+            <X size={12} />
+          </button>
+        </div>
+      {/if}
+    {/each}
   </div>
 
   <div
@@ -222,6 +264,7 @@
             <button onclick={() => canvas.fitView()} title="Fit view"><Maximize size={15} /></button>
             <span class="sep"></span>
             <button onclick={() => canvas.autoLayout()} title="Auto-arrange"><Wand2 size={15} /></button>
+            <button onclick={() => canvas.groupSelection()} title="Group selection into a subflow (Ctrl+Shift+G)"><Boxes size={15} /></button>
             <span class="sep"></span>
             <button onclick={() => flows.undo()} disabled={!flows.canUndo} title="Undo (Ctrl+Z)"><Undo2 size={15} /></button>
             <button onclick={() => flows.redo()} disabled={!flows.canRedo} title="Redo (Ctrl+Shift+Z)"><Redo2 size={15} /></button>
@@ -234,6 +277,12 @@
     {/key}
 
     <EdgePeek />
+
+    {#if flows.active.kind === 'subflow'}
+      <div class="subflow-banner">
+        <Boxes size={13} /> Editing subflow <b>{flows.active.label}</b> — changes apply to all its instances
+      </div>
+    {/if}
 
     {#if flows.active.nodes.length === 0}
       <div class="empty">
@@ -300,6 +349,52 @@
     background: var(--surface-3);
     color: var(--text-3);
     font-size: 10.5px;
+  }
+  .tab.subflow {
+    cursor: pointer;
+    color: color-mix(in srgb, var(--cat-subflows) 70%, var(--text-2));
+  }
+  .tab.subflow.active::after {
+    background: var(--cat-subflows);
+  }
+  .tab.subflow :global(svg) {
+    color: var(--cat-subflows);
+  }
+  .tab .close {
+    display: grid;
+    place-items: center;
+    width: 18px;
+    height: 18px;
+    margin-right: -6px;
+    padding: 0;
+    border: 0;
+    border-radius: 5px;
+    background: none;
+    color: var(--text-3);
+  }
+  .tab .close:hover {
+    background: var(--surface-3);
+    color: var(--text);
+  }
+  .subflow-banner {
+    position: absolute;
+    top: 10px;
+    left: 50%;
+    transform: translateX(-50%);
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 5px 12px;
+    border: 1px solid color-mix(in srgb, var(--cat-subflows) 35%, var(--border));
+    border-radius: 999px;
+    background: color-mix(in srgb, var(--cat-subflows) 10%, var(--surface));
+    color: var(--text-2);
+    font-size: var(--text-xs);
+    pointer-events: none;
+    z-index: 5;
+  }
+  .subflow-banner :global(svg) {
+    color: var(--cat-subflows);
   }
   .tab.add {
     width: 32px;
@@ -410,6 +505,9 @@
   }
   .canvas :global(.mm-storage) {
     fill: var(--cat-storage);
+  }
+  .canvas :global(.mm-subflows) {
+    fill: var(--cat-subflows);
   }
   .canvas :global(.svelte-flow__node) {
     border: 0;

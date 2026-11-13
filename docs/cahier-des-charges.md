@@ -82,6 +82,7 @@ class Multiply(Node):
 ### Sous-flows (v1.1)
 
 - Un flow réutilisable, encapsulé en un seul nœud, avec ses propres paramètres.
+- Implémentation : voir « Sous-flows » dans la section 15.
 
 ## 6. Persistance des flows
 
@@ -239,3 +240,16 @@ Décisions prises pendant le développement du runtime :
 - **Éditeur** : annuler/rétablir par onglet (100 étapes), copier/couper/coller via le presse-papiers
   du système (JSON, donc collable dans un autre onglet ou une autre fenêtre), sélection multiple
   avec Maj ou Ctrl.
+- **Sous-flows** : un sous-flow est un petit flow avec un port d'entrée (`subflow-in`, au plus un
+  en pratique) et des ports de sortie (`subflow-out`, chacun alimentant la sortie n° `port`). Ses
+  paramètres (texte, nombre, oui/non) forment le formulaire de chaque instance ; à l'intérieur, ils
+  s'utilisent comme `${nom}` (prioritaires sur les variables d'environnement) et comme `env` dans
+  le code function. Au déploiement, chaque instance est **expandée** en ses nœuds internes (ids
+  `<instance>~<nœud>`, fils réécrits à travers les ports) : le runtime ne voit jamais d'instance.
+  Chaque instance a sa propre portée (contexte `flow`, Catch et Status internes) ; une erreur non
+  attrapée remonte aux Catch du flow parent qui surveillent l'instance. Un sous-flow qui se contient
+  lui-même est refusé par l'API et signalé sur l'instance. Stockage : `subflows/<id>.yaml`.
+  Création depuis une sélection (Ctrl+Maj+G). Limite actuelle : les widgets de dashboard à
+  l'intérieur d'un sous-flow ne sont pas affichés sur le dashboard.
+- **CI** : GitHub Actions — tests backend, vérification et build du frontend, image Docker
+  multi-arch (amd64 + arm64) publiée sur ghcr.io depuis `main`, fuzzing approfondi chaque nuit.

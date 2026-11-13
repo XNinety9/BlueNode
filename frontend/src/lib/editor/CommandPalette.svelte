@@ -14,8 +14,9 @@
     Code2,
     Undo2,
     Redo2,
+    Boxes,
   } from '@lucide/svelte';
-  import { nodeTypes, typeOf } from '../catalog.svelte';
+  import { allTypes, typeOf } from '../catalog.svelte';
   import { flows } from '../stores/flows.svelte';
   import { ui } from '../stores/ui.svelte';
   import { canvas } from './canvas';
@@ -48,9 +49,32 @@
     { id: 'fit', group: 'Actions', label: 'Fit view', icon: Maximize, run: inEditor(() => canvas.fitView()) },
     { id: 'layout', group: 'Actions', label: 'Auto-arrange current flow', icon: Wand2, run: inEditor(() => canvas.autoLayout()) },
     { id: 'newflow', group: 'Actions', label: 'New flow tab', icon: Plus, run: inEditor(() => flows.addTab()) },
+    {
+      id: 'newsubflow',
+      group: 'Actions',
+      label: 'New subflow',
+      icon: Boxes,
+      run: inEditor(() => flows.openSubflow(flows.newSubflow().id)),
+    },
+    {
+      id: 'groupsubflow',
+      group: 'Actions',
+      label: 'Group selection into a subflow',
+      hint: 'Ctrl Shift G',
+      icon: Boxes,
+      run: inEditor(() => canvas.groupSelection()),
+    },
+    ...flows.subflows.map<Cmd>((sf) => ({
+      id: `edit-${sf.id}`,
+      group: 'Actions',
+      label: `Edit subflow “${sf.label}”`,
+      icon: sf.iconComponent,
+      color: 'var(--cat-subflows)',
+      run: inEditor(() => flows.openSubflow(sf.id)),
+    })),
     { id: 'undo', group: 'Actions', label: 'Undo', hint: 'Ctrl Z', icon: Undo2, run: inEditor(() => flows.undo()) },
     { id: 'redo', group: 'Actions', label: 'Redo', hint: 'Ctrl Shift Z', icon: Redo2, run: inEditor(() => flows.redo()) },
-    ...nodeTypes.map<Cmd>((t) => ({
+    ...allTypes().filter((t) => !t.type.startsWith('subflow-') && !(flows.subflowOfType(t.type) && !flows.canPlace(t.type.slice(8)))).map<Cmd>((t) => ({
       id: `add-${t.type}`,
       group: 'Add node',
       label: t.label,

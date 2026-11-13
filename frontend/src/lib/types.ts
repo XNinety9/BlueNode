@@ -27,4 +27,16 @@ export interface ApiTab {
   edges: ApiEdge[];
 }
 
+export interface ApiParam {
+  name: string;
+  label: string;
+  type: 'str' | 'num' | 'bool';
+  default: string | number | boolean;
+}
+export interface ApiSubflow extends ApiTab {
+  description: string;
+  icon: string;
+  params: ApiParam[];
+}
+
 export const edgeId = (source: string, output: number, target: string) => `${source}:${output}->${target}`;

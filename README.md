@@ -43,10 +43,30 @@ cd frontend && npm run dev   # http://localhost:5173 — API calls are proxied t
 
 ### Tests
 
+CI (GitHub Actions) runs both on every push, builds the multi-arch Docker image (amd64 + arm64,
+pushed to `ghcr.io` from `main` and `v*` tags) and runs a deep fuzzing campaign every night.
+
 ```bash
 cd backend && uv run pytest        # runtime + every node (see backend/tests/README.md)
 cd frontend && npm run check       # type-check the UI
 ```
+
+## Subflows
+
+A subflow packages a group of nodes as one reusable node. Select nodes and press **Ctrl+Shift+G**
+(or the toolbar's group button) — wires entering the selection become its input, each wire leaving
+it an output — or click **New subflow** in the palette. Double-click an instance to edit the
+subflow; changes apply to every instance.
+
+- **Ports**: an `input` node (at most one input) and `output` nodes, each feeding output *port* n.
+- **Parameters** (text, number, yes/no) appear in every instance's form. Inside, use them as
+  `${name}` in any text field and as `env["name"]` in Function code; `${VAR}` in a parameter value
+  refers to the parent's parameters or the environment.
+- **Scope**: each instance has its own `flow` context; Catch/Status nodes inside see only that
+  instance; errors not caught inside go to the parent flow's Catch nodes (watching the instance).
+- **Description** (Markdown) is the instance's help in the editor.
+- Saved as `subflows/<id>.yaml` in the project. At deploy, instances are expanded into their inner
+  nodes (ids `<instance>~<node>`), so subflows cost nothing at run time.
 
 ## Writing a node
 
@@ -94,7 +114,7 @@ my_nodes = "my_nodes"   # a module exposing NODES = [Multiply]
 
 | Path | Content |
 | --- | --- |
-| `backend/src/bluenode/` | Runtime: `node.py` (Node API), `runtime.py` (routing, deploy), `server.py` (REST + WebSocket), `project.py` (YAML project folder), `nodes/` (built-in nodes) |
+| `backend/src/bluenode/` | Runtime: `node.py` (Node API), `runtime.py` (routing, deploy), `subflows.py` (subflow expansion), `server.py` (REST + WebSocket), `project.py` (YAML project folder), `nodes/` (built-in nodes) |
 | `backend/tests/` | Tests — every node is tested against the checklist in `tests/README.md` |
 | `frontend/` | Editor + dashboard (Svelte 5, Svelte Flow) |
 | `examples/home/` | Example project (flows as YAML, function code as `.py`) |

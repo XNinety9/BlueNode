@@ -12,13 +12,16 @@ import traceback
 from collections import deque
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from pydantic import ValidationError
 
 from .events import EventBus, sanitize
 from .node import NODE_FAILURES, Context, Msg, Node, new_msgid
 from .registry import Registry
+
+if TYPE_CHECKING:
+    from .subflows import SubflowDef
 
 log = logging.getLogger("bluenode.runtime")
 
@@ -27,18 +30,26 @@ DEBUG_BUFFER = 500
 _ENV_REF = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-([^}]*))?\}")
 
 
-def expand_env(value: Any) -> Any:
+def expand_env(value: Any, env: dict[str, str] | None = None) -> Any:
     """Replace ${VAR} / ${VAR:-default} in config strings with environment variables.
 
+    `env` (subflow parameters) takes precedence over the process environment.
     Applied when a node starts, never to what is saved: the project keeps the placeholder.
     A value that is exactly one reference to a number stays a string — Pydantic coerces it.
     """
     if isinstance(value, str):
-        return _ENV_REF.sub(lambda m: os.environ.get(m.group(1), m.group(2) or ""), value)
+
+        def sub(m: re.Match[str]) -> str:
+            name = m.group(1)
+            if env and name in env:
+                return env[name]
+            return os.environ.get(name, m.group(2) or "")
+
+        return _ENV_REF.sub(sub, value)
     if isinstance(value, dict):
-        return {k: expand_env(v) for k, v in value.items()}
+        return {k: expand_env(v, env) for k, v in value.items()}
     if isinstance(value, list):
-        return [expand_env(v) for v in value]
+        return [expand_env(v, env) for v in value]
     return value
 
 
@@ -50,23 +61,26 @@ class NodeDef:
     config: dict[str, Any] = field(default_factory=dict)
     position: tuple[float, float] = (0.0, 0.0)
     wires: list[list[str]] = field(default_factory=list)
+    env: dict[str, str] | None = None  # subflow parameters seen by the node as ${name}
 
     def same_instance(self, other: NodeDef, registry: Registry) -> bool:
         """True if `other` can keep the running instance (only position/wires changed).
 
         Configs are compared after validation, so `{}` and `{"x": <default>}` are equal.
         """
-        if self.type != other.type or self.flow_id != other.flow_id:
+        if self.type != other.type or self.flow_id != other.flow_id or (self.env or {}) != (other.env or {}):
             return False
         return _effective(self, registry) == _effective(other, registry)
 
 
 def _effective(d: NodeDef, registry: Registry) -> Any:
+    """The config the node runs with: ${VAR} resolved, validated, defaults filled in."""
     cls = registry.get(d.type)
     if cls is None:
         return d.config
     try:
-        return cls.Config.model_validate(d.config).model_dump(mode="json")
+        # expanded first: "${MQTT_BROKER:-localhost:1883}" is not a valid broker until resolved
+        return cls.Config.model_validate(expand_env(d.config, d.env)).model_dump(mode="json")
     except ValidationError:
         return d.config
 
@@ -90,7 +104,13 @@ class Runtime:
     def __init__(self, registry: Registry, bus: EventBus | None = None) -> None:
         self.registry = registry
         self.bus = bus or EventBus()
-        self.flows: list[FlowDef] = []
+        self.flows: list[FlowDef] = []  # as edited (subflow instances not expanded)
+        self.subflows: list[SubflowDef] = []
+        # subflow instance scopes: scope → (parent scope, instance id); scope → top-level tab
+        self.scope_parents: dict[str, tuple[str, str]] = {}
+        self.scope_tabs: dict[str, str] = {}
+        # concrete link → editor edge, for links that go through subflow ports
+        self.edge_alias: dict[tuple[str, int, str], str] = {}
         self.defs: dict[str, NodeDef] = {}
         self.nodes: dict[str, Node] = {}
         self.statuses: dict[str, dict[str, str]] = {}
@@ -110,11 +130,15 @@ class Runtime:
 
     # ------------------------------------------------------------------ deploy
 
-    async def deploy(self, flows: list[FlowDef]) -> DeployResult:
+    async def deploy(self, flows: list[FlowDef], subflows: list[SubflowDef] | None = None) -> DeployResult:
         """Apply a new set of flows, restarting only the nodes that changed."""
+        from .subflows import expand
+
         async with self._lock:
             res = DeployResult()
-            new_defs = {n.id: n for f in flows for n in f.nodes}
+            subflows = list(subflows or [])
+            expansion = expand(flows, subflows, self.registry)
+            new_defs = {n.id: n for f in expansion.flows for n in f.nodes}
 
             # 1. stop removed or modified nodes
             to_stop = [
@@ -134,9 +158,20 @@ class Runtime:
                 if old and nid in self.nodes and old.wires != d.wires:
                     res.rewired += 1
             self.flows = flows
+            self.subflows = subflows
             self.defs = new_defs
-            for gone in set(self._flow_ctx) - {f.id for f in flows}:
+            self.scope_parents = expansion.parents
+            self.scope_tabs = expansion.tabs
+            self.edge_alias = expansion.edges
+            for gone in set(self._flow_ctx) - set(expansion.tabs):
                 del self._flow_ctx[gone]
+            # statuses of instances that could not be expanded (a subflow containing itself)
+            for nid in [n for n in self.statuses if n not in new_defs and n not in expansion.errors]:
+                if self.statuses[nid].get("text", "").startswith("cannot expand"):
+                    self.set_status(nid, None)
+            for nid, err in expansion.errors.items():
+                res.errors[nid] = err
+                self.set_status(nid, {"color": "red", "text": f"cannot expand — {err}"})
 
             # 3. start new / modified nodes
             to_start = [d for nid, d in new_defs.items() if nid not in self.nodes]
@@ -177,13 +212,14 @@ class Runtime:
             self.set_status(d.id, {"color": "red", "text": f"unknown type {d.type}"})
             return f"unknown node type {d.type!r}"
         try:
-            cfg = cls.Config.model_validate(expand_env(d.config))
+            cfg = cls.Config.model_validate(expand_env(d.config, d.env))
         except ValidationError as exc:
             first = exc.errors()[0]
             text = f"{'.'.join(map(str, first['loc']))}: {first['msg']}"
             self.set_status(d.id, {"color": "red", "text": f"invalid config — {text}"})
             return text
         node = cls(d.id, cfg, self, d.flow_id)
+        node.env = dict(d.env or {})
         self.nodes[d.id] = node
         try:
             await node._start()
@@ -233,7 +269,9 @@ class Runtime:
         for i, target in enumerate(targets):
             # the first receiver gets the original, others a copy (bytes are shared: immutable)
             target._deliver(msg if i == 0 else copy.deepcopy(msg))
-            self.bus.emit({"t": "wire", "edge": f"{node.id}:{output}->{target.id}", "msg": clean})
+            key = (node.id, output, target.id)
+            edge = self.edge_alias.get(key) or f"{node.id}:{output}->{target.id}"
+            self.bus.emit({"t": "wire", "edge": edge, "msg": clean})
 
     def inject(self, node_id: str, msg: Msg | None = None) -> bool:
         """Trigger a node from outside (inject button)."""
@@ -301,9 +339,16 @@ class Runtime:
                 hook(node, exc, msg)
             except Exception:  # noqa: BLE001
                 log.exception("error hook failed")
-        for c in self._nodes_of_type("catch", node.flow_id):
-            if c is not node and self._watches(c, node.id):
+        # Catch nodes of the node's scope; if none handles it inside a subflow instance,
+        # those of the parent flow that watch the instance, and so on up to the tab
+        scope, source = node.flow_id, node.id
+        while True:
+            catchers = [c for c in self._nodes_of_type("catch", scope) if c is not node and self._watches(c, source)]
+            for c in catchers:
                 c._deliver(copy.deepcopy(err_msg))
+            if catchers or scope not in self.scope_parents:
+                break
+            scope, source = self.scope_parents[scope]
 
     def debug(self, node: Node, value: Any) -> None:
         """Used by Debug nodes."""
@@ -342,7 +387,7 @@ class Runtime:
             "nodeId": node.id,
             "nodeName": node.name,
             "nodeType": node.type,
-            "tabId": node.flow_id,
+            "tabId": self.scope_tabs.get(node.flow_id, node.flow_id),
             "kind": kind,
             "output": output,
             "topic": msg.get("topic") if isinstance(msg.get("topic"), str) else None,

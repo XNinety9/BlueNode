@@ -35,7 +35,7 @@ import {
 } from '@lucide/svelte';
 import { api } from './api';
 
-export type Category = 'common' | 'function' | 'logic' | 'network' | 'dashboard' | 'storage';
+export type Category = 'common' | 'function' | 'logic' | 'network' | 'dashboard' | 'storage' | 'subflows';
 
 /** The subset of JSON Schema that Pydantic emits for our configs. */
 export interface JsonSchemaProp {
@@ -71,7 +71,7 @@ export interface NodeType {
   widget?: string | null;
   description: string;
   config: JsonSchema;
-  source?: 'builtin' | 'plugin' | 'project';
+  source?: 'builtin' | 'plugin' | 'project' | 'subflow';
   /** markdown help (the node class docstring) */
   help?: string;
 }
@@ -119,6 +119,7 @@ export const categories: { id: Category; label: string }[] = [
   { id: 'network', label: 'Network' },
   { id: 'dashboard', label: 'Dashboard' },
   { id: 'storage', label: 'Storage' },
+  { id: 'subflows', label: 'Subflows' },
 ];
 
 export const nodeTypes: NodeType[] = [];
@@ -163,12 +164,28 @@ export async function loadCatalog(): Promise<void> {
   if (pending.length) Promise.all(pending).then(() => catalog.rev++);
 }
 
-/** Number of outputs of a node: fixed by its type, or set by an `outputs` config field. */
-/** All node types (reactive: re-reads when the catalog changes). */
+// Subflow types are computed by the editor from the subflows being edited (so a new
+// subflow is usable before it is deployed); they replace the runtime's `subflow:*` types.
+let localTypes: () => NodeType[] = () => [];
+export function setLocalTypes(fn: () => NodeType[]) {
+  localTypes = fn;
+}
+export const isSubflowType = (type: string) => type.startsWith('subflow:');
+
+/** All node types (reactive: re-reads when the catalog or a subflow changes). */
 export function allTypes(): NodeType[] {
   catalog.rev;
-  return nodeTypes;
+  return [...nodeTypes.filter((t) => !isSubflowType(t.type)), ...localTypes()];
 }
+
+/** A known node type, or undefined. */
+export function findType(type: string): NodeType | undefined {
+  catalog.rev;
+  if (isSubflowType(type)) return localTypes().find((t) => t.type === type);
+  return nodeTypeMap[type];
+}
+
+/** Number of outputs of a node: fixed by its type, or set by an `outputs` config field. */
 
 export function outputCount(t: NodeType, config: Record<string, unknown>): number {
   if (t.config.properties.outputs?.type === 'integer' && typeof config.outputs === 'number') {
@@ -181,7 +198,7 @@ export function outputCount(t: NodeType, config: Record<string, unknown>): numbe
 export function typeOf(type: string): NodeType {
   catalog.rev; // reactive dependency for callers inside $derived / templates
   return (
-    nodeTypeMap[type] ?? {
+    findType(type) ?? {
       type,
       label: type,
       category: 'common',

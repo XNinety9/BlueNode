@@ -1,6 +1,6 @@
 <script lang="ts">
   import { BookOpen } from '@lucide/svelte';
-  import { typeOf, nodeTypeMap, catalog } from '../catalog.svelte';
+  import { typeOf, findType, catalog } from '../catalog.svelte';
   import { flows } from '../stores/flows.svelte';
   import { ui } from '../stores/ui.svelte';
   import Markdown from './Markdown.svelte';
@@ -9,9 +9,9 @@
   const type = $derived(ui.helpType ?? flows.selected?.data.type ?? null);
   const t = $derived.by(() => {
     catalog.rev;
-    return type && nodeTypeMap[type] ? typeOf(type) : null;
+    return type && findType(type) ? typeOf(type) : null;
   });
-  const sourceLabel = { builtin: 'Built-in', plugin: 'Plugin', project: 'Project node' } as const;
+  const sourceLabel = { builtin: 'Built-in', plugin: 'Plugin', project: 'Project node', subflow: 'Subflow' } as const;
 </script>
 
 {#if t}

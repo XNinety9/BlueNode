@@ -1,21 +1,79 @@
 import { SvelteSet } from 'svelte/reactivity';
 import { api } from '../api';
-import { nodeTypeMap, defaultConfig, typeOf, type NodeType } from '../catalog.svelte';
+import { defaultConfig, typeOf, setLocalTypes, resolveIcon, type NodeType, type JsonSchemaProp } from '../catalog.svelte';
+import { Boxes } from '@lucide/svelte';
+import type { Component } from 'svelte';
 import { dashboard } from './dashboard.svelte';
-import { edgeId, type ApiTab, type BNEdge, type BNNode } from '../types';
+import { edgeId, type ApiParam, type ApiSubflow, type ApiTab, type BNEdge, type BNNode } from '../types';
+
+export const SUBFLOW_IN = 'subflow-in';
+export const SUBFLOW_OUT = 'subflow-out';
+export const SUBFLOW_PREFIX = 'subflow:';
 
 export class FlowTab {
   id: string;
+  kind: 'flow' | 'subflow' = 'flow';
   label = $state('');
   nodes = $state.raw<BNNode[]>([]);
   edges = $state.raw<BNEdge[]>([]);
+  // subflows only
+  description = $state('');
+  icon = $state('boxes');
+  params = $state<ApiParam[]>([]);
+  /** the resolved lucide component of `icon` */
+  iconComponent = $state.raw<Component>(Boxes);
 
-  constructor(id: string, label: string, nodes: BNNode[], edges: BNEdge[]) {
+  constructor(id: string, label: string, nodes: BNNode[], edges: BNEdge[], kind: 'flow' | 'subflow' = 'flow') {
     this.id = id;
     this.label = label;
     this.nodes = nodes;
     this.edges = edges;
+    this.kind = kind;
   }
+
+  get type(): string {
+    return SUBFLOW_PREFIX + this.id;
+  }
+
+  setIcon(name: string) {
+    this.icon = name;
+    resolveIcon(name).then((c) => {
+      if (this.icon === name) this.iconComponent = c;
+    });
+  }
+}
+
+/** The palette node type of a subflow, computed live from its definition. */
+function subflowType(sf: FlowTab): NodeType {
+  const outs = sf.nodes.filter((n) => n.data.type === SUBFLOW_OUT);
+  const outputs = Math.max(0, ...outs.map((n) => Number(n.data.config.port) || 1));
+  const labels = Array.from({ length: outputs }, (_, i) => {
+    const port = outs.find((n) => (Number(n.data.config.port) || 1) === i + 1 && n.data.config.name);
+    return port ? String(port.data.config.name) : '';
+  });
+  const properties: Record<string, JsonSchemaProp> = { name: { type: 'string', title: 'Name', default: '' } };
+  for (const p of sf.params) {
+    if (!p.name) continue;
+    properties[p.name] = {
+      type: p.type === 'num' ? 'number' : p.type === 'bool' ? 'boolean' : 'string',
+      title: p.label || p.name,
+      default: p.type === 'num' ? Number(p.default) || 0 : p.type === 'bool' ? p.default === true || p.default === 'true' : String(p.default ?? ''),
+    };
+  }
+  const help = sf.description.trim() || `Subflow “${sf.label || sf.id}”.`;
+  return {
+    type: sf.type,
+    label: sf.label || sf.id,
+    category: 'subflows',
+    icon: sf.iconComponent,
+    inputs: sf.nodes.some((n) => n.data.type === SUBFLOW_IN) ? 1 : 0,
+    outputs,
+    outputLabels: labels.some(Boolean) ? labels : null,
+    description: help.split('\n')[0].replace(/^#+\s*/, ''),
+    help,
+    config: { properties },
+    source: 'subflow',
+  };
 }
 
 /** Dashboard-page fields default to the page currently shown in the dashboard. */
@@ -58,7 +116,7 @@ let counter = 0;
 const uid = (prefix: string) =>
   `${prefix.replace(/[^A-Za-z0-9_-]/g, '-').replace(/^[^A-Za-z0-9]+/, '') || 'node'}-${Date.now().toString(36)}${(counter++).toString(36)}`;
 
-function fromApi(t: ApiTab): FlowTab {
+function fromApi(t: ApiTab, kind: 'flow' | 'subflow' = 'flow'): FlowTab {
   const nodes: BNNode[] = t.nodes.map((n) => ({
     id: n.id,
     type: 'bn',
@@ -74,7 +132,23 @@ function fromApi(t: ApiTab): FlowTab {
     targetHandle: 'in',
     type: 'pulse',
   }));
-  return new FlowTab(t.id, t.label, nodes, edges);
+  const tab = new FlowTab(t.id, t.label, nodes, edges, kind);
+  if (kind === 'subflow') {
+    const sf = t as ApiSubflow;
+    tab.description = sf.description ?? '';
+    tab.params = (sf.params ?? []).map((p) => ({ ...p }));
+    tab.setIcon(sf.icon || 'boxes');
+  }
+  return tab;
+}
+
+function subflowToApi(tab: FlowTab): ApiSubflow {
+  return {
+    ...toApi(tab),
+    description: tab.description,
+    icon: tab.icon,
+    params: tab.params.filter((p) => p.name).map((p) => ({ ...p })),
+  };
 }
 
 function toApi(tab: FlowTab): ApiTab {
@@ -96,8 +170,22 @@ function toApi(tab: FlowTab): ApiTab {
   };
 }
 
+const outputOf = (e: BNEdge) => Number(String(e.sourceHandle ?? 'out-0').replace('out-', '')) || 0;
+
+const edge = (source: string, output: number, target: string): BNEdge => ({
+  id: edgeId(source, output, target),
+  source,
+  target,
+  sourceHandle: `out-${output}`,
+  targetHandle: 'in',
+  type: 'pulse',
+});
+
 class FlowStore {
   tabs = $state<FlowTab[]>([]);
+  subflows = $state<FlowTab[]>([]);
+  /** subflows open as tabs in the editor */
+  openSubflows = $state<string[]>([]);
   activeId = $state('');
   selectedId = $state<string | null>(null);
   /** Node ids modified since the last deploy (shown with a dot, like Node-RED). */
@@ -109,13 +197,17 @@ class FlowStore {
   private historyRev = $state(0);
   private lastEdit = { key: '', at: 0 };
 
-  active = $derived(this.tabs.find((t) => t.id === this.activeId) ?? this.tabs[0]);
+  active = $derived(
+    this.tabs.find((t) => t.id === this.activeId) ?? this.subflows.find((t) => t.id === this.activeId) ?? this.tabs[0],
+  );
   selected = $derived(this.active?.nodes.find((n) => n.id === this.selectedId) ?? null);
   dirty = $derived(this.changed.size > 0 || this.structureDirty);
 
   async load() {
-    const data = await api.get<{ tabs: ApiTab[] }>('/api/flows');
-    this.tabs = data.tabs.map(fromApi);
+    const data = await api.get<{ tabs: ApiTab[]; subflows?: ApiSubflow[] }>('/api/flows');
+    this.tabs = data.tabs.map((t) => fromApi(t));
+    this.subflows = (data.subflows ?? []).map((t) => fromApi(t, 'subflow'));
+    this.openSubflows = [];
     if (!this.tabs.length) this.tabs = [new FlowTab('flow-1', 'Flow 1', [], [])];
     this.activeId = this.tabs[0].id;
     this.changed.clear();
@@ -128,7 +220,7 @@ class FlowStore {
     try {
       const res = await api.put<{ started: number; stopped: number; errors: Record<string, string> }>(
         '/api/flows',
-        { tabs: this.tabs.map(toApi) },
+        { tabs: this.tabs.map(toApi), subflows: this.subflows.map(subflowToApi) },
       );
       this.changed.clear();
       this.structureDirty = false;
@@ -147,14 +239,178 @@ class FlowStore {
   }
 
   findNode(id: string): BNNode | undefined {
-    for (const t of this.tabs) {
+    for (const t of [...this.tabs, ...this.subflows]) {
       const n = t.nodes.find((x) => x.id === id);
       if (n) return n;
     }
   }
 
+  /** The flow tab or subflow holding a node. */
   tabOf(nodeId: string): FlowTab | undefined {
-    return this.tabs.find((t) => t.nodes.some((n) => n.id === nodeId));
+    return [...this.tabs, ...this.subflows].find((t) => t.nodes.some((n) => n.id === nodeId));
+  }
+
+  // ------------------------------------------------------------ subflows
+
+  subflow(id: string): FlowTab | undefined {
+    return this.subflows.find((s) => s.id === id);
+  }
+
+  /** The subflow of an instance node type (`subflow:<id>`). */
+  subflowOfType(type: string): FlowTab | undefined {
+    return type.startsWith(SUBFLOW_PREFIX) ? this.subflow(type.slice(SUBFLOW_PREFIX.length)) : undefined;
+  }
+
+  /** Nodes (in flows and other subflows) that are instances of a subflow. */
+  instancesOf(id: string): { tab: FlowTab; node: BNNode }[] {
+    const type = SUBFLOW_PREFIX + id;
+    return [...this.tabs, ...this.subflows].flatMap((tab) =>
+      tab.nodes.filter((n) => n.data.type === type).map((node) => ({ tab, node })),
+    );
+  }
+
+  /** Subflows that `id` uses, directly or not (an instance of these inside `id` would loop). */
+  private uses(id: string, seen = new Set<string>()): Set<string> {
+    for (const n of this.subflow(id)?.nodes ?? []) {
+      const child = this.subflowOfType(n.data.type);
+      if (child && !seen.has(child.id)) {
+        seen.add(child.id);
+        this.uses(child.id, seen);
+      }
+    }
+    return seen;
+  }
+
+  /** Can an instance of subflow `id` be placed in the active tab? */
+  canPlace(id: string): boolean {
+    if (this.active?.kind !== 'subflow') return true;
+    return id !== this.active.id && !this.uses(id).has(this.active.id);
+  }
+
+  openSubflow(id: string) {
+    if (!this.subflow(id)) return;
+    if (!this.openSubflows.includes(id)) this.openSubflows = [...this.openSubflows, id];
+    this.activeId = id;
+    this.selectedId = null;
+  }
+
+  closeSubflow(id: string) {
+    this.openSubflows = this.openSubflows.filter((x) => x !== id);
+    if (this.activeId === id) this.activeId = this.tabs[0]?.id ?? '';
+  }
+
+  newSubflow(nodes: BNNode[] = [], edges: BNEdge[] = [], label?: string): FlowTab {
+    const id = uid('subflow');
+    const n = this.subflows.length + 1;
+    const sf = new FlowTab(id, label ?? `Subflow ${n}`, nodes, edges, 'subflow');
+    if (!nodes.length) {
+      const inId = uid(SUBFLOW_IN);
+      const outId = uid(SUBFLOW_OUT);
+      sf.nodes = [
+        { id: inId, type: 'bn', position: { x: 80, y: 120 }, data: { type: SUBFLOW_IN, config: { name: '' } } },
+        { id: outId, type: 'bn', position: { x: 520, y: 120 }, data: { type: SUBFLOW_OUT, config: { name: '', port: 1 } } },
+      ];
+      sf.edges = [edge(inId, 0, outId)];
+    }
+    this.subflows = [...this.subflows, sf];
+    this.structureDirty = true;
+    return sf;
+  }
+
+  /** Delete a subflow. Refused (returns false) while instances of it exist. */
+  deleteSubflow(id: string): boolean {
+    if (this.instancesOf(id).length) return false;
+    this.closeSubflow(id);
+    this.subflows = this.subflows.filter((s) => s.id !== id);
+    this.history.delete(id);
+    this.structureDirty = true;
+    return true;
+  }
+
+  /** Change a subflow's properties (label, icon, description, parameters). */
+  updateSubflow(id: string, patch: Partial<Pick<FlowTab, 'label' | 'description' | 'params'>> & { icon?: string }) {
+    const sf = this.subflow(id);
+    if (!sf) return;
+    if (patch.label !== undefined) sf.label = patch.label;
+    if (patch.description !== undefined) sf.description = patch.description;
+    if (patch.params !== undefined) sf.params = patch.params;
+    if (patch.icon !== undefined) sf.setIcon(patch.icon);
+    this.structureDirty = true;
+    // instances changed type (ports, parameters): they need redeploying
+    for (const { node } of this.instancesOf(id)) this.changed.add(node.id);
+  }
+
+  /**
+   * Move the selected nodes of the active tab into a new subflow and put an instance in their place.
+   * Wires entering the selection go to one input port; each distinct (node, output) leaving it gets an output.
+   */
+  selectionToSubflow(): FlowTab | null {
+    const tab = this.active;
+    const picked = tab.nodes.filter((n) => n.selected && n.data.type !== SUBFLOW_IN && n.data.type !== SUBFLOW_OUT);
+    if (!picked.length) return null;
+    this.checkpoint();
+    const ids = new Set(picked.map((n) => n.id));
+    const inner = tab.edges.filter((e) => ids.has(e.source) && ids.has(e.target));
+    const incoming = tab.edges.filter((e) => !ids.has(e.source) && ids.has(e.target));
+    const outgoing = tab.edges.filter((e) => ids.has(e.source) && !ids.has(e.target));
+
+    const minX = Math.min(...picked.map((n) => n.position.x));
+    const maxX = Math.max(...picked.map((n) => n.position.x));
+    const minY = Math.min(...picked.map((n) => n.position.y));
+    const maxY = Math.max(...picked.map((n) => n.position.y));
+    const midY = (minY + maxY) / 2;
+    const dx = 320 - minX;
+    const dy = 160 - minY;
+    const nodes: BNNode[] = picked.map((n) => ({ ...n, selected: false, position: { x: n.position.x + dx, y: n.position.y + dy } }));
+    const edges: BNEdge[] = inner.map((e) => ({ ...e }));
+
+    if (incoming.length) {
+      const inId = uid(SUBFLOW_IN);
+      nodes.push({ id: inId, type: 'bn', position: { x: 80, y: midY + dy }, data: { type: SUBFLOW_IN, config: { name: '' } } });
+      for (const target of new Set(incoming.map((e) => e.target))) edges.push(edge(inId, 0, target));
+    }
+    // one output per distinct (source node, source output), top to bottom
+    const yOf = (id: string) => picked.find((n) => n.id === id)!.position.y;
+    const exits = [...new Map(outgoing.map((e) => [`${e.source}:${outputOf(e)}`, e])).values()].sort(
+      (a, b) => yOf(a.source) - yOf(b.source) || outputOf(a) - outputOf(b),
+    );
+    const exitPort = new Map<string, number>();
+    exits.forEach((e, i) => {
+      const key = `${e.source}:${outputOf(e)}`;
+      exitPort.set(key, i);
+      const outId = uid(SUBFLOW_OUT);
+      // stacked in output order, never on top of each other
+      nodes.push({
+        id: outId,
+        type: 'bn',
+        position: { x: maxX + dx + 260, y: minY + dy + i * 80 },
+        data: { type: SUBFLOW_OUT, config: { name: '', port: i + 1 } },
+      });
+      edges.push(edge(e.source, outputOf(e), outId));
+    });
+
+    const sf = this.newSubflow(nodes, edges);
+    const instId = uid('subflow');
+    const instance: BNNode = {
+      id: instId,
+      type: 'bn',
+      position: { x: (minX + maxX) / 2, y: midY },
+      data: { type: sf.type, config: { name: '' } },
+      selected: true,
+    };
+    const keep = tab.edges.filter((e) => !ids.has(e.source) && !ids.has(e.target));
+    const into = [...new Map(incoming.map((e) => [`${e.source}:${outputOf(e)}`, e])).values()].map((e) =>
+      edge(e.source, outputOf(e), instId),
+    );
+    const out = [...new Map(outgoing.map((e) => [`${exitPort.get(`${e.source}:${outputOf(e)}`)}->${e.target}`, e])).values()].map((e) =>
+      edge(instId, exitPort.get(`${e.source}:${outputOf(e)}`)!, e.target),
+    );
+    tab.nodes = [...tab.nodes.filter((n) => !ids.has(n.id)).map((n) => ({ ...n, selected: false })), instance];
+    tab.edges = [...keep, ...into, ...out];
+    this.selectedId = instId;
+    this.changed.add(instId);
+    this.structureDirty = true;
+    return sf;
   }
 
   // ------------------------------------------------------------ history
@@ -311,7 +567,7 @@ class FlowStore {
   // ---------------------------------------------------------- editing
 
   addNode(type: string, position: { x: number; y: number }, overrides: Record<string, unknown> = {}): string {
-    const t = nodeTypeMap[type];
+    const t = typeOf(type);
     const id = uid(type);
     this.checkpoint();
     const node: BNNode = {
@@ -351,3 +607,6 @@ class FlowStore {
 }
 
 export const flows = new FlowStore();
+
+// the palette, the Inspector and every node read subflow types from here
+setLocalTypes(() => flows.subflows.map(subflowType));

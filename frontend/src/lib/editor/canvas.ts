@@ -5,4 +5,5 @@ export const canvas = {
   fitView: (): void => {},
   autoLayout: (): void => {},
   focusNode: (_id: string): void => {},
+  groupSelection: (): void => {},
 };

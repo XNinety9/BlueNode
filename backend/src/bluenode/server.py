@@ -14,7 +14,7 @@ from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconn
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
-from typing import Annotated
+from typing import Annotated, Literal
 
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, model_validator
 
@@ -25,6 +25,7 @@ from .project import ID_PATTERN, Project
 from .registry import Registry, default_registry
 from .runtime import FlowDef, NodeDef, Runtime
 from .watchdog import LoopWatchdog
+from .subflows import SubflowDef, SubflowParam, check_param, find_cycle, sync_types
 from .studio import templates as studio_templates
 from .studio.service import Studio, StudioError
 
@@ -62,20 +63,50 @@ class ApiTab(BaseModel):
     edges: list[ApiEdge] = Field(default_factory=list, max_length=20000)
 
 
+class ApiParam(BaseModel):
+    name: str = Field(max_length=60)
+    label: str = Field(default="", max_length=200)
+    type: Literal["str", "num", "bool"] = "str"
+    default: str | float | bool = ""
+
+    @model_validator(mode="after")
+    def _valid(self) -> ApiParam:
+        check_param(SubflowParam(self.name, self.label, self.type, self.default))
+        return self
+
+
+class ApiSubflow(ApiTab):
+    model_config = ConfigDict(allow_inf_nan=False)
+    description: str = Field(default="", max_length=20000)
+    icon: str = Field(default="boxes", max_length=60)
+    params: list[ApiParam] = Field(default_factory=list, max_length=100)
+
+    @model_validator(mode="after")
+    def _unique_params(self) -> ApiSubflow:
+        names = [p.name for p in self.params]
+        if len(names) != len(set(names)):
+            raise ValueError(f"subflow {self.id!r}: two parameters have the same name")
+        return self
+
+
 class ApiFlows(BaseModel):
     tabs: list[ApiTab] = Field(max_length=500)
+    subflows: list[ApiSubflow] = Field(default_factory=list, max_length=500)
 
     @model_validator(mode="after")
     def _unique_ids(self) -> ApiFlows:
-        tabs = [t.id for t in self.tabs]
-        if len(tabs) != len(set(tabs)):
-            raise ValueError("two flow tabs have the same id")
+        graphs = [t.id for t in self.tabs] + [s.id for s in self.subflows]
+        if len(graphs) != len(set(graphs)):
+            raise ValueError("two flow tabs or subflows have the same id")
         seen: set[str] = set()
-        for t in self.tabs:
+        for t in [*self.tabs, *self.subflows]:
             for n in t.nodes:
                 if n.id in seen:
                     raise ValueError(f"node id {n.id!r} is used twice")
                 seen.add(n.id)
+        cycle = find_cycle([SubflowDef(id=s.id, label=s.label, nodes=_graph_defs(s, None)) for s in self.subflows])
+        if cycle:
+            raise ValueError(f"a subflow cannot contain itself: {' → '.join(cycle)}")
         return self
 
 
@@ -134,36 +165,68 @@ class StudioCases(BaseModel):
     cases: list[dict[str, Any]]
 
 
-def flows_to_api(flows: list[FlowDef]) -> ApiFlows:
+def _graph_api(defs: list[NodeDef]) -> tuple[list[ApiNode], list[ApiEdge]]:
+    nodes = [ApiNode(id=n.id, type=n.type, x=n.position[0], y=n.position[1], config=n.config) for n in defs]
+    edges = [ApiEdge(source=n.id, output=i, target=t) for n in defs for i, targets in enumerate(n.wires) for t in targets]
+    return nodes, edges
+
+
+def flows_to_api(flows: list[FlowDef], subflows: list[SubflowDef] | None = None) -> ApiFlows:
     tabs = []
     for f in flows:
-        nodes = [ApiNode(id=n.id, type=n.type, x=n.position[0], y=n.position[1], config=n.config) for n in f.nodes]
-        edges = [
-            ApiEdge(source=n.id, output=i, target=t) for n in f.nodes for i, targets in enumerate(n.wires) for t in targets
-        ]
+        nodes, edges = _graph_api(f.nodes)
         tabs.append(ApiTab(id=f.id, label=f.label, nodes=nodes, edges=edges))
-    return ApiFlows(tabs=tabs)
+    subs = []
+    for sf in subflows or []:
+        nodes, edges = _graph_api(sf.nodes)
+        subs.append(
+            ApiSubflow(
+                id=sf.id,
+                label=sf.label,
+                description=sf.description,
+                icon=sf.icon,
+                params=[ApiParam(name=p.name, label=p.label, type=p.type, default=p.default) for p in sf.params],
+                nodes=nodes,
+                edges=edges,
+            )
+        )
+    return ApiFlows(tabs=tabs, subflows=subs)
+
+
+def _graph_defs(tab: ApiTab, registry: Registry | None) -> list[NodeDef]:
+    ids = {n.id for n in tab.nodes}
+    defs = []
+    for n in tab.nodes:
+        cls = registry.get(n.type) if registry else None
+        n_out = int(n.config.get("outputs", 0)) if cls and "outputs" in cls.Config.model_fields else 0
+        n_out = max(n_out, cls.outputs if cls else 0)
+        wires: list[list[str]] = [[] for _ in range(n_out)]
+        for e in tab.edges:
+            if e.source == n.id and e.target in ids:
+                while len(wires) <= e.output:
+                    wires.append([])
+                if e.target not in wires[e.output]:
+                    wires[e.output].append(e.target)
+        defs.append(NodeDef(id=n.id, type=n.type, flow_id=tab.id, config=n.config, position=(n.x, n.y), wires=wires))
+    return defs
 
 
 def api_to_flows(data: ApiFlows, registry: Registry) -> list[FlowDef]:
-    flows = []
-    for tab in data.tabs:
-        ids = {n.id for n in tab.nodes}
-        defs = []
-        for n in tab.nodes:
-            cls = registry.get(n.type)
-            n_out = int(n.config.get("outputs", 0)) if cls and "outputs" in cls.Config.model_fields else 0
-            n_out = max(n_out, cls.outputs if cls else 0)
-            wires: list[list[str]] = [[] for _ in range(n_out)]
-            for e in tab.edges:
-                if e.source == n.id and e.target in ids:
-                    while len(wires) <= e.output:
-                        wires.append([])
-                    if e.target not in wires[e.output]:
-                        wires[e.output].append(e.target)
-            defs.append(NodeDef(id=n.id, type=n.type, flow_id=tab.id, config=n.config, position=(n.x, n.y), wires=wires))
-        flows.append(FlowDef(id=tab.id, label=tab.label, nodes=defs))
-    return flows
+    return [FlowDef(id=tab.id, label=tab.label, nodes=_graph_defs(tab, registry)) for tab in data.tabs]
+
+
+def api_to_subflows(data: ApiFlows, registry: Registry) -> list[SubflowDef]:
+    return [
+        SubflowDef(
+            id=s.id,
+            label=s.label,
+            description=s.description,
+            icon=s.icon,
+            params=[SubflowParam(p.name, p.label, p.type, p.default) for p in s.params],
+            nodes=_graph_defs(s, registry),
+        )
+        for s in data.subflows
+    ]
 
 
 # ----------------------------------------------------------------- the app
@@ -179,7 +242,9 @@ def create_app(project_dir: Path, ui_dir: Path | None = None, registry: Registry
     @asynccontextmanager
     async def lifespan(app: FastAPI):  # noqa: ANN202
         studio.load_all()  # project nodes must exist before the flows that use them start
-        await runtime.deploy(project.load_flows())
+        subflows = project.load_subflows()
+        sync_types(registry, subflows)
+        await runtime.deploy(project.load_flows(), subflows)
         await watchdog.start()
         yield
         await watchdog.stop()
@@ -242,13 +307,17 @@ def create_app(project_dir: Path, ui_dir: Path | None = None, registry: Registry
 
     @app.get("/api/flows")
     async def get_flows() -> ApiFlows:
-        return flows_to_api(runtime.flows)
+        return flows_to_api(runtime.flows, runtime.subflows)
 
     @app.put("/api/flows")
     async def deploy(data: ApiFlows) -> dict[str, Any]:
+        subflows = api_to_subflows(data, registry)
+        # instance node types follow their subflow (palette, outputs, parameter form)
+        if sync_types(registry, subflows):
+            runtime.bus.emit({"t": "catalog"})
         flows = api_to_flows(data, registry)
-        res = await runtime.deploy(flows)
-        await asyncio.to_thread(project.save_flows, flows)
+        res = await runtime.deploy(flows, subflows)
+        await asyncio.to_thread(project.save_flows, flows, subflows)
         return {"rev": runtime.rev, "started": res.started, "stopped": res.stopped, "errors": res.errors}
 
     @app.get("/api/dashboard")

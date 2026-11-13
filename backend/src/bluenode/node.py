@@ -159,6 +159,7 @@ class Node:
         self._tasks: set[asyncio.Task[Any]] = set()
         self._worker: asyncio.Task[None] | None = None
         self.context = Context()
+        self.env: dict[str, str] = {}  # parameters of the enclosing subflow instance
         self.ui = WidgetHandle(self)
         self.log = logging.getLogger(f"bluenode.{self.type}.{id}")
 

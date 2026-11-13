@@ -192,3 +192,19 @@ async def test_env_is_expanded_at_start_but_not_in_saved_config(monkeypatch) -> 
     assert debug_payloads(rt) == ["from env"]
     assert rt.defs["inj"].config["payload"] == "${BN_PAYLOAD}"  # what the editor/project sees
     await rt.stop()
+
+
+async def test_env_placeholders_do_not_restart_unchanged_nodes() -> None:
+    """Regression: a field only valid once ${VAR} is resolved made every deploy restart the node."""
+    from bluenode.registry import default_registry
+    from bluenode.runtime import FlowDef, NodeDef, Runtime
+
+    reg = default_registry()
+    rt = Runtime(reg)
+    saved = {"broker": "${MQTT_BROKER:-localhost:1}", "topic": "a/b"}  # as loaded from YAML: defaults omitted
+    from_editor = {**reg.get("mqtt-out").Config.model_validate({"topic": "a/b"}).model_dump(), **saved}
+    await rt.deploy([FlowDef("f", "F", [NodeDef("m", "mqtt-out", "f", saved)])])
+    first = rt.nodes["m"]
+    res = await rt.deploy([FlowDef("f", "F", [NodeDef("m", "mqtt-out", "f", from_editor)])])
+    assert res.stopped == 0 and rt.nodes["m"] is first
+    await rt.stop()

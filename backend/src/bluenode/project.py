@@ -3,6 +3,8 @@
     my-project/
       bluenode.yaml          project settings + flow tab order
       dashboard.yaml         dashboard pages and widget placement
+      subflows/
+        thermostat.yaml      one file per subflow (+ thermostat/<node>.py for its code)
       flows/
         living.yaml          one file per flow tab
         living/
@@ -20,6 +22,7 @@ import yaml
 
 from .registry import Registry
 from .runtime import FlowDef, NodeDef
+from .subflows import SubflowDef, SubflowParam
 
 log = logging.getLogger("bluenode.project")
 
@@ -65,6 +68,7 @@ class Project:
         self.root = root
         self.registry = registry
         self.flows_dir = root / "flows"
+        self.subflows_dir = root / "subflows"
 
     # ------------------------------------------------------------------ flows
 
@@ -85,74 +89,134 @@ class Project:
     def _load_flow(self, path: Path) -> FlowDef:
         data = yaml.safe_load(path.read_text()) or {}
         flow = FlowDef(id=str(data.get("id", path.stem)), label=str(data.get("label", path.stem)))
-        for n in data.get("nodes") or []:
-            config = {k: self._resolve(v) for k, v in (n.get("config") or {}).items()}
-            flow.nodes.append(
-                NodeDef(
-                    id=str(n["id"]),
-                    type=str(n["type"]),
-                    flow_id=flow.id,
-                    config=config,
-                    position=(float(n.get("x", 0)), float(n.get("y", 0))),
-                    wires=[[str(t) for t in out] for out in (n.get("wires") or [])],
-                )
-            )
+        flow.nodes = self._load_nodes(data, flow.id, self.flows_dir)
         return flow
 
-    def _resolve(self, value: Any) -> Any:
+    def _load_nodes(self, data: dict[str, Any], graph_id: str, base: Path) -> list[NodeDef]:
+        return [
+            NodeDef(
+                id=str(n["id"]),
+                type=str(n["type"]),
+                flow_id=graph_id,
+                config={k: self._resolve(v, base) for k, v in (n.get("config") or {}).items()},
+                position=(float(n.get("x", 0)), float(n.get("y", 0))),
+                wires=[[str(t) for t in out] for out in (n.get("wires") or [])],
+            )
+            for n in data.get("nodes") or []
+        ]
+
+    @staticmethod
+    def _resolve(value: Any, base: Path) -> Any:
         if isinstance(value, dict) and set(value) == {FILE_REF}:
-            f = self.flows_dir / value[FILE_REF]
+            f = base / value[FILE_REF]
             return f.read_text() if f.exists() else ""
         return value
 
-    def save_flows(self, flows: list[FlowDef]) -> None:
-        self.flows_dir.mkdir(parents=True, exist_ok=True)
+    def save_flows(self, flows: list[FlowDef], subflows: list[SubflowDef] | None = None) -> None:
         keep: set[Path] = set()
+        self.flows_dir.mkdir(parents=True, exist_ok=True)
         for flow in flows:
             safe_id(flow.id)
-            nodes = []
-            for n in flow.nodes:
-                safe_id(n.id)
-                config = {}
-                defaults = self._defaults(n.type)
-                for key, value in n.config.items():
-                    if key in defaults and defaults[key] == value and not self._is_code(n.type, key):
-                        continue  # keep files small: defaults are implied
-                    if self._is_code(n.type, key) and isinstance(value, str):
-                        rel = f"{flow.id}/{n.id}.py" if key == "code" else f"{flow.id}/{n.id}.{key}.py"
-                        target = self.flows_dir / rel
-                        target.parent.mkdir(parents=True, exist_ok=True)
-                        if not target.exists() or target.read_text() != value:
-                            target.write_text(value)
-                        keep.add(target)
-                        config[key] = {FILE_REF: rel}
-                    else:
-                        config[key] = value
-                nodes.append(
-                    {
-                        "id": n.id,
-                        "type": n.type,
-                        "x": round(n.position[0]),
-                        "y": round(n.position[1]),
-                        "config": config,
-                        "wires": _Inline(n.wires),
-                    }
-                )
+            nodes = self._dump_nodes(flow.id, flow.nodes, self.flows_dir, keep)
             path = self.flows_dir / f"{flow.id}.yaml"
             path.write_text(_dump({"id": flow.id, "label": flow.label, "nodes": nodes}))
             keep.add(path)
+        self._prune(self.flows_dir, keep)
 
-        # remove files of deleted flows / nodes (only the ones we manage)
-        for p in list(self.flows_dir.glob("*.yaml")) + list(self.flows_dir.glob("*/*.py")):
-            if p not in keep:
-                p.unlink()
-        for d in self.flows_dir.iterdir():
-            if d.is_dir() and not any(d.iterdir()):
-                d.rmdir()
+        if subflows is not None:
+            self.save_subflows(subflows)
 
         settings = self._settings()
         settings["flows"] = [f.id for f in flows]
         (self.root / "bluenode.yaml").write_text(_dump(settings))
+
+    def _dump_nodes(self, graph_id: str, defs: list[NodeDef], base: Path, keep: set[Path]) -> list[dict[str, Any]]:
+        nodes = []
+        for n in defs:
+            safe_id(n.id)
+            config = {}
+            defaults = self._defaults(n.type)
+            for key, value in n.config.items():
+                if key in defaults and defaults[key] == value and not self._is_code(n.type, key):
+                    continue  # keep files small: defaults are implied
+                if self._is_code(n.type, key) and isinstance(value, str):
+                    rel = f"{graph_id}/{n.id}.py" if key == "code" else f"{graph_id}/{n.id}.{key}.py"
+                    target = base / rel
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    if not target.exists() or target.read_text() != value:
+                        target.write_text(value)
+                    keep.add(target)
+                    config[key] = {FILE_REF: rel}
+                else:
+                    config[key] = value
+            nodes.append(
+                {
+                    "id": n.id,
+                    "type": n.type,
+                    "x": round(n.position[0]),
+                    "y": round(n.position[1]),
+                    "config": config,
+                    "wires": _Inline(n.wires),
+                }
+            )
+        return nodes
+
+    @staticmethod
+    def _prune(base: Path, keep: set[Path]) -> None:
+        """Remove files of deleted graphs / nodes (only the kinds we manage)."""
+        if not base.exists():
+            return
+        for p in list(base.glob("*.yaml")) + list(base.glob("*/*.py")):
+            if p not in keep:
+                p.unlink()
+        for d in base.iterdir():
+            if d.is_dir() and not any(d.iterdir()):
+                d.rmdir()
+
+    # --------------------------------------------------------------- subflows
+
+    def load_subflows(self) -> list[SubflowDef]:
+        out = []
+        for path in sorted(self.subflows_dir.glob("*.yaml")):
+            data = yaml.safe_load(path.read_text()) or {}
+            sid = str(data.get("id", path.stem))
+            out.append(
+                SubflowDef(
+                    id=sid,
+                    label=str(data.get("label", sid)),
+                    description=str(data.get("description") or ""),
+                    icon=str(data.get("icon") or "boxes"),
+                    params=[
+                        SubflowParam(
+                            name=str(p["name"]),
+                            label=str(p.get("label") or ""),
+                            type=p.get("type", "str"),
+                            default=p.get("default", ""),
+                        )
+                        for p in data.get("params") or []
+                    ],
+                    nodes=self._load_nodes(data, sid, self.subflows_dir),
+                )
+            )
+        return out
+
+    def save_subflows(self, subflows: list[SubflowDef]) -> None:
+        keep: set[Path] = set()
+        if subflows:
+            self.subflows_dir.mkdir(parents=True, exist_ok=True)
+        for sf in subflows:
+            safe_id(sf.id)
+            data: dict[str, Any] = {"id": sf.id, "label": sf.label, "icon": sf.icon}
+            if sf.description:
+                data["description"] = sf.description
+            data["params"] = [
+                {"name": p.name, "label": p.label, "type": p.type, "default": p.default} for p in sf.params
+            ]
+            data["nodes"] = self._dump_nodes(sf.id, sf.nodes, self.subflows_dir, keep)
+            path = self.subflows_dir / f"{sf.id}.yaml"
+            path.write_text(_dump(data))
+            keep.add(path)
+        self._prune(self.subflows_dir, keep)
 
     def _defaults(self, type_: str) -> dict[str, Any]:
         cls = self.registry.get(type_)
