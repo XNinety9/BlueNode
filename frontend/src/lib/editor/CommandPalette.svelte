@@ -11,6 +11,8 @@
     Wand2,
     Plus,
     CornerDownLeft,
+    Undo2,
+    Redo2,
   } from '@lucide/svelte';
   import { nodeTypes, typeOf } from '../catalog';
   import { flows } from '../stores/flows.svelte';
@@ -44,6 +46,8 @@
     { id: 'fit', group: 'Actions', label: 'Fit view', icon: Maximize, run: inEditor(() => canvas.fitView()) },
     { id: 'layout', group: 'Actions', label: 'Auto-arrange current flow', icon: Wand2, run: inEditor(() => canvas.autoLayout()) },
     { id: 'newflow', group: 'Actions', label: 'New flow tab', icon: Plus, run: inEditor(() => flows.addTab()) },
+    { id: 'undo', group: 'Actions', label: 'Undo', hint: 'Ctrl Z', icon: Undo2, run: inEditor(() => flows.undo()) },
+    { id: 'redo', group: 'Actions', label: 'Redo', hint: 'Ctrl Shift Z', icon: Redo2, run: inEditor(() => flows.redo()) },
     ...nodeTypes.map<Cmd>((t) => ({
       id: `add-${t.type}`,
       group: 'Add node',

@@ -4,6 +4,9 @@
   import type { JsonSchema } from '../catalog';
   import CodeEditor from './CodeEditor.svelte';
   import { dashboard } from '../stores/dashboard.svelte';
+  import { flows } from '../stores/flows.svelte';
+  import { typeOf, type JsonSchemaProp } from '../catalog';
+  import { Check } from '@lucide/svelte';
 
   // enum options keep their JSON type (QoS 0/1/2 are numbers, not strings)
   const pick = (opts: (string | number)[], raw: string) => opts.find((o) => String(o) === raw) ?? raw;
@@ -12,13 +15,34 @@
     schema,
     values,
     onchange,
+    nodeId,
   }: {
     schema: JsonSchema;
     values: Record<string, unknown>;
     onchange: (key: string, value: unknown) => void;
+    /** the node being edited (for node pickers) */
+    nodeId?: string;
   } = $props();
 
-  const fields = $derived(Object.entries(schema.properties));
+  function visible(p: JsonSchemaProp): boolean {
+    const cond = p['x-show-if'];
+    if (!cond) return true;
+    return Object.entries(cond).every(([k, want]) =>
+      Array.isArray(want) ? want.includes(values[k]) : values[k] === want,
+    );
+  }
+
+  const fields = $derived(Object.entries(schema.properties).filter(([, p]) => visible(p)));
+
+  // other nodes of the same flow, for node-list fields
+  const siblings = $derived(
+    (nodeId ? flows.tabOf(nodeId)?.nodes ?? [] : []).filter((n) => n.id !== nodeId && n.data.type !== 'comment'),
+  );
+
+  function toggle(key: string, id: string) {
+    const list = Array.isArray(values[key]) ? (values[key] as string[]) : [];
+    onchange(key, list.includes(id) ? list.filter((x) => x !== id) : [...list, id]);
+  }
 </script>
 
 <div class="form">
@@ -33,7 +57,23 @@
     {:else}
       <div class="field" class:wide={p.format === 'code'}>
         <label for="f-{key}">{p.title ?? key}</label>
-        {#if p.format === 'code'}
+        {#if p.format === 'node-list'}
+          {@const selected = Array.isArray(v) ? (v as string[]) : []}
+          <div class="picker">
+            {#each siblings as n (n.id)}
+              {@const t = typeOf(n.data.type)}
+              <button class="pick" class:on={selected.includes(n.id)} onclick={() => toggle(key, n.id)}>
+                <span class="tick">{#if selected.includes(n.id)}<Check size={11} strokeWidth={3} />{/if}</span>
+                <span class="sw" style="background: var(--cat-{t.category})"></span>
+                <span class="nm">{n.data.config.name || t.label}</span>
+                <span class="ty">{t.label}</span>
+              </button>
+            {:else}
+              <p class="help">No other node in this flow.</p>
+            {/each}
+          </div>
+          <p class="help">{selected.length} selected</p>
+        {:else if p.format === 'code'}
           <CodeEditor value={String(v ?? '')} onchange={(s) => onchange(key, s)} height={300} />
         {:else if p.format === 'dashboard-page'}
           <select id="f-{key}" class="input" value={v} onchange={(e) => onchange(key, e.currentTarget.value)}>
@@ -119,6 +159,60 @@
     font-size: var(--text-sm);
     font-weight: 550;
     color: var(--text-2);
+  }
+  .picker {
+    display: flex;
+    flex-direction: column;
+    max-height: 220px;
+    overflow-y: auto;
+    padding: 4px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    background: var(--surface-2);
+  }
+  .pick {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    height: 30px;
+    padding: 0 6px;
+    border: 0;
+    border-radius: 6px;
+    background: none;
+    font-size: var(--text-sm);
+    text-align: left;
+  }
+  .pick:hover {
+    background: var(--surface-hover);
+  }
+  .tick {
+    display: grid;
+    place-items: center;
+    width: 15px;
+    height: 15px;
+    border: 1.5px solid var(--border-strong);
+    border-radius: 4px;
+    color: var(--accent-contrast);
+  }
+  .pick.on .tick {
+    background: var(--accent);
+    border-color: var(--accent);
+  }
+  .sw {
+    width: 7px;
+    height: 7px;
+    border-radius: 2px;
+  }
+  .nm {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .ty {
+    color: var(--text-3);
+    font-size: var(--text-xs);
   }
   .help {
     margin: 0;

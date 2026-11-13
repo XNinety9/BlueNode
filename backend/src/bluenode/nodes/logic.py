@@ -11,7 +11,7 @@ from typing import Any, Literal, Self
 
 from pydantic import ConfigDict, Field, model_validator
 
-from bluenode.node import Msg, Node, SendFn
+from bluenode.node import Msg, Node, SendFn, show_if
 from bluenode.nodes._props import del_prop, get_prop, has_prop, set_prop
 
 _ORDERING = {">": gt, ">=": ge, "<": lt, "<=": le}
@@ -113,7 +113,10 @@ class Change(Node):
         action: Literal["set", "change", "move", "delete"] = Field(default="set", title="Action")
         property: str = Field(default="msg.payload", title="Property")
         search: str = Field(
-            default="", title="Search for", description="Only for “change”: text replaced by “To” in the property."
+            default="",
+            title="Search for",
+            description="Text replaced by “To” in the property.",
+            json_schema_extra=show_if(action="change"),
         )
         to: str = Field(default="", title="To")
 

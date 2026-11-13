@@ -23,9 +23,11 @@ import time
 import warnings
 
 import pytest
-from pydantic import ValidationError
+from pydantic import BaseModel, Field, ValidationError
 
+from bluenode.node import node_list_field, show_if
 from bluenode.nodes.common import Catch, Comment, Debug, Inject, Status, parse_value
+from bluenode.nodes.logic import Change
 from bluenode.registry import default_registry
 from bluenode.runtime import FlowDef, NodeDef, Runtime
 from bluenode.testing import NodeHarness
@@ -803,8 +805,8 @@ async def test_removing_catch_stops_delivery_and_readding_restores_it(rt):
 
 
 async def test_catch_scope_selected_nodes_is_accepted_at_runtime(rt):
-    # NOTE: scope="selected nodes" has no node selection in the config yet, so it currently
-    # behaves like "all nodes". Only validity is asserted here; the intended semantics are open.
+    # Deploy-level validity only; the routing semantics of the scope are covered by the
+    # "Catch & Status: scope selected nodes" section below.
     fail = 'def on_message(msg, send):\n    raise ValueError("x")\n'
     res = await rt.deploy(
         flow(
@@ -982,3 +984,348 @@ async def test_status_node_stop_then_start_works_again(rt):
     rt.inject("fn", {"payload": "back"})
     await settle()
     assert [v["payload"] for v in debug_values(rt)] == ["back"]
+
+
+# ============================================================ Catch & Status: scope "selected nodes"
+# Catch and Status watch "all nodes" or only the ids listed in `nodes` (node_list_field).
+# The routing lives in Runtime.report_error, Runtime.set_status and the status replay in Runtime.deploy.
+
+
+def fail_with(text: str) -> str:
+    return f'def on_message(msg, send):\n    raise ValueError("{text}")\n'
+
+
+def status_on_message(color: str, text: str) -> str:
+    return f"def on_message(msg, send):\n    node.status({color!r}, {text!r})\n"
+
+
+def status_on_start(color: str, text: str) -> str:
+    return f"def on_start():\n    node.status({color!r}, {text!r})\n\ndef on_message(msg, send):\n    pass\n"
+
+
+def caught_sources(rt: Runtime) -> list[str]:
+    return [v["error"]["source"]["id"] for v in debug_values(rt)]
+
+
+def status_sources(rt: Runtime) -> list[str]:
+    return [v["status"]["source"]["id"] for v in debug_values(rt)]
+
+
+async def test_catch_selected_nodes_receives_only_the_listed_sources(rt):
+    await rt.deploy(
+        flow(
+            nd("fa", "function", code=fail_with("a")),
+            nd("fb", "function", code=fail_with("b")),
+            nd("fc", "function", code=fail_with("c")),
+            nd("c", "catch", [["dbg"]], scope="selected nodes", nodes=["fa", "fb"]),
+            nd("dbg", "debug"),
+        )
+    )
+    for node_id in ["fa", "fb", "fc"]:
+        rt.inject(node_id, {"payload": 1})
+    await settle()
+    assert sorted(caught_sources(rt)) == ["fa", "fb"]
+    assert len(error_entries(rt)) == 3  # the errors happened; only the routing was restricted
+
+
+async def test_catch_all_nodes_ignores_the_list(rt):
+    await rt.deploy(
+        flow(
+            nd("fa", "function", code=fail_with("a")),
+            nd("fb", "function", code=fail_with("b")),
+            nd("c", "catch", [["dbg"]], scope="all nodes", nodes=["fa"]),
+            nd("dbg", "debug"),
+        )
+    )
+    rt.inject("fa", {"payload": 1})
+    rt.inject("fb", {"payload": 1})
+    await settle()
+    assert sorted(caught_sources(rt)) == ["fa", "fb"]
+
+
+async def test_catch_selected_nodes_with_an_empty_list_receives_nothing(rt):
+    await rt.deploy(
+        flow(
+            nd("fa", "function", code=fail_with("a")),
+            nd("c", "catch", [["dbg"]], scope="selected nodes", nodes=[]),
+            nd("dbg", "debug"),
+        )
+    )
+    rt.inject("fa", {"payload": 1})
+    await settle()
+    assert debug_values(rt) == []
+    assert len(error_entries(rt)) == 1
+
+
+async def test_catch_selected_nodes_never_receives_errors_of_another_flow(rt):
+    await rt.deploy(
+        [
+            FlowDef(
+                id="f1",
+                label="one",
+                nodes=[
+                    nd("c1", "catch", [["dbg1"]], flow_id="f1", scope="selected nodes", nodes=["fn2"]),
+                    nd("dbg1", "debug", flow_id="f1"),
+                ],
+            ),
+            FlowDef(id="f2", label="two", nodes=[nd("fn2", "function", code=fail_with("far"), flow_id="f2")]),
+        ]
+    )
+    rt.inject("fn2", {"payload": 1})
+    await settle()
+    assert output_entries(rt, "c1") == []
+    assert debug_values(rt) == []
+    assert len(error_entries(rt)) == 1
+
+
+async def test_status_selected_nodes_receives_only_the_listed_sources(rt):
+    await rt.deploy(
+        flow(
+            nd("sa", "function", code=status_on_message("blue", "a")),
+            nd("sb", "function", code=status_on_message("red", "b")),
+            nd("st", "status", [["dbg"]], scope="selected nodes", nodes=["sa"]),
+            nd("dbg", "debug"),
+        )
+    )
+    rt.inject("sa", {"payload": 1})
+    rt.inject("sb", {"payload": 1})
+    await settle()
+    assert status_sources(rt) == ["sa"]
+    assert rt.statuses["sb"] == {"color": "red", "text": "b"}  # the status itself still exists
+
+
+async def test_status_all_nodes_ignores_the_list(rt):
+    await rt.deploy(
+        flow(
+            nd("sa", "function", code=status_on_message("blue", "a")),
+            nd("sb", "function", code=status_on_message("red", "b")),
+            nd("st", "status", [["dbg"]], scope="all nodes", nodes=["sa"]),
+            nd("dbg", "debug"),
+        )
+    )
+    rt.inject("sa", {"payload": 1})
+    rt.inject("sb", {"payload": 1})
+    await settle()
+    assert sorted(status_sources(rt)) == ["sa", "sb"]
+
+
+async def test_status_selected_nodes_with_an_empty_list_receives_nothing(rt):
+    await rt.deploy(
+        flow(
+            nd("sa", "function", code=status_on_message("blue", "a")),
+            nd("st", "status", [["dbg"]], scope="selected nodes", nodes=[]),
+            nd("dbg", "debug"),
+        )
+    )
+    rt.inject("sa", {"payload": 1})
+    await settle()
+    assert debug_values(rt) == []
+    assert rt.statuses["sa"] == {"color": "blue", "text": "a"}
+
+
+async def test_status_selected_nodes_never_receives_statuses_of_another_flow(rt):
+    await rt.deploy(
+        [
+            FlowDef(
+                id="f1",
+                label="one",
+                nodes=[
+                    nd("st", "status", [["dbg"]], flow_id="f1", scope="selected nodes", nodes=["fn2"]),
+                    nd("dbg", "debug", flow_id="f1"),
+                ],
+            ),
+            FlowDef(
+                id="f2",
+                label="two",
+                nodes=[nd("fn2", "function", code=status_on_message("red", "far"), flow_id="f2")],
+            ),
+        ]
+    )
+    rt.inject("fn2", {"payload": 1})
+    await settle()
+    assert debug_values(rt) == []
+    assert rt.statuses["fn2"] == {"color": "red", "text": "far"}
+
+
+async def test_status_replay_on_deploy_respects_selected_nodes(rt):
+    # The sources set their status in on_start, before the Status node exists: the replay must
+    # deliver only the statuses of the listed nodes.
+    await rt.deploy(
+        flow(
+            nd("sa", "function", code=status_on_start("green", "A up")),
+            nd("sb", "function", code=status_on_start("red", "B down")),
+            nd("st", "status", [["dbg"]], scope="selected nodes", nodes=["sb"]),
+            nd("dbg", "debug"),
+        )
+    )
+    await settle()
+    assert [v["payload"] for v in debug_values(rt)] == ["B down"]
+
+
+async def test_status_replay_on_deploy_with_all_nodes_gets_every_status(rt):
+    await rt.deploy(
+        flow(
+            nd("sa", "function", code=status_on_start("green", "A up")),
+            nd("sb", "function", code=status_on_start("red", "B down")),
+            nd("st", "status", [["dbg"]], scope="all nodes", nodes=[]),
+            nd("dbg", "debug"),
+        )
+    )
+    await settle()
+    assert sorted(v["payload"] for v in debug_values(rt)) == ["A up", "B down"]
+
+
+async def test_status_replay_on_deploy_with_an_empty_selection_gets_nothing(rt):
+    await rt.deploy(
+        flow(
+            nd("sa", "function", code=status_on_start("green", "A up")),
+            nd("st", "status", [["dbg"]], scope="selected nodes", nodes=[]),
+            nd("dbg", "debug"),
+        )
+    )
+    await settle()
+    assert debug_values(rt) == []
+
+
+async def test_status_node_listed_after_its_source_gets_each_initial_status_once(rt):
+    await rt.deploy(
+        flow(
+            nd("fn", "function", code=status_on_start("green", "up")),
+            nd("st", "status", [["dbg"]]),
+            nd("dbg", "debug"),
+        )
+    )
+    await settle()
+    assert [v["payload"] for v in debug_values(rt)] == ["up"]
+
+
+async def test_status_node_listed_before_its_source_gets_each_initial_status_once(rt):
+    await rt.deploy(
+        flow(
+            nd("st", "status", [["dbg"]]),
+            nd("dbg", "debug"),
+            nd("fn", "function", code=status_on_start("green", "up")),
+        )
+    )
+    await settle()
+    assert [v["payload"] for v in debug_values(rt)] == ["up"]
+
+
+# ---- watches(): the predicate the runtime uses
+
+
+@pytest.mark.parametrize("cls", [Catch, Status])
+def test_watches_everything_in_all_nodes_scope(cls):
+    node = NodeHarness(cls).node  # default scope
+    assert node.watches("anything") and node.watches("another")
+    listed = NodeHarness(cls, {"scope": "all nodes", "nodes": ["a"]}).node
+    assert listed.watches("zzz")
+
+
+@pytest.mark.parametrize("cls", [Catch, Status])
+def test_watches_only_listed_nodes_in_selected_scope(cls):
+    node = NodeHarness(cls, {"scope": "selected nodes", "nodes": ["a", "b"]}).node
+    assert node.watches("a") and node.watches("b")
+    assert not node.watches("c")
+
+
+@pytest.mark.parametrize("cls", [Catch, Status])
+def test_selected_scope_with_an_empty_list_watches_nothing(cls):
+    node = NodeHarness(cls, {"scope": "selected nodes"}).node
+    assert not node.watches("a")
+
+
+# ---- schema and config
+
+
+@pytest.mark.parametrize("cls", [Catch, Status])
+def test_scope_is_an_enum_defaulting_to_all_nodes(cls):
+    prop = cls.describe()["config"]["properties"]["scope"]
+    assert prop["enum"] == ["all nodes", "selected nodes"]
+    assert prop["default"] == "all nodes"
+
+
+@pytest.mark.parametrize(("cls", "title"), [(Catch, "Catch errors from"), (Status, "Report status of")])
+def test_nodes_field_is_a_node_list_shown_only_for_selected_scope(cls, title):
+    prop = cls.describe()["config"]["properties"]["nodes"]
+    assert prop == {
+        "type": "array",
+        "items": {"type": "string"},
+        "title": title,
+        "default": [],
+        "format": "node-list",
+        "x-show-if": {"scope": "selected nodes"},
+    }
+
+
+@pytest.mark.parametrize("cls", [Catch, Status])
+def test_nodes_defaults_to_an_empty_list_and_is_not_shared_between_configs(cls):
+    assert cls.Config().nodes == []
+    assert cls.Config().nodes is not cls.Config().nodes
+
+
+@pytest.mark.parametrize("cls", [Catch, Status])
+def test_nodes_must_be_a_list_of_strings(cls):
+    with pytest.raises(ValidationError, match="nodes"):
+        cls.Config.model_validate({"nodes": "fa"})
+    with pytest.raises(ValidationError, match="nodes"):
+        cls.Config.model_validate({"nodes": [1]})
+
+
+@pytest.mark.parametrize("cls", [Catch, Status])
+def test_scope_and_nodes_are_accepted_together(cls):
+    cfg = cls.Config.model_validate({"scope": "selected nodes", "nodes": ["fa", "fb"]})
+    assert (cfg.scope, cfg.nodes) == ("selected nodes", ["fa", "fb"])
+
+
+# ---- show_if / node_list_field helpers (schema output)
+
+
+def test_show_if_wraps_the_conditions_under_x_show_if():
+    assert show_if(scope="selected nodes") == {"x-show-if": {"scope": "selected nodes"}}
+    assert show_if(mode=["a", "b"]) == {"x-show-if": {"mode": ["a", "b"]}}
+    assert show_if() == {"x-show-if": {}}
+
+
+class _Picker(BaseModel):
+    plain: list[str] = node_list_field()
+    scoped: list[str] = node_list_field("Pick", scope="selected nodes")
+
+
+def test_node_list_field_without_conditions_has_no_x_show_if():
+    prop = _Picker.model_json_schema()["properties"]["plain"]
+    assert prop == {"type": "array", "items": {"type": "string"}, "title": "Nodes", "default": [], "format": "node-list"}
+
+
+def test_node_list_field_with_conditions_adds_x_show_if_and_title():
+    prop = _Picker.model_json_schema()["properties"]["scoped"]
+    assert prop["title"] == "Pick"
+    assert prop["format"] == "node-list"
+    assert prop["x-show-if"] == {"scope": "selected nodes"}
+
+
+def test_node_list_field_copies_its_default_for_every_instance():
+    a, b = _Picker(), _Picker()
+    a.plain.append("x")
+    assert b.plain == []
+
+
+def test_show_if_merges_with_other_schema_extras():
+    class Mergeable(BaseModel):
+        x: str = Field(default="", json_schema_extra={**show_if(mode=["a", "b"]), "format": "textarea"})
+
+    prop = Mergeable.model_json_schema()["properties"]["x"]
+    assert prop["x-show-if"] == {"mode": ["a", "b"]}
+    assert prop["format"] == "textarea"
+
+
+def test_inject_interval_is_shown_only_when_repeating_on_an_interval():
+    props = Inject.describe()["config"]["properties"]
+    assert props["interval"]["x-show-if"] == {"repeat": "interval"}
+    assert all("x-show-if" not in props[f] for f in ["payload", "topic", "repeat", "once"])
+
+
+def test_change_search_is_shown_only_for_the_change_action():
+    props = Change.describe()["config"]["properties"]
+    assert props["search"]["x-show-if"] == {"action": "change"}
+    assert all("x-show-if" not in props[f] for f in ["action", "property", "to"])

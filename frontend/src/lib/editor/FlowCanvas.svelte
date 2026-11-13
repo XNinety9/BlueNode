@@ -10,7 +10,9 @@
     type EdgeTypes,
     type Node,
   } from '@xyflow/svelte';
-  import { Plus, ZoomIn, ZoomOut, Maximize, Wand2, Map as MapIcon } from '@lucide/svelte';
+  import { Plus, ZoomIn, ZoomOut, Maximize, Wand2, Map as MapIcon, Undo2, Redo2 } from '@lucide/svelte';
+  import { live } from '../stores/live.svelte';
+  import type { ClipboardData } from '../stores/flows.svelte';
   import BlueNode from './BlueNode.svelte';
   import PulseEdge from './PulseEdge.svelte';
   import { flows } from '../stores/flows.svelte';
@@ -31,6 +33,60 @@
   let wrapper: HTMLDivElement;
   let showMinimap = $state(true);
   let dragOver = $state(false);
+  let pointer: { x: number; y: number } | null = null; // last mouse position over the canvas
+  let memoryClipboard: ClipboardData | null = null;
+  let dragBefore: ReturnType<typeof flows.begin> | null = null;
+
+  /** Keyboard shortcuts only apply when typing isn't happening somewhere else. */
+  function typingIn(target: EventTarget | null): boolean {
+    const el = target as HTMLElement | null;
+    return !!el?.closest?.('input, textarea, select, [contenteditable="true"], .monaco-editor, [role="dialog"]');
+  }
+
+  function onkeydown(e: KeyboardEvent) {
+    if (typingIn(e.target) || !(e.ctrlKey || e.metaKey)) return;
+    const k = e.key.toLowerCase();
+    if (k === 'z' && !e.shiftKey) {
+      e.preventDefault();
+      flows.undo();
+    } else if ((k === 'z' && e.shiftKey) || k === 'y') {
+      e.preventDefault();
+      flows.redo();
+    } else if (k === 'a') {
+      e.preventDefault();
+      flows.active.nodes = flows.active.nodes.map((n) => ({ ...n, selected: true }));
+    }
+  }
+
+  function oncopy(e: ClipboardEvent, cut = false) {
+    if (typingIn(e.target) || window.getSelection()?.toString()) return;
+    const data = flows.copySelection();
+    if (!data) return;
+    e.preventDefault();
+    memoryClipboard = data;
+    e.clipboardData?.setData('text/plain', JSON.stringify(data, null, 2));
+    if (cut) flows.deleteSelection();
+    const n = data.nodes.length;
+    live.toast(`${cut ? 'Cut' : 'Copied'} ${n} node${n > 1 ? 's' : ''}`, 'info', 1.6);
+  }
+
+  function onpaste(e: ClipboardEvent) {
+    if (typingIn(e.target)) return;
+    let data: ClipboardData | null = memoryClipboard;
+    const text = e.clipboardData?.getData('text/plain');
+    if (text) {
+      try {
+        const parsed = JSON.parse(text);
+        if (parsed?.bluenode === 1 && Array.isArray(parsed.nodes)) data = parsed;
+      } catch {
+        // not ours: ignore
+      }
+    }
+    if (!data) return;
+    e.preventDefault();
+    const at = pointer ? screenToFlowPosition(pointer) : undefined;
+    flows.paste(data, at);
+  }
 
   canvas.addAtCenter = (type) => {
     const r = wrapper.getBoundingClientRect();
@@ -40,6 +96,7 @@
   };
   canvas.fitView = () => fitView({ padding: 0.2, maxZoom: 1.2, duration: 400 });
   canvas.autoLayout = () => {
+    flows.checkpoint();
     flows.active.nodes = autoLayout(flows.active.nodes, flows.active.edges);
     flows.markStructureChanged();
     setTimeout(() => fitView({ padding: 0.2, maxZoom: 1.2, duration: 500 }), 30);
@@ -79,6 +136,9 @@
   }
 </script>
 
+<svelte:window {onkeydown} />
+<svelte:document oncopy={(e) => oncopy(e)} oncut={(e) => oncopy(e, true)} {onpaste} />
+
 <div class="canvas-wrap">
   <div class="tabs">
     {#each flows.tabs as tab (tab.id)}
@@ -101,6 +161,8 @@
     {ondrop}
     {ondragover}
     ondragleave={() => (dragOver = false)}
+    onpointermove={(e) => (pointer = { x: e.clientX, y: e.clientY })}
+    onpointerleave={() => (pointer = null)}
     role="application"
   >
     {#key flows.activeId}
@@ -118,10 +180,24 @@
         minZoom={0.2}
         maxZoom={2.5}
         deleteKey={['Backspace', 'Delete']}
+        multiSelectionKey={['Shift', 'Control', 'Meta']}
         proOptions={{ hideAttribution: true }}
+        onbeforeconnect={(connection) => {
+          flows.checkpoint();
+          return connection;
+        }}
+        onbeforedelete={async () => {
+          flows.checkpoint();
+          return true;
+        }}
+        onnodedragstart={() => (dragBefore = flows.begin())}
         onconnect={() => flows.markStructureChanged()}
         ondelete={() => flows.markStructureChanged()}
-        onnodedragstop={({ nodes }) => nodes.forEach((n) => flows.changed.add(n.id))}
+        onnodedragstop={({ nodes }) => {
+          const moved = dragBefore ? flows.commit(dragBefore) : true;
+          dragBefore = null;
+          if (moved) nodes.forEach((n) => flows.changed.add(n.id));
+        }}
         onselectionchange={({ nodes }) => {
           flows.selectedId = nodes[0]?.id ?? null;
           if (nodes.length) onselect();
@@ -146,6 +222,9 @@
             <button onclick={() => canvas.fitView()} title="Fit view"><Maximize size={15} /></button>
             <span class="sep"></span>
             <button onclick={() => canvas.autoLayout()} title="Auto-arrange"><Wand2 size={15} /></button>
+            <span class="sep"></span>
+            <button onclick={() => flows.undo()} disabled={!flows.canUndo} title="Undo (Ctrl+Z)"><Undo2 size={15} /></button>
+            <button onclick={() => flows.redo()} disabled={!flows.canRedo} title="Redo (Ctrl+Shift+Z)"><Redo2 size={15} /></button>
             <button class:on={showMinimap} onclick={() => (showMinimap = !showMinimap)} title="Minimap">
               <MapIcon size={15} />
             </button>
@@ -261,6 +340,11 @@
   .toolbar button:hover {
     background: var(--surface-hover);
     color: var(--text);
+  }
+  .toolbar button:disabled {
+    opacity: 0.35;
+    cursor: default;
+    background: none;
   }
   .toolbar button.on {
     color: var(--accent);

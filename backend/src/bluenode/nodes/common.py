@@ -9,7 +9,7 @@ from typing import Any, Literal
 
 from pydantic import Field
 
-from ..node import Msg, Node, SendFn, text_field
+from ..node import Msg, Node, SendFn, node_list_field, show_if, text_field
 
 
 def parse_value(raw: str) -> Any:
@@ -36,7 +36,7 @@ class Inject(Node):
         payload: str = Field(default="timestamp", title="Payload")
         topic: str = Field(default="", title="Topic")
         repeat: Literal["none", "interval", "cron"] = Field(default="none", title="Repeat")
-        interval: float = Field(default=60, title="Interval (s)", ge=0.1)
+        interval: float = Field(default=60, title="Interval (s)", ge=0.1, json_schema_extra=show_if(repeat="interval"))
         once: bool = Field(default=False, title="Inject once at start")
 
     async def on_start(self) -> None:
@@ -114,6 +114,10 @@ class Catch(Node):
 
     class Config(Node.Config):
         scope: Literal["all nodes", "selected nodes"] = Field(default="all nodes", title="Scope")
+        nodes: list[str] = node_list_field("Catch errors from", scope="selected nodes")
+
+    def watches(self, node_id: str) -> bool:
+        return self.config.scope == "all nodes" or node_id in self.config.nodes
 
     @classmethod
     def describe(cls) -> dict[str, Any]:
@@ -129,6 +133,13 @@ class Status(Node):
     icon = "activity"
     inputs = 1  # fed by the runtime, not by wires
     outputs = 1
+
+    class Config(Node.Config):
+        scope: Literal["all nodes", "selected nodes"] = Field(default="all nodes", title="Scope")
+        nodes: list[str] = node_list_field("Report status of", scope="selected nodes")
+
+    def watches(self, node_id: str) -> bool:
+        return self.config.scope == "all nodes" or node_id in self.config.nodes
 
     @classmethod
     def describe(cls) -> dict[str, Any]:

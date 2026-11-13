@@ -54,6 +54,25 @@ def text_field(default: str = "", title: str | None = None) -> Any:
     return Field(default=default, title=title, json_schema_extra={"format": "textarea"})
 
 
+def show_if(**conditions: Any) -> dict[str, Any]:
+    """Schema extra: only show the field in the editor when other fields have these values.
+
+        interval: float = Field(default=60, json_schema_extra=show_if(repeat="interval"))
+        x: str = Field(default="", json_schema_extra={**show_if(mode=["a", "b"]), "format": "textarea"})
+
+    A list means "any of these values".
+    """
+    return {"x-show-if": conditions}
+
+
+def node_list_field(title: str = "Nodes", **conditions: Any) -> Any:
+    """A list of node ids of the same flow, picked in the editor."""
+    extra: dict[str, Any] = {"format": "node-list"}
+    if conditions:
+        extra.update(show_if(**conditions))
+    return Field(default=[], title=title, json_schema_extra=extra)  # pydantic copies it per instance
+
+
 class Context:
     """Key/value store scoped to a node, a flow or the whole runtime."""
 

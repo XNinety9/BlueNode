@@ -201,6 +201,16 @@ def create_app(project_dir: Path, ui_dir: Path | None = None, registry: Registry
         finally:
             runtime.bus.unsubscribe(queue)
 
+    # ---- endpoints created by "WebSocket" nodes in server mode --------------
+    @app.websocket("/{path:path}")
+    async def ws_nodes(socket: WebSocket, path: str) -> None:
+        table = runtime.services.get("ws")
+        node = table.match(path) if table else None
+        if node is None:
+            await socket.close(code=4404)
+            return
+        await node.handle(socket)
+
     # ---- the editor/dashboard UI -------------------------------------------
     if ui_dir and (ui_dir / "index.html").exists():
         app.mount("/", StaticFiles(directory=ui_dir, html=True), name="ui")

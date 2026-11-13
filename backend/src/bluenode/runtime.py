@@ -102,6 +102,7 @@ class Runtime:
         self._seq = 0
         self._lock = asyncio.Lock()
         self.rev = 0
+        self._held_status_nodes: set[str] = set()
         # shared services that nodes may register into (HTTP routes, brokers…)
         self.services: dict[str, Any] = {}
         # called on every node error (e.g. the HTTP table answers pending requests with a 500)
@@ -136,6 +137,9 @@ class Runtime:
 
             # 3. start new / modified nodes
             to_start = [d for nid, d in new_defs.items() if nid not in self.nodes]
+            # Status nodes started now get every status once, by replay after all nodes started,
+            # whatever the start order — so live delivery to them is held back meanwhile
+            self._held_status_nodes = {d.id for d in to_start if d.type == "status"}
             for d in to_start:
                 err = await self._start_node(d)
                 if err:
@@ -150,8 +154,14 @@ class Runtime:
                     continue
                 for nid, st in self.statuses.items():
                     src = self.nodes.get(nid)
-                    if src is not None and src.flow_id == status_node.flow_id and src is not status_node:
+                    if (
+                        src is not None
+                        and src.flow_id == status_node.flow_id
+                        and src is not status_node
+                        and self._watches(status_node, nid)
+                    ):
                         status_node._deliver(self._status_msg(src, st))
+            self._held_status_nodes = set()
 
             self.rev += 1
             self.bus.emit({"t": "deployed", "rev": self.rev})
@@ -259,7 +269,14 @@ class Runtime:
         src = self.nodes.get(node_id)
         if status is not None and src is not None:
             for n in self._nodes_of_type("status", src.flow_id):
-                n._deliver(self._status_msg(src, status))
+                if n is not src and n.id not in self._held_status_nodes and self._watches(n, src.id):
+                    n._deliver(self._status_msg(src, status))
+
+    @staticmethod
+    def _watches(observer: Node, node_id: str) -> bool:
+        """Catch/Status nodes may be restricted to some nodes (scope = selected nodes)."""
+        watches = getattr(observer, "watches", None)
+        return watches(node_id) if callable(watches) else True
 
     @staticmethod
     def _status_msg(src: Node, status: dict[str, str]) -> Msg:
@@ -282,7 +299,7 @@ class Runtime:
             except Exception:  # noqa: BLE001
                 log.exception("error hook failed")
         for c in self._nodes_of_type("catch", node.flow_id):
-            if c is not node:
+            if c is not node and self._watches(c, node.id):
                 c._deliver(copy.deepcopy(err_msg))
 
     def debug(self, node: Node, value: Any) -> None:

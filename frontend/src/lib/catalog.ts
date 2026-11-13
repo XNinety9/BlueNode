@@ -48,7 +48,10 @@ export interface JsonSchemaProp {
   minimum?: number;
   maximum?: number;
   exclusiveMinimum?: number;
-  format?: 'code' | 'password' | 'textarea' | 'color' | 'dashboard-page';
+  format?: 'code' | 'password' | 'textarea' | 'color' | 'dashboard-page' | 'node-list';
+  /** Show the field only when other fields have these values (a list = any of them). */
+  'x-show-if'?: Record<string, unknown>;
+  items?: { type?: string };
 }
 
 export interface JsonSchema {

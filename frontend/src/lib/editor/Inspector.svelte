@@ -12,6 +12,7 @@
   function remove() {
     if (!node) return;
     const id = node.id;
+    flows.checkpoint();
     flows.active.nodes = flows.active.nodes.filter((n) => n.id !== id);
     flows.active.edges = flows.active.edges.filter((e) => e.source !== id && e.target !== id);
     flows.selectedId = null;
@@ -20,8 +21,7 @@
 
   function duplicate() {
     if (!node) return;
-    const id = flows.addNode(node.data.type, { x: node.position.x + 30, y: node.position.y + 70 });
-    for (const [k, v] of Object.entries(node.data.config)) flows.updateConfig(id, k, v);
+    flows.addNode(node.data.type, { x: node.position.x + 30, y: node.position.y + 70 }, structuredClone($state.snapshot(node.data.config)));
   }
 </script>
 
@@ -52,6 +52,7 @@
 
   {#key node.id}
     <SchemaForm
+      nodeId={node.id}
       schema={t.config}
       values={node.data.config}
       onchange={(k, v) => flows.updateConfig(node.id, k, v)}

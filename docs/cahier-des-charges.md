@@ -210,3 +210,11 @@ Décisions prises pendant le développement du runtime :
 - **Temps réel** : un WebSocket (`/api/ws`) envoie un instantané à la connexion, puis les événements
   (messages sur les fils, statuts, console, valeurs des widgets) regroupés par lots.
 - **Tests** : chaque nœud est testé selon la checklist de `backend/tests/README.md`.
+- **Formulaires conditionnels** : un champ peut déclarer `show_if(champ=valeur)` ; l'éditeur ne
+  l'affiche que si la condition est vraie (ex. « Interval » seulement quand Repeat = interval).
+- **Catch / Status** : portée « all nodes » ou « selected nodes », avec sélection des nœuds du flow.
+- **WebSocket** : un seul nœud, en mode serveur (endpoint sur le runtime, réponse à la session
+  d'origine via `msg._session` ou diffusion à tous) ou client (reconnexion, file pendant la coupure).
+- **Éditeur** : annuler/rétablir par onglet (100 étapes), copier/couper/coller via le presse-papiers
+  du système (JSON, donc collable dans un autre onglet ou une autre fenêtre), sélection multiple
+  avec Maj ou Ctrl.
