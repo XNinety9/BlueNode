@@ -1,11 +1,10 @@
 name: Desktop app
 
 # Builds the standalone desktop app (PyInstaller) and smoke-tests it on the target OS.
-# Manual (Actions → Desktop app → Run workflow), on version tags, and on the desktop branch.
+# Manual (Actions → Desktop app → Run workflow) and on version tags only: macOS minutes are costly.
 on:
   workflow_dispatch:
   push:
-    branches: [desktop]
     tags: ["v*"]
 
 jobs:
