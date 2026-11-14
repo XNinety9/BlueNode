@@ -43,7 +43,7 @@ jobs:
           --with pyinstaller --with pillow
           pyinstaller desktop/bluenode.spec --noconfirm
 
-      - name: Smoke test (server, Studio sandbox, clean shutdown)
+      - name: Smoke test (server, Studio sandbox, desktop nodes, clean shutdown)
         shell: bash
         run: |
           set -u
@@ -63,6 +63,8 @@ jobs:
           curl -sf -X POST http://127.0.0.1:1890/api/studio/nodes \
             -H 'content-type: application/json' -d '{"name":"probe_node","template":"basic"}' \
             | python3 -c "import json,sys; r=json.load(sys.stdin)['report']; print(r); assert r['ok'], r"
+          curl -sf http://127.0.0.1:1890/api/node-types \
+            | python3 -c "import json,sys; d={t['type'] for t in json.load(sys.stdin) if t['category']=='desktop'}; print(sorted(d)); assert d == {'desktop-hotkey','desktop-notify','desktop-clipboard','desktop-clipboard-watch'}, d"
           kill -TERM "$PID"
           for _ in $(seq 1 30); do kill -0 "$PID" 2>/dev/null || break; sleep 0.5; done
           cat "$RUNNER_TEMP/app.log"

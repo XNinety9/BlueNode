@@ -123,6 +123,15 @@ async def test_invalid_config_and_unknown_type_are_reported() -> None:
     await rt.stop()
 
 
+async def test_desktop_node_on_a_server_says_desktop_only() -> None:
+    rt = Runtime(REG)  # the server's registry: no desktop nodes
+    res = await rt.deploy(flow(nd("hk", "desktop-hotkey", [["dbg"]], shortcut="Ctrl+Alt+B"), nd("dbg", "debug")))
+    assert "desktop app only" in res.errors["hk"]
+    assert rt.statuses["hk"] == {"color": "grey", "text": "desktop app only"}
+    assert "dbg" not in res.errors
+    await rt.stop()
+
+
 async def test_function_syntax_error_sets_status() -> None:
     rt = Runtime(REG)
     res = await rt.deploy(flow(nd("fn", "function", code="def on_message(msg, send)\n  pass")))

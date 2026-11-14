@@ -30,6 +30,9 @@ desktop = [
     "pywebview>=6",
     # Linux: Qt WebEngine from pip wheels; Windows/macOS use the OS web view (pywebview pulls pyobjc on macOS)
     "pywebview[qt]>=6 ; sys_platform == 'linux'",
+    # desktop nodes: D-Bus (portals, notifications) on Linux, pynput (global hotkeys) elsewhere
+    "dbus-fast>=2.44 ; sys_platform == 'linux'",
+    "pynput>=1.8 ; sys_platform != 'linux'",
 ]
 
 [build-system]

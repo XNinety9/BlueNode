@@ -67,6 +67,23 @@ uv run bluenode-desktop --lan              # also serve the network (dashboard o
 A project can be open in one BlueNode at a time (`.bluenode.lock`). On Linux the window uses
 Qt WebEngine (pip wheels, nothing to install system-wide); on Windows and macOS, the OS web view.
 
+Closing the window keeps BlueNode running in the **system tray** (flows, shortcuts…): *Quit
+BlueNode* in the tray menu stops it (`--no-tray` to quit with the window). On Linux the app adds
+itself to the application launcher (`~/.local/share/applications/dev.bluenode.BlueNode.desktop`).
+
+The palette gets a **Desktop** category, in the desktop app only:
+
+| Node | What it does |
+| ---- | ------------ |
+| **Hotkey** | a global keyboard shortcut starts a flow (Linux: XDG GlobalShortcuts portal — KDE, GNOME 48+, Hyprland; macOS/Windows: pynput) |
+| **Notification** | desktop notification, with up to 3 buttons whose clicks come back into the flow |
+| **Clipboard** | write the payload to the clipboard, or read it |
+| **Clipboard watch** | a message each time text is copied |
+
+On Hyprland, bind the shortcut yourself (the node's status shows the name), e.g.
+`bind = CTRL ALT, B, global, dev.bluenode.BlueNode:ctrl-alt-b`. A flow using these nodes still
+loads on a server, where they show *desktop app only*.
+
 Standalone build (one folder, no Python needed on the target):
 
 ```bash

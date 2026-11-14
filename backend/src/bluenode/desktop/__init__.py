@@ -25,7 +25,7 @@ if TYPE_CHECKING:
 
 import uvicorn
 
-from .cli import DEFAULT_PORT, _default_ui_dir
+from ..cli import DEFAULT_PORT, _default_ui_dir
 
 log = logging.getLogger("bluenode.desktop")
 
@@ -62,7 +62,6 @@ def bind_socket(host: str, preferred: int, tries: int = PORT_TRIES) -> socket.so
             sock.close()
             continue
         sock.listen(128)
-        sock.set_inheritable(True)
         return sock
     raise OSError(f"no free port on {host}")
 
@@ -187,7 +186,7 @@ def main(argv: list[str] | None = None) -> int:
     if argv[:1] == [
         "--studio-worker"
     ]:  # frozen app: the Studio sandbox re-launches this binary
-        from .studio.worker import main as worker
+        from ..studio.worker import main as worker
 
         worker()
         return 0
@@ -217,6 +216,11 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument("--log-level", default="info")
     parser.add_argument("--debug", action="store_true", help="enable the web inspector")
+    parser.add_argument(
+        "--no-tray",
+        action="store_true",
+        help="no tray icon: closing the window quits (default: keep running in the tray)",
+    )
     args = parser.parse_args(argv)
 
     logging.basicConfig(
@@ -233,7 +237,12 @@ def main(argv: list[str] | None = None) -> int:
         )
         return 2
 
-    from .server import create_app
+    from ..registry import default_registry
+    from ..server import create_app
+    from .install import install_desktop_entry
+    from .nodes import NODES as DESKTOP_NODES
+    from .system import APP_ID, default_icon
+    from .tray import create_tray, qt_application
 
     project = (args.project or data_dir() / "project").expanduser().resolve()
     project.mkdir(parents=True, exist_ok=True)
@@ -254,33 +263,64 @@ def main(argv: list[str] | None = None) -> int:
         os.chdir(
             project
         )  # relative paths in nodes are relative to the project, as with `bluenode run`
+        install_desktop_entry(default_icon())
+        registry = default_registry()
+        registry.register_all(DESKTOP_NODES)
         sock = bind_socket("0.0.0.0" if args.lan else "127.0.0.1", args.port)
-        server = EmbeddedServer(create_app(project, ui.resolve()), sock)
+        server = EmbeddedServer(create_app(project, ui.resolve(), registry), sock)
         server.start()
         url = f"http://127.0.0.1:{server.port}/"
         log.info("project %s — %s", project, url)
 
         webview.settings["ALLOW_DOWNLOADS"] = True  # Studio "export plugin"
         webview.settings["OPEN_EXTERNAL_LINKS_IN_BROWSER"] = True
+        title = f"BlueNode — {project.name}"
         window = webview.create_window(
-            f"BlueNode — {project.name}",
+            title,
             url,
             width=1440,
             height=900,
             min_size=(900, 600),
             text_select=True,
         )
-        on_termination(window.destroy)
+        gui = gui_backend()
+        quitting = threading.Event()
+
+        def quit_app() -> None:
+            quitting.set()
+            window.destroy()
+
+        def show_window() -> None:
+            window.show()
+            window.restore()
+
+        tray = None
+        if not args.no_tray:
+            if gui == "qt":  # kept referenced: a QApplication without a Python reference is destroyed
+                qt_app = qt_application(APP_ID, "BlueNode")  # noqa: F841
+            tray = create_tray(gui, icon_path(), title, show_window, quit_app)
+
+        def closing() -> bool:
+            """With a tray icon, closing the window only hides it: flows keep running."""
+            if tray is None or quitting.is_set():
+                return True
+            threading.Thread(target=window.hide, daemon=True).start()
+            log.info("window hidden, BlueNode keeps running in the tray")
+            return False
+
+        window.events.closing += closing
+        on_termination(quit_app)
         storage = data_dir() / "webview"
         storage.mkdir(parents=True, exist_ok=True)
         webview.start(
-            gui=gui_backend(),
+            gui=gui,
             debug=args.debug,
             private_mode=False,
             storage_path=str(storage),
             icon=icon_path(),
         )
         log.info("window closed, stopping flows")
+        tray = None
         server.stop()
         log.info(
             "flows stopped"
@@ -306,10 +346,7 @@ def bundled_ui_dir() -> Path | None:
 
 
 def icon_path() -> str | None:
-    base = Path(getattr(sys, "_MEIPASS", Path(__file__).parent))
+    base = Path(getattr(sys, "_MEIPASS", Path(__file__).parents[1]))
     icon = base / "assets" / "icon.png"
     return str(icon) if icon.exists() else None
 
-
-if __name__ == "__main__":
-    raise SystemExit(main())

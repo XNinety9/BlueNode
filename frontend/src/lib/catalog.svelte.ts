@@ -32,10 +32,21 @@ import {
   Bell,
   FileInput,
   FileOutput,
+  Keyboard,
+  Clipboard,
+  ClipboardList,
 } from '@lucide/svelte';
 import { api } from './api';
 
-export type Category = 'common' | 'function' | 'logic' | 'network' | 'dashboard' | 'storage' | 'subflows';
+export type Category =
+  | 'common'
+  | 'function'
+  | 'logic'
+  | 'network'
+  | 'dashboard'
+  | 'storage'
+  | 'desktop'
+  | 'subflows';
 
 /** The subset of JSON Schema that Pydantic emits for our configs. */
 export interface JsonSchemaProp {
@@ -110,6 +121,9 @@ const icons: Record<string, Component> = {
   bell: Bell,
   'file-input': FileInput,
   'file-output': FileOutput,
+  keyboard: Keyboard,
+  clipboard: Clipboard,
+  'clipboard-list': ClipboardList,
 };
 
 export const categories: { id: Category; label: string }[] = [
@@ -119,6 +133,7 @@ export const categories: { id: Category; label: string }[] = [
   { id: 'network', label: 'Network' },
   { id: 'dashboard', label: 'Dashboard' },
   { id: 'storage', label: 'Storage' },
+  { id: 'desktop', label: 'Desktop' },
   { id: 'subflows', label: 'Subflows' },
 ];
 

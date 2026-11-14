@@ -20,11 +20,11 @@ hidden = [
     *collect_submodules("uvicorn"),
 ]
 if sys.platform == "darwin":
-    hidden += ["webview.platforms.cocoa"]
+    hidden += ["webview.platforms.cocoa", *collect_submodules("pynput")]  # pynput picks its backend at runtime
 elif sys.platform == "win32":
-    hidden += ["webview.platforms.edgechromium", "webview.platforms.winforms"]
+    hidden += ["webview.platforms.edgechromium", "webview.platforms.winforms", *collect_submodules("pynput")]
 else:
-    hidden += ["webview.platforms.qt"]
+    hidden += ["webview.platforms.qt", *collect_submodules("dbus_fast")]
 
 
 a = Analysis(
