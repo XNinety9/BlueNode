@@ -20,9 +20,15 @@ dependencies = [
 
 [project.scripts]
 bluenode = "bluenode.cli:main"
+bluenode-desktop = "bluenode.desktop:main"
 
 [project.entry-points."bluenode.nodes"]
 core = "bluenode.nodes"
+
+[project.optional-dependencies]
+desktop = [
+    "pywebview[qt]>=5",
+]
 
 [build-system]
 requires = ["uv_build>=0.13.8,<0.14.0"]

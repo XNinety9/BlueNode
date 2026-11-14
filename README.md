@@ -51,6 +51,29 @@ cd backend && uv run pytest        # runtime + every node (see backend/tests/REA
 cd frontend && npm run check       # type-check the UI
 ```
 
+## Desktop app (experimental)
+
+The same runtime and UI in a native window: no Docker, no browser. The server listens on
+localhost only (port 1890, or the next free one) and stops cleanly when the window closes.
+
+```bash
+cd frontend && npm run build && cd ..
+cd backend && uv sync --extra desktop
+uv run bluenode-desktop                    # per-user project (~/.local/share/bluenode/project on Linux)
+uv run bluenode-desktop ../examples/home   # or any project folder
+uv run bluenode-desktop --lan              # also serve the network (dashboard on a phone)
+```
+
+A project can be open in one BlueNode at a time (`.bluenode.lock`). On Linux the window uses
+Qt WebEngine (pip wheels, nothing to install system-wide); on Windows and macOS, the OS web view.
+
+Standalone build (one folder, no Python needed on the target):
+
+```bash
+uv run --project backend --extra desktop --with pyinstaller pyinstaller desktop/bluenode.spec
+dist/BlueNode/BlueNode
+```
+
 ## Subflows
 
 A subflow packages a group of nodes as one reusable node. Select nodes and press **Ctrl+Shift+G**
