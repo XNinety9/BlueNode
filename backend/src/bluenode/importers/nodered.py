@@ -181,9 +181,17 @@ def _is_number(value: Any) -> bool:
         return False
 
 
+_CONTROL = re.compile(r"[\x00-\x08\x0a-\x1f\x7f\x85\u2028\u2029]")
+
+
+def _one_line(text: Any) -> str:
+    """Imported text made safe for a Python comment: one line, no control characters (NUL…)."""
+    return _CONTROL.sub("\N{REPLACEMENT CHARACTER}", str(text))
+
+
 def _comment_block(title: str, text: str) -> str:
-    lines = [f"# {title}"]
-    lines += [f"#     {line}" if line else "#" for line in str(text).splitlines()]
+    lines = [f"# {_one_line(title)}"]
+    lines += [f"#     {_one_line(line)}" if line else "#" for line in str(text).splitlines()]
     return "\n".join(lines)
 
 
@@ -364,11 +372,12 @@ class Converter:
             in_id = self.nid(f"{sid}-in")
             for w in _dicts(port.get("wires")):
                 in_targets.append(str(w.get("id")))
+            if i:  # wires of extra inputs are merged into the single input port
+                self.report.add("warning", sf, "only one subflow input is supported: inputs merged")
+                continue
             port_nodes.append(
                 {"id": in_id, "type": "subflow-in", "x": _pos(port, 60)[0], "y": _pos(port)[1], "config": {}}
             )
-            if i:
-                self.report.add("warning", sf, "only one subflow input is supported")
         out_ids = []
         for i, port in enumerate(_dicts(sf.get("out"))):
             out_id = self.nid(f"{sid}-out{i + 1}")
@@ -397,12 +406,13 @@ class Converter:
             for t in self.resolve(in_targets, sid, sf):
                 edges.append({"source": in_id, "output": 0, "target": t})
         params = []
-        for e in _dicts(sf.get("env")):
+        names = self.param_names(sf)
+        for i, e in enumerate(_dicts(sf.get("env"))):
             ptype = {"str": "str", "num": "num", "bool": "bool"}.get(e.get("type"), "str")
             if e.get("type") not in ("str", "num", "bool"):
                 self.report.add("warning", sf, f"parameter {e.get('name')!r} of type {e.get('type')!r} imported as text")
             default = _param_value(e.get("value", ""), ptype)
-            name = _param_name(e.get("name"))
+            name = names[i]
             params.append({"name": name, "label": str(e.get("name") or ""), "type": ptype, "default": default})
         return {
             "id": self.nid(sid),
@@ -426,6 +436,12 @@ class Converter:
         if result is None:
             return None
         type_, config = result
+        if type_ == "function":
+            try:
+                compile(config["code"], "<import>", "exec")
+            except (SyntaxError, ValueError) as exc:  # defence in depth: never import broken Python
+                self.report.add("warning", m, f"generated code was invalid ({exc}): replaced by an empty placeholder")
+                config = {**config, "code": "def on_message(msg, send):\n    return None\n"}
         if m.get("name"):
             config = {"name": str(m["name"])[:200], **config}
         return {
@@ -441,7 +457,7 @@ class Converter:
         settings = {k: v for k, v in m.items() if k not in ("id", "z", "x", "y", "wires", "g")}
         code = "\n".join(
             [
-                f"# Imported from Node-RED: a “{m['type']}” node, which BlueNode has no equivalent for.",
+                f"# Imported from Node-RED: a “{_one_line(m['type'])}” node, which BlueNode has no equivalent for.",
                 "# Until it is rewritten, it drops every message.",
                 "#",
                 _comment_block("Original settings:", json.dumps(settings, indent=2, ensure_ascii=False)),
@@ -532,15 +548,28 @@ class Converter:
             self.report.add("warning", m, "group scope is not supported: watches all nodes")
         return {}
 
+    def param_names(self, sf: dict[str, Any]) -> list[str]:
+        """Parameter names of a Node-RED subflow, valid and unique once sanitized ("a b" and "a_b"…)."""
+        out: list[str] = []
+        for e in _dicts(sf.get("env")):
+            base = _param_name(e.get("name"))
+            name, n = base, 2
+            while name in out:
+                name, n = f"{base}_{n}", n + 1
+            out.append(name)
+        return out
+
     def _subflow_instance(self, m: dict[str, Any]) -> tuple[str, dict[str, Any]]:
         sid = m["type"][len("subflow:") :]
         definition = self.by_id.get(sid, {})
-        names = {str(e.get("name")): e for e in _dicts(definition.get("env"))}
+        env_defs = _dicts(definition.get("env"))
+        renamed = {str(e.get("name")): n for e, n in zip(env_defs, self.param_names(definition))}
+        names = {str(e.get("name")): e for e in env_defs}
         cfg: dict[str, Any] = {}
         for e in _dicts(m.get("env")):
-            if not e.get("name"):
-                continue
-            name = _param_name(e.get("name"))
+            if str(e.get("name")) not in renamed:
+                continue  # not a parameter of the subflow
+            name = renamed[str(e.get("name"))]
             ptype = (names.get(str(e.get("name"))) or e).get("type", "str")
             ptype = ptype if ptype in ("num", "bool") else "str"
             value: Any = _param_value(e.get("value", ""), ptype)
@@ -624,7 +653,7 @@ class Converter:
         for i, r in enumerate(rules):
             cond, more = self._condition(m, r)
             imports |= more
-            body.append(f"# rule {i + 1}: {r.get('t')} {r.get('v', '')!r}"[:100].replace("\n", " ").replace("\r", " "))
+            body.append(_one_line(f"# rule {i + 1}: {r.get('t')} {r.get('v', '')!r}"[:100]))
             body.append(f"if {cond}:" if r.get("t") != "else" else "if not matched:")
             body.append("    out[%d] = copy.deepcopy(msg) if matched else msg" % i)
             body.append("    matched = True")
@@ -701,7 +730,7 @@ class Converter:
                     return f"global_.set({p!r}, {expr})"
                 return f"_set(msg, {_prop(p)!r}, {expr})"
 
-            body.append(f"# {t} {pt}.{p}")
+            body.append(_one_line(f"# {t} {pt}.{p}"))
             if t == "set":
                 v, imp = _typed(r.get("to"), r.get("tot"), self.report, m)
                 imports |= imp

@@ -980,3 +980,50 @@ def test_api_import_renames_the_ids_the_editor_already_uses(tmp_path):
 def test_api_import_refuses_invalid_input_with_422(tmp_path, body):
     with TestClient(create_app(tmp_path)) as c:
         assert c.post("/api/import/node-red", json=body).status_code == 422
+
+
+@pytest.mark.parametrize("text", ["\x00", "a\rb", "x y", "\x1b[31m", "fin\x85"])
+def test_control_characters_never_break_generated_code(text) -> None:
+    """Regression (nightly fuzzing): a NUL in a JS function's code made the generated Python uncompilable."""
+    export = [
+        {"id": "t1", "type": "tab", "label": "T"},
+        {"id": "f", "type": "function", "z": "t1", "func": text, "initialize": text, "wires": [[]]},
+        {"id": "p", "type": f"odd{text}", "z": "t1", "wires": [[]]},
+        {"id": "s", "type": "switch", "z": "t1", "rules": [{"t": f"x{text}"}, {"t": "eq", "v": text, "vt": "str"}, {"t": "else"}], "wires": [[], [], []]},
+        {"id": "c", "type": "change", "z": "t1", "rules": [{"t": "set", "p": f"a{text}", "pt": "flow", "to": text, "tot": "str"}, {"t": "delete", "p": "b"}], "wires": [[]]},
+    ]
+    r = convert(export)
+    codes = [n["config"]["code"] for n in r["tabs"][0]["nodes"] if n["type"] == "function"]
+    assert len(codes) == 4
+    for code in codes:
+        compile(code, "converted", "exec")
+
+
+def test_parameter_names_stay_unique_once_sanitized() -> None:
+    """Regression (fuzzing): "a b" and "a_b" (or two empty names) both became "a_b": the import was refused."""
+    export = [
+        {"id": "t1", "type": "tab", "label": "T"},
+        {"id": "sf", "type": "subflow", "name": "S", "in": [], "out": [],
+         "env": [{"name": "a b", "type": "str", "value": "1"}, {"name": "a_b", "type": "str", "value": "2"}, {}, {}]},
+        {"id": "i", "type": "subflow:sf", "z": "t1", "env": [{"name": "a_b", "value": "x", "type": "str"}, {"name": "zz", "value": "?"}], "wires": []},
+    ]  # fmt: skip
+    r = convert(export)
+    ApiFlows.model_validate({"tabs": r["tabs"], "subflows": r["subflows"]})
+    names = [p["name"] for p in r["subflows"][0]["params"]]
+    assert names == ["a_b", "a_b_2", "param", "param_2"]
+    assert r["tabs"][0]["nodes"][0]["config"] == {"a_b_2": "x"}  # instance values follow the renaming
+
+
+def test_several_subflow_inputs_merge_into_one_port() -> None:
+    """Regression (fuzzing): two inputs created two port nodes with the same id: the import was refused."""
+    export = [
+        {"id": "sf", "type": "subflow", "name": "S", "out": [],
+         "in": [{"wires": [{"id": "a"}]}, {"wires": [{"id": "b"}]}]},
+        {"id": "a", "type": "debug", "z": "sf", "wires": []},
+        {"id": "b", "type": "debug", "z": "sf", "wires": []},
+    ]  # fmt: skip
+    r = convert(export)
+    ApiFlows.model_validate({"tabs": r["tabs"], "subflows": r["subflows"]})
+    sf = r["subflows"][0]
+    assert [n["type"] for n in sf["nodes"]].count("subflow-in") == 1
+    assert {e["target"] for e in sf["edges"]} == {"a", "b"}
