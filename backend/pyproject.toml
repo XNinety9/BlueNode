@@ -27,7 +27,9 @@ core = "bluenode.nodes"
 
 [project.optional-dependencies]
 desktop = [
-    "pywebview[qt]>=5",
+    "pywebview>=6",
+    # Linux: Qt WebEngine from pip wheels; Windows/macOS use the OS web view (pywebview pulls pyobjc on macOS)
+    "pywebview[qt]>=6 ; sys_platform == 'linux'",
 ]
 
 [build-system]

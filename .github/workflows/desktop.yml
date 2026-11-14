@@ -1,0 +1,85 @@
+name: Desktop app
+
+# Builds the standalone desktop app (PyInstaller) and smoke-tests it on the target OS.
+# Manual (Actions → Desktop app → Run workflow), on version tags, and on the desktop branch.
+on:
+  workflow_dispatch:
+  push:
+    branches: [desktop]
+    tags: ["v*"]
+
+jobs:
+  build:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: macOS Intel
+            os: macos-15-intel
+            artifact: BlueNode-macos-x86_64
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Build the UI
+        working-directory: frontend
+        run: npm ci --no-audit --no-fund && npm run build
+
+      - uses: astral-sh/setup-uv@v6
+        with:
+          version: "0.13.8"
+          enable-cache: true
+          cache-dependency-glob: backend/uv.lock
+
+      - name: Build the app
+        run: >
+          uv run --project backend --frozen --no-dev --extra desktop
+          --with pyinstaller --with pillow
+          pyinstaller desktop/bluenode.spec --noconfirm
+
+      - name: Smoke test (server, Studio sandbox, clean shutdown)
+        shell: bash
+        run: |
+          set -u
+          BIN=dist/BlueNode/BlueNode
+          [ -d dist/BlueNode.app ] && BIN=dist/BlueNode.app/Contents/MacOS/BlueNode
+          PROJECT="$RUNNER_TEMP/project"
+          cp -r examples/home "$PROJECT"
+          "$BIN" "$PROJECT" > "$RUNNER_TEMP/app.log" 2>&1 &
+          PID=$!
+          ok=""
+          for _ in $(seq 1 60); do
+            if curl -sf http://127.0.0.1:1890/api/info; then ok=1; break; fi
+            sleep 1
+          done
+          echo
+          if [ -z "$ok" ]; then cat "$RUNNER_TEMP/app.log"; exit 1; fi
+          curl -sf -X POST http://127.0.0.1:1890/api/studio/nodes \
+            -H 'content-type: application/json' -d '{"name":"probe_node","template":"basic"}' \
+            | python3 -c "import json,sys; r=json.load(sys.stdin)['report']; print(r); assert r['ok'], r"
+          kill -TERM "$PID"
+          for _ in $(seq 1 30); do kill -0 "$PID" 2>/dev/null || break; sleep 0.5; done
+          cat "$RUNNER_TEMP/app.log"
+          grep -q "flows stopped" "$RUNNER_TEMP/app.log"
+
+      - name: Package
+        shell: bash
+        run: |
+          if [ -d dist/BlueNode.app ]; then
+            ditto -c -k --sequesterRsrc --keepParent dist/BlueNode.app "${{ matrix.artifact }}.zip"
+          else
+            (cd dist && zip -qr "../${{ matrix.artifact }}.zip" BlueNode)
+          fi
+          ls -lh "${{ matrix.artifact }}.zip"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.artifact }}
+          path: ${{ matrix.artifact }}.zip
+          retention-days: 14

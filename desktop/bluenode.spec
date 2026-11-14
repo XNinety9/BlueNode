@@ -2,8 +2,10 @@
 # Build (from the repo root, UI built first):
 #   cd frontend && npm run build && cd ..
 #   uv run --project backend --extra desktop --with pyinstaller pyinstaller desktop/bluenode.spec
-# Output: dist/BlueNode/ (one folder; start dist/BlueNode/BlueNode)
+#   (macOS: add `--with pillow` so the PNG icon can be converted)
+# Output: dist/BlueNode/ (one folder; start dist/BlueNode/BlueNode), plus dist/BlueNode.app on macOS
 
+import sys
 from pathlib import Path
 
 from PyInstaller.utils.hooks import collect_submodules
@@ -16,8 +18,14 @@ if not (UI / "index.html").exists():
 hidden = [
     *collect_submodules("bluenode"),  # nodes, studio worker, importers: imported dynamically
     *collect_submodules("uvicorn"),
-    *collect_submodules("webview.platforms"),
 ]
+if sys.platform == "darwin":
+    hidden += ["webview.platforms.cocoa"]
+elif sys.platform == "win32":
+    hidden += ["webview.platforms.edgechromium", "webview.platforms.winforms"]
+else:
+    hidden += ["webview.platforms.qt"]
+
 
 a = Analysis(
     [str(ROOT / "desktop" / "launcher.py")],
@@ -27,7 +35,8 @@ a = Analysis(
         (str(ROOT / "backend" / "src" / "bluenode" / "assets"), "assets"),
     ],
     hiddenimports=hidden,
-    excludes=["tkinter", "pytest", "hypothesis", "gi", "PyQt6.QtQuick", "PyQt6.QtQml", "PyQt6.QtDesigner"],
+    excludes=["tkinter", "pytest", "hypothesis", "gi", "PyQt6.QtQuick", "PyQt6.QtQml", "PyQt6.QtDesigner"]
+    + (["PyQt6", "qtpy"] if sys.platform != "linux" else []),
 )
 
 
@@ -57,3 +66,20 @@ exe = EXE(
     icon=str(ROOT / "backend" / "src" / "bluenode" / "assets" / "icon.png"),
 )
 coll = COLLECT(exe, a.binaries, a.datas, name="BlueNode")
+
+if sys.platform == "darwin":
+    from bluenode import __version__
+
+    app = BUNDLE(
+        coll,
+        name="BlueNode.app",
+        icon=str(ROOT / "backend" / "src" / "bluenode" / "assets" / "icon.png"),
+        bundle_identifier="dev.bluenode.desktop",
+        version=__version__,
+        info_plist={
+            "CFBundleDisplayName": "BlueNode",
+            "NSHighResolutionCapable": True,
+            "LSMinimumSystemVersion": "11.0",
+            "NSRequiresAquaSystemAppearance": False,  # follow the system dark mode
+        },
+    )
