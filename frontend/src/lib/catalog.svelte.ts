@@ -58,6 +58,7 @@ export type Category =
   | 'dashboard'
   | 'storage'
   | 'desktop'
+  | 'servers'
   | 'subflows';
 
 /** The subset of JSON Schema that Pydantic emits for our configs. */
@@ -71,7 +72,7 @@ export interface JsonSchemaProp {
   minimum?: number;
   maximum?: number;
   exclusiveMinimum?: number;
-  format?: 'code' | 'password' | 'textarea' | 'color' | 'dashboard-page' | 'flow-tab' | 'node-list';
+  format?: 'code' | 'password' | 'textarea' | 'color' | 'dashboard-page' | 'flow-tab' | 'server-ref' | 'node-list';
   /** Show the field only when other fields have these values (a list = any of them). */
   'x-show-if'?: Record<string, unknown>;
   items?: { type?: string };
@@ -92,6 +93,10 @@ export interface NodeType {
   outputs: number;
   outputLabels?: string[] | null;
   widget?: string | null;
+  /** service ports: slot -> kind of server it takes (e.g. {broker: 'mqtt'}) */
+  uses?: Record<string, string> | null;
+  /** for a server node: the kind of service it provides ('*' for a shortcut) */
+  provides?: string | null;
   description: string;
   config: JsonSchema;
   source?: 'builtin' | 'plugin' | 'project' | 'subflow';
@@ -158,6 +163,7 @@ export const categories: { id: Category; label: string }[] = [
   { id: 'dashboard', label: 'Dashboard' },
   { id: 'storage', label: 'Storage' },
   { id: 'desktop', label: 'Desktop' },
+  { id: 'servers', label: 'Servers' },
   { id: 'subflows', label: 'Subflows' },
 ];
 

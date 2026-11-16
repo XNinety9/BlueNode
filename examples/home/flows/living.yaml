@@ -33,8 +33,9 @@ nodes:
   config:
     name: Living temp
     topic: home/living/temperature
-    broker: ${MQTT_BROKER:-localhost:1883}
   wires: [[t-fn]]
+  uses:
+    broker: broker
 - id: t-fn
   type: function
   x: 510
@@ -58,8 +59,9 @@ nodes:
   config:
     name: AC on
     topic: home/ac/set
-    broker: ${MQTT_BROKER:-localhost:1883}
   wires: []
+  uses:
+    broker: broker
 - id: dbg
   type: debug
   x: 1040
@@ -137,8 +139,9 @@ nodes:
   config:
     name: Light power
     topic: home/living/light/set
-    broker: ${MQTT_BROKER:-localhost:1883}
   wires: []
+  uses:
+    broker: broker
 - id: b-out
   type: mqtt-out
   x: 510
@@ -146,8 +149,9 @@ nodes:
   config:
     name: Light level
     topic: home/living/light/level
-    broker: ${MQTT_BROKER:-localhost:1883}
   wires: []
+  uses:
+    broker: broker
 - id: st
   type: ui-text
   x: 780
@@ -156,4 +160,12 @@ nodes:
     name: Light state
     group: Living room
     label: Light state
+  wires: []
+- id: broker
+  type: mqtt-broker
+  x: 578
+  y: -190
+  config:
+    name: MQTT broker
+    address: ${MQTT_BROKER:-localhost:1883}
   wires: []

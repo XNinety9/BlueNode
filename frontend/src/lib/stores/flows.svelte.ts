@@ -4,7 +4,18 @@ import { defaultConfig, typeOf, setLocalTypes, resolveIcon, type NodeType, type 
 import { Boxes } from '@lucide/svelte';
 import type { Component } from 'svelte';
 import { dashboard } from './dashboard.svelte';
-import { edgeId, type ApiParam, type ApiSubflow, type ApiTab, type BNEdge, type BNNode } from '../types';
+import {
+  edgeId,
+  edgeFromApi,
+  edgeToApi,
+  isServiceEdge,
+  type ApiEdge,
+  type ApiParam,
+  type ApiSubflow,
+  type ApiTab,
+  type BNEdge,
+  type BNNode,
+} from '../types';
 
 export const SUBFLOW_IN = 'subflow-in';
 export const SUBFLOW_OUT = 'subflow-out';
@@ -99,7 +110,7 @@ const HISTORY_LIMIT = 100;
 export interface ClipboardData {
   bluenode: 1;
   nodes: { id: string; type: string; x: number; y: number; config: Record<string, unknown> }[];
-  edges: { source: string; output: number; target: string }[];
+  edges: ApiEdge[];
 }
 
 const clean = (nodes: BNNode[]): BNNode[] =>
@@ -124,14 +135,7 @@ function fromApi(t: ApiTab, kind: 'flow' | 'subflow' = 'flow'): FlowTab {
     // fill in fields added to the node type since the flow was saved
     data: { type: n.type, config: { ...defaultConfig(typeOf(n.type)), ...n.config } },
   }));
-  const edges: BNEdge[] = t.edges.map((e) => ({
-    id: edgeId(e.source, e.output, e.target),
-    source: e.source,
-    target: e.target,
-    sourceHandle: `out-${e.output}`,
-    targetHandle: 'in',
-    type: 'pulse',
-  }));
+  const edges: BNEdge[] = t.edges.map(edgeFromApi);
   const tab = new FlowTab(t.id, t.label, nodes, edges, kind);
   if (kind === 'subflow') {
     const sf = t as ApiSubflow;
@@ -162,11 +166,7 @@ function toApi(tab: FlowTab): ApiTab {
       y: Math.round(n.position.y),
       config: n.data.config,
     })),
-    edges: tab.edges.map((e) => ({
-      source: e.source,
-      output: Number(String(e.sourceHandle ?? 'out-0').replace('out-', '')) || 0,
-      target: e.target,
-    })),
+    edges: tab.edges.map(edgeToApi),
   };
 }
 
@@ -379,8 +379,9 @@ class FlowStore {
     this.checkpoint();
     const ids = new Set(picked.map((n) => n.id));
     const inner = tab.edges.filter((e) => ids.has(e.source) && ids.has(e.target));
-    const incoming = tab.edges.filter((e) => !ids.has(e.source) && ids.has(e.target));
-    const outgoing = tab.edges.filter((e) => ids.has(e.source) && !ids.has(e.target));
+    // service wires don't become subflow ports: one crossing the selection is dropped
+    const incoming = tab.edges.filter((e) => !isServiceEdge(e) && !ids.has(e.source) && ids.has(e.target));
+    const outgoing = tab.edges.filter((e) => !isServiceEdge(e) && ids.has(e.source) && !ids.has(e.target));
 
     const minX = Math.min(...picked.map((n) => n.position.x));
     const maxX = Math.max(...picked.map((n) => n.position.x));
@@ -527,13 +528,7 @@ class FlowStore {
         y: n.position.y,
         config: structuredClone($state.snapshot(n.data.config)) as Record<string, unknown>,
       })),
-      edges: this.active.edges
-        .filter((e) => ids.has(e.source) && ids.has(e.target))
-        .map((e) => ({
-          source: e.source,
-          output: Number(String(e.sourceHandle ?? 'out-0').replace('out-', '')) || 0,
-          target: e.target,
-        })),
+      edges: this.active.edges.filter((e) => ids.has(e.source) && ids.has(e.target)).map(edgeToApi),
     };
   }
 
@@ -573,18 +568,7 @@ class FlowStore {
     }
     const edges: BNEdge[] = data.edges
       .filter((e) => ids.has(e.source) && ids.has(e.target))
-      .map((e) => {
-        const source = ids.get(e.source)!;
-        const target = ids.get(e.target)!;
-        return {
-          id: edgeId(source, e.output, target),
-          source,
-          target,
-          sourceHandle: `out-${e.output}`,
-          targetHandle: 'in',
-          type: 'pulse',
-        };
-      });
+      .map((e) => edgeFromApi({ ...e, source: ids.get(e.source)!, target: ids.get(e.target)! }));
     this.active.nodes = [...this.active.nodes.map((n) => ({ ...n, selected: false })), ...pasted];
     this.active.edges = [...this.active.edges, ...edges];
     for (const n of pasted) this.changed.add(n.id);

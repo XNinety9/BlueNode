@@ -4,13 +4,19 @@
   import { typeOf, outputCount } from '../catalog.svelte';
   import { flows } from '../stores/flows.svelte';
   import { live } from '../stores/live.svelte';
-  import type { BNNode } from '../types';
+  import { serviceIn, SERVICE_OUT, type BNNode } from '../types';
 
   let { id, data, selected }: NodeProps<BNNode> = $props();
 
   const t = $derived(typeOf(data.type));
   const outs = $derived(outputCount(t, data.config));
-  const name = $derived(String(data.config.name || t.label));
+  // a shortcut shows its server's current name and kind
+  const refTarget = $derived(data.type === 'server-ref' ? flows.findNode(String(data.config.server ?? '')) : undefined);
+  const name = $derived(
+    data.type === 'server-ref'
+      ? String(refTarget?.data.config.name || (refTarget ? typeOf(refTarget.data.type).label : 'Server deleted'))
+      : String(data.config.name || t.label),
+  );
   const sub = $derived(flows.subflowOfType(data.type));
   // an instance shows its own status, else the first status of a node inside it (an error…)
   const status = $derived.by(() => {
@@ -41,6 +47,15 @@
     }
   });
 
+  // service ports: the servers this node uses (top edge), the service a server provides (bottom edge)
+  const slots = $derived(Object.entries(t.uses ?? {}));
+  const wiredSlots = $derived(
+    new Set(flows.allEdges.filter((e) => e.target === id && e.type === 'service').map((e) => e.targetHandle)),
+  );
+  function svcLeft(i: number, count: number) {
+    return `${((i + 1) / (count + 1)) * 100}%`;
+  }
+
   function outTop(i: number, count: number) {
     return `${((i + 1) / (count + 1)) * 100}%`;
   }
@@ -69,7 +84,9 @@
     <div class="icon"><t.icon size={16} strokeWidth={2.1} /></div>
     <div class="text">
       <div class="name">{name}</div>
-      {#if data.config.name}<div class="kind">{t.label}</div>{/if}
+      {#if data.type === 'server-ref'}
+        <div class="kind">↪ {refTarget ? `${typeOf(refTarget.data.type).label} shortcut` : 'shortcut'}</div>
+      {:else if data.config.name}<div class="kind">{t.label}</div>{/if}
       {#if portNo !== null}<div class="kind">port {portNo}</div>{/if}
     </div>
     {#if t.widget}
@@ -92,6 +109,29 @@
         <span class="out-label" style="top: {outTop(i, outs)}">{t.outputLabels[i]}</span>
       {/if}
     {/each}
+
+    {#each slots as [slot, kind], i (slot)}
+      <Handle
+        type="target"
+        position={Position.Top}
+        id={serviceIn(slot)}
+        class="svc"
+        style="left: {svcLeft(i, slots.length)}"
+        title="{slot}: wire a {kind} server here"
+      />
+      <span class="svc-label" class:missing={!wiredSlots.has(serviceIn(slot))} style="left: {svcLeft(i, slots.length)}">
+        {slot}
+      </span>
+    {/each}
+    {#if t.provides}
+      <Handle
+        type="source"
+        position={Position.Bottom}
+        id={SERVICE_OUT}
+        class="svc"
+        title="Wire to the nodes that use this server"
+      />
+    {/if}
 
     {#if status}
       <div class="status">
@@ -294,5 +334,33 @@
   }
   .node :global(.svelte-flow__handle-right) {
     right: -6px;
+  }
+  /* service ports: diamonds in the servers' color */
+  .node :global(.svelte-flow__handle.svc) {
+    width: 10px;
+    height: 10px;
+    border-radius: 2px;
+    rotate: 45deg;
+    background: var(--cat-servers);
+  }
+  .node :global(.svelte-flow__handle-top.svc) {
+    top: -6px;
+  }
+  .node :global(.svelte-flow__handle-bottom.svc) {
+    bottom: -6px;
+  }
+  .svc-label {
+    position: absolute;
+    top: -21px;
+    translate: -50% 0;
+    font-size: 9.5px;
+    line-height: 1;
+    letter-spacing: 0.02em;
+    color: var(--cat-servers);
+    pointer-events: none;
+    white-space: nowrap;
+  }
+  .svc-label.missing {
+    color: var(--danger, #ef4444);
   }
 </style>

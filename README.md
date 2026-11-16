@@ -103,6 +103,24 @@ uv run --project backend --extra desktop --with pyinstaller pyinstaller desktop/
 dist/BlueNode/BlueNode
 ```
 
+## Server nodes
+
+A connection shared by several nodes — an MQTT broker today — is a node of its own, in the
+**Servers** category. It has no message ports, only a service port (a diamond, at the bottom);
+nodes that need it (MQTT in, MQTT out) have a service port at the top, named after what they need
+(`broker`). A dashed wire between the two says, on the canvas, which node uses which server; the
+editor only lets you wire a server of the right kind, and one per port.
+
+- One connection per server node, shared by every node wired to it; its status (connected,
+  connecting…) shows under it. Changing it restarts it and the nodes using it, nothing else.
+- Service wires stay within a tab: to use a server of another tab, drop its **shortcut** from the
+  palette (Servers › the server's name) and wire the shortcut.
+- Passwords are not written in the flow files: they go to `secrets.yaml` in the project folder
+  (mode 600, added to the project's `.gitignore`). `${VAR}` reads them from the environment instead.
+- Flows written before server nodes existed (MQTT nodes with a `broker` setting) are migrated when
+  the project loads: one broker node per address, shortcuts in the other tabs, wires added.
+  The Node-RED import does the same with Node-RED's `mqtt-broker` configuration nodes.
+
 ## Dashboard
 
 Dashboard nodes (Button, Switch, Slider, Text, Gauge, Chart…) each own a widget; place them on a page

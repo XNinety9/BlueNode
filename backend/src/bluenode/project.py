@@ -9,11 +9,13 @@
         living.yaml          one file per flow tab
         living/
           t-fn.py            code fields (e.g. Function nodes) as real .py files
+      secrets.yaml           passwords of server nodes, kept out of the flows (git-ignored)
 """
 
 from __future__ import annotations
 
 import logging
+import os
 import re
 from pathlib import Path
 from typing import Any
@@ -27,6 +29,8 @@ from .subflows import SubflowDef, SubflowParam
 log = logging.getLogger("bluenode.project")
 
 FILE_REF = "$file"
+SECRETS_FILE = "secrets.yaml"
+_PURE_ENV_REF = re.compile(r"^\$\{[A-Za-z_][A-Za-z0-9_]*(:-[^}]*)?\}$")  # "${VAR}": not a secret itself
 ID_PATTERN = r"^[A-Za-z0-9][A-Za-z0-9_-]*$"  # ids become file names: no dots, no slashes
 _ID_RE = re.compile(ID_PATTERN)
 
@@ -69,6 +73,8 @@ class Project:
         self.registry = registry
         self.flows_dir = root / "flows"
         self.subflows_dir = root / "subflows"
+        self._pending_secrets: dict[str, dict[str, str]] | None = None  # collected while saving
+        self._dumped: set[str] = set()  # nodes written by the current save
 
     # ------------------------------------------------------------------ flows
 
@@ -93,14 +99,19 @@ class Project:
         return flow
 
     def _load_nodes(self, data: dict[str, Any], graph_id: str, base: Path) -> list[NodeDef]:
+        secrets = self.load_secrets()
         return [
             NodeDef(
                 id=str(n["id"]),
                 type=str(n["type"]),
                 flow_id=graph_id,
-                config={k: self._resolve(v, base) for k, v in (n.get("config") or {}).items()},
+                config={
+                    **{k: self._resolve(v, base) for k, v in (n.get("config") or {}).items()},
+                    **secrets.get(str(n["id"]), {}),
+                },
                 position=(float(n.get("x", 0)), float(n.get("y", 0))),
                 wires=[[str(t) for t in out] for out in (n.get("wires") or [])],
+                uses={str(k): str(v) for k, v in (n.get("uses") or {}).items()},
             )
             for n in data.get("nodes") or []
         ]
@@ -113,18 +124,28 @@ class Project:
         return value
 
     def save_flows(self, flows: list[FlowDef], subflows: list[SubflowDef] | None = None) -> None:
-        keep: set[Path] = set()
-        self.flows_dir.mkdir(parents=True, exist_ok=True)
-        for flow in flows:
-            safe_id(flow.id)
-            nodes = self._dump_nodes(flow.id, flow.nodes, self.flows_dir, keep)
-            path = self.flows_dir / f"{flow.id}.yaml"
-            path.write_text(_dump({"id": flow.id, "label": flow.label, "nodes": nodes}))
-            keep.add(path)
-        self._prune(self.flows_dir, keep)
-
-        if subflows is not None:
-            self.save_subflows(subflows)
+        outer = self._pending_secrets is None
+        if outer:
+            self._pending_secrets = {}
+        try:
+            keep: set[Path] = set()
+            self.flows_dir.mkdir(parents=True, exist_ok=True)
+            for flow in flows:
+                safe_id(flow.id)
+                nodes = self._dump_nodes(flow.id, flow.nodes, self.flows_dir, keep)
+                path = self.flows_dir / f"{flow.id}.yaml"
+                path.write_text(_dump({"id": flow.id, "label": flow.label, "nodes": nodes}))
+                keep.add(path)
+            self._prune(self.flows_dir, keep)
+            if subflows is not None:
+                self.save_subflows(subflows)
+        except BaseException:
+            if outer:
+                self._pending_secrets = None  # nothing written: secrets.yaml stays as it was
+            raise
+        if outer:
+            graphs = [*flows, *(subflows if subflows is not None else self._saved_subflows())]
+            self._commit_secrets({n.id for g in graphs for n in g.nodes})
 
         settings = self._settings()
         settings["flows"] = [f.id for f in flows]
@@ -134,9 +155,14 @@ class Project:
         nodes = []
         for n in defs:
             safe_id(n.id)
+            self._dumped.add(n.id)
             config = {}
             defaults = self._defaults(n.type)
             for key, value in n.config.items():
+                if self._is_secret(n.type, key) and isinstance(value, str) and value and not _PURE_ENV_REF.match(value):
+                    if self._pending_secrets is not None:
+                        self._pending_secrets.setdefault(n.id, {})[key] = value
+                    continue  # passwords live in secrets.yaml, not in files shared through git
                 if key in defaults and defaults[key] == value and not self._is_code(n.type, key):
                     continue  # keep files small: defaults are implied
                 if self._is_code(n.type, key) and isinstance(value, str):
@@ -149,16 +175,17 @@ class Project:
                     config[key] = {FILE_REF: rel}
                 else:
                     config[key] = value
-            nodes.append(
-                {
-                    "id": n.id,
-                    "type": n.type,
-                    "x": round(n.position[0]),
-                    "y": round(n.position[1]),
-                    "config": config,
-                    "wires": _Inline(n.wires),
-                }
-            )
+            entry: dict[str, Any] = {
+                "id": n.id,
+                "type": n.type,
+                "x": round(n.position[0]),
+                "y": round(n.position[1]),
+                "config": config,
+                "wires": _Inline(n.wires),
+            }
+            if n.uses:
+                entry["uses"] = dict(n.uses)  # service wires: slot -> server node
+            nodes.append(entry)
         return nodes
 
     @staticmethod
@@ -201,6 +228,17 @@ class Project:
         return out
 
     def save_subflows(self, subflows: list[SubflowDef]) -> None:
+        outer = self._pending_secrets is None
+        if outer:
+            self._pending_secrets = {}
+        try:
+            self._save_subflows(subflows)
+        finally:
+            if outer:
+                graphs = [*subflows, *self._saved_flows()]
+                self._commit_secrets({n.id for g in graphs for n in g.nodes})
+
+    def _save_subflows(self, subflows: list[SubflowDef]) -> None:
         keep: set[Path] = set()
         if subflows:
             self.subflows_dir.mkdir(parents=True, exist_ok=True)
@@ -223,6 +261,67 @@ class Project:
         if cls is None:
             return {}
         return {k: f.default for k, f in cls.Config.model_fields.items() if not f.is_required()}
+
+    def _is_secret(self, type_: str, key: str) -> bool:
+        cls = self.registry.get(type_)
+        if cls is None:
+            return False
+        prop = cls.Config.model_json_schema().get("properties", {}).get(key, {})
+        return prop.get("format") == "password"
+
+    # --------------------------------------------------------------- secrets
+
+    def load_secrets(self) -> dict[str, dict[str, str]]:
+        f = self.root / SECRETS_FILE
+        try:
+            data = (yaml.safe_load(f.read_text()) or {}) if f.exists() else {}
+        except (OSError, yaml.YAMLError) as e:
+            log.warning("cannot read %s: %s", f, e)
+            return {}
+        if not isinstance(data, dict):
+            return {}
+        return {str(k): {str(a): str(b) for a, b in v.items()} for k, v in data.items() if isinstance(v, dict)}
+
+    def _saved_flows(self) -> list[FlowDef]:
+        """The flows as on disk (their secrets are kept when only the subflows are saved)."""
+        try:
+            return self.load_flows()
+        except Exception:  # noqa: BLE001 - unreadable: then nothing of theirs is known
+            return []
+
+    def _saved_subflows(self) -> list[SubflowDef]:
+        try:
+            return self.load_subflows()
+        except Exception:  # noqa: BLE001
+            return []
+
+    def _commit_secrets(self, existing_ids: set[str]) -> None:
+        """Write the secrets collected while saving, plus those of nodes saved elsewhere that still exist.
+
+        `existing_ids`: every node of the project after this save. The secrets of other nodes
+        (deleted) are dropped.
+        """
+        pending, self._pending_secrets = self._pending_secrets or {}, None
+        current = self.load_secrets()
+        dumped, self._dumped = self._dumped, set()
+        # nodes just saved: their secrets are what was collected; others keep theirs if they still exist
+        merged = {k: v for k, v in current.items() if k in existing_ids and k not in dumped} | pending
+        f = self.root / SECRETS_FILE
+        if not merged:
+            if f.exists():
+                f.unlink()
+            return
+        if merged == current and f.exists():
+            return
+        f.write_text("# Passwords of server nodes, kept out of the flow files. Do not share or commit.\n" + _dump(merged))
+        os.chmod(f, 0o600)
+        self._ignore_in_git(SECRETS_FILE)
+
+    def _ignore_in_git(self, name: str) -> None:
+        gitignore = self.root / ".gitignore"
+        lines = gitignore.read_text().splitlines() if gitignore.exists() else []
+        if name not in (line.strip() for line in lines):
+            gitignore.write_text("\n".join([*lines, name]) + "\n")
 
     def _is_code(self, type_: str, key: str) -> bool:
         cls = self.registry.get(type_)

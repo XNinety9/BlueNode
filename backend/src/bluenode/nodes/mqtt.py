@@ -1,4 +1,4 @@
-"""MQTT in/out, sharing one auto-reconnecting connection per broker."""
+"""MQTT: the broker server node (one auto-reconnecting connection) and the in/out nodes wired to it."""
 
 from __future__ import annotations
 
@@ -13,7 +13,7 @@ import aiomqtt
 from pydantic import Field, field_validator
 
 from ..jsonutil import dumps
-from ..node import Msg, Node, SendFn
+from ..node import Msg, Node, SendFn, Server
 
 log = logging.getLogger("bluenode.mqtt")
 
@@ -23,10 +23,6 @@ BROKERS = ["mosquitto.local:1883", "localhost:1883", "hivemq.cloud:8883"]
 
 Listener = Callable[[aiomqtt.Message], None]
 StatusFn = Callable[[bool, str], None]
-
-
-def broker_field() -> Any:
-    return Field(default="localhost:1883", title="Broker", json_schema_extra={"examples": BROKERS})
 
 
 def check_broker(value: str) -> str:
@@ -41,17 +37,31 @@ def check_broker(value: str) -> str:
 
 
 class BrokerConnection:
-    """One connection to a broker, shared by every MQTT node using it."""
+    """One connection to a broker, shared by every MQTT node wired to its broker node."""
 
-    def __init__(self, address: str) -> None:
+    def __init__(
+        self,
+        address: str,
+        client_id: str = "",
+        username: str = "",
+        password: str = "",
+        tls: bool = False,
+        keepalive: int = 60,
+    ) -> None:
         host, _, port = address.partition(":")
         self.address = address
         self.host = host or "localhost"
         self.port = int(port or 1883)
+        self.client_options: dict[str, Any] = {
+            "identifier": client_id or None,
+            "username": username or None,
+            "password": password or None,
+            "tls_params": aiomqtt.TLSParameters() if tls else None,
+            "keepalive": keepalive,
+        }
         self.client: aiomqtt.Client | None = None
         self.subs: dict[Listener, tuple[str, int]] = {}
         self.status_listeners: set[StatusFn] = set()
-        self.users = 0
         self.connected = False
         self.backlog: deque[tuple[str, Any, int, bool]] = deque(maxlen=BACKLOG)
         self._task: asyncio.Task[None] | None = None
@@ -75,7 +85,7 @@ class BrokerConnection:
         while True:
             try:
                 self._set_status(False, "connecting…")
-                async with aiomqtt.Client(self.host, self.port, timeout=10) as client:
+                async with aiomqtt.Client(self.host, self.port, timeout=10, **self.client_options) as client:
                     try:
                         done: set[tuple[str, int]] = set()
                         for sub in set(self.subs.values()):
@@ -130,59 +140,102 @@ class BrokerConnection:
         return True
 
 
-class BrokerPool:
-    def __init__(self) -> None:
-        self.conns: dict[str, BrokerConnection] = {}
+class MqttBroker(Server):
+    """An MQTT broker: one connection, shared by every MQTT node wired to it.
 
-    def acquire(self, address: str) -> BrokerConnection:
-        conn = self.conns.get(address)
-        if conn is None:
-            conn = self.conns[address] = BrokerConnection(address)
-            conn.start()
-        conn.users += 1
-        return conn
+    Wire its service port to the **broker** port of MQTT in and MQTT out nodes. To use it from another
+    flow tab, add a shortcut to it there (palette › **Servers**).
 
-    async def release(self, conn: BrokerConnection) -> None:
-        conn.users -= 1
-        if conn.users <= 0:
-            self.conns.pop(conn.address, None)
-            await conn.close()
+    ### Configuration
+    - **Address** — the broker as `host:port`; the port is optional (1883, or 8883 with TLS usually).
+      Default `localhost:1883`. `${VAR}` reads an environment variable, e.g. `${MQTT_BROKER:-localhost:1883}`.
+    - **Client ID** — the client identifier given to the broker. Empty (default): a random one.
+    - **Username** — for brokers that require a login. Empty by default.
+    - **Password** — kept out of the flow files, in the project's `secrets.yaml` (not shared through git).
+      `${VAR}` reads it from an environment variable instead.
+    - **TLS** — encrypted connection (`mqtts`), checked against the system's certificates. Off by default.
+    - **Keepalive** — seconds between keepalive pings (5 to 3600). Default `60`.
+
+    ### Details
+    - Status under the node: yellow `connecting…`, green `connected`, red `disconnected` while waiting
+      to reconnect (every 5 seconds).
+    - While disconnected, the messages of MQTT out nodes are kept (the last 100) and sent in order
+      when the connection is back.
+    - Changing the broker restarts the MQTT nodes wired to it.
+    """
+
+    type = "mqtt-broker"
+    label = "MQTT broker"
+    icon = "server"
+    provides = "mqtt"
+
+    class Config(Node.Config):
+        address: str = Field(default="localhost:1883", title="Address", json_schema_extra={"examples": BROKERS})
+        client_id: str = Field(default="", title="Client ID", max_length=200)
+        username: str = Field(default="", title="Username", max_length=200)
+        password: str = Field(default="", title="Password", max_length=1000, json_schema_extra={"format": "password"})
+        tls: bool = Field(default=False, title="TLS")
+        keepalive: int = Field(default=60, ge=5, le=3600, title="Keepalive")
+
+        _address = field_validator("address")(check_broker)
+
+    connection: BrokerConnection | None = None
+
+    async def on_start(self) -> None:
+        c = self.config
+        self.connection = BrokerConnection(c.address, c.client_id, c.username, c.password, c.tls, c.keepalive)
+        self.connection.status_listeners.add(self._on_status)
+        self.connection.start()
+
+    def _on_status(self, connected: bool, text: str) -> None:
+        self.status("green" if connected else ("yellow" if "connecting" in text else "red"), text)
+
+    async def on_stop(self) -> None:
+        if self.connection is not None:
+            await self.connection.close()
+            self.connection = None
 
 
-def _pool(node: Node) -> BrokerPool:
-    return node._rt.services.setdefault("mqtt", BrokerPool())
+NO_BROKER = "connect an MQTT broker"
 
 
 class _MqttNode(Node):
-    _conn: BrokerConnection
+    uses = {"broker": "mqtt"}  # noqa: RUF012 - class-level declaration, never mutated
+    _conn: BrokerConnection | None = None
 
-    def _attach(self, address: str) -> None:
-        self._conn = _pool(self).acquire(address)
-        self._conn.status_listeners.add(self._on_conn_status)
-        self._on_conn_status(self._conn.connected, "connected" if self._conn.connected else "connecting…")
+    def _attach(self) -> bool:
+        """Use the connection of the broker node wired to the service port; False when there is none."""
+        broker = self.server("broker")
+        conn = getattr(broker, "connection", None)
+        if conn is None:
+            self.status("red", NO_BROKER)
+            return False
+        self._conn = conn
+        conn.status_listeners.add(self._on_conn_status)
+        self._on_conn_status(conn.connected, "connected" if conn.connected else "connecting…")
+        return True
 
     def _on_conn_status(self, connected: bool, text: str) -> None:
         self.status("green" if connected else ("yellow" if "connecting" in text else "red"), text)
 
     async def on_stop(self) -> None:
-        conn = getattr(self, "_conn", None)
-        if conn:
-            conn.status_listeners.discard(self._on_conn_status)
-            await _pool(self).release(conn)
+        if self._conn is not None:
+            self._conn.status_listeners.discard(self._on_conn_status)
+            self._conn = None
 
 
 class MqttIn(_MqttNode):
     """Subscribes to an MQTT topic.
 
     Receives the messages published on a topic of an MQTT broker, such as Mosquitto, and sends each one
-    into the flow. The connection is shared by all the MQTT nodes that use the same broker.
+    into the flow. Wire its **broker** port (at the top) to an MQTT broker node: its connection is shared
+    by all the MQTT nodes wired to it.
 
     ### Outputs
     - **Output** — one message per MQTT message: `payload` is the decoded content (see **Output** below),
       `topic` is the topic it was published on, and `qos` and `retain` are set.
 
     ### Configuration
-    - **Broker** — address of the broker as `host:port`. The port is optional (1883). Default `localhost:1883`.
     - **Topic** — the topic to subscribe to. `+` matches one level and `#` matches all remaining levels,
       e.g. `home/+/temperature` or `home/#`. Required.
     - **QoS** — quality of service: `0` (default), `1` or `2`.
@@ -190,7 +243,8 @@ class MqttIn(_MqttNode):
       keeps it as text if it is UTF-8, else as bytes; `string` text; `json` parsed JSON; `bytes` the raw bytes.
 
     ### Details
-    - Status under the node: yellow `connecting…`, green `connected`, red `disconnected` while waiting to reconnect.
+    - Status under the node: yellow `connecting…`, green `connected`, red `disconnected` while waiting to
+      reconnect, red `connect an MQTT broker` when no broker node is wired to its broker port.
     - After a connection loss, the broker is retried every 5 seconds.
     - In `json` mode, a payload that is not valid JSON is an error: it is dropped and a Catch node gets the error.
       In `string` mode, a payload that is not UTF-8 is passed as bytes.
@@ -207,16 +261,14 @@ class MqttIn(_MqttNode):
     outputs = 1
 
     class Config(Node.Config):
-        broker: str = broker_field()
         topic: str = Field(default="home/+/temperature", title="Topic", min_length=1)
         qos: Literal[0, 1, 2] = Field(default=0, title="QoS")
         output: Literal["auto", "string", "json", "bytes"] = Field(default="auto", title="Output")
 
-        _broker = field_validator("broker")(check_broker)
-
     async def on_start(self) -> None:
-        self._attach(self.config.broker)
-        await self._conn.subscribe(self.config.topic, self.config.qos, self._on_mqtt)
+        if self._attach():
+            assert self._conn is not None
+            await self._conn.subscribe(self.config.topic, self.config.qos, self._on_mqtt)
 
     def _decode(self, raw: bytes) -> Any:
         mode = self.config.output
@@ -248,7 +300,7 @@ class MqttIn(_MqttNode):
         self.create_task(self.send(msg))
 
     async def on_stop(self) -> None:
-        if getattr(self, "_conn", None):
+        if self._conn is not None:
             await self._conn.unsubscribe(self._on_mqtt)
         await super().on_stop()
 
@@ -257,6 +309,7 @@ class MqttOut(_MqttNode):
     """Publishes messages to an MQTT topic.
 
     Sends `msg.payload` to a topic of an MQTT broker. The node has no output: the message ends here.
+    Wire its **broker** port (at the top) to an MQTT broker node.
 
     ### Inputs
     - `payload` — sent as is when it is text, bytes or a number. Objects, lists and booleans are sent as
@@ -264,7 +317,6 @@ class MqttOut(_MqttNode):
     - `topic` — used when **Topic** is empty.
 
     ### Configuration
-    - **Broker** — address of the broker as `host:port`. The port is optional (1883). Default `localhost:1883`.
     - **Topic** — the topic to publish to. When it is set, it is used instead of `msg.topic`.
     - **QoS** — quality of service: `0` (default), `1` or `2`.
     - **Retain** — ask the broker to keep the message for future subscribers. Off by default.
@@ -274,6 +326,7 @@ class MqttOut(_MqttNode):
       while the broker is unreachable.
     - While disconnected, messages are kept (the last 100; the oldest are dropped first) and sent in order
       when the connection is back.
+    - Without a broker node wired to its broker port, every message is an error (`connect an MQTT broker`).
     - A message with no topic (neither **Topic** nor `msg.topic`) is an error:
       `ValueError: no topic: set it in the node or in msg.topic`. A Catch node gets the error.
     - Example: a payload `{"temp": 21.5}` is published as the text `{"temp": 21.5}`.
@@ -287,17 +340,16 @@ class MqttOut(_MqttNode):
     outputs = 0
 
     class Config(Node.Config):
-        broker: str = broker_field()
         topic: str = Field(default="", title="Topic")
         qos: Literal[0, 1, 2] = Field(default=0, title="QoS")
         retain: bool = Field(default=False, title="Retain")
 
-        _broker = field_validator("broker")(check_broker)
-
     async def on_start(self) -> None:
-        self._attach(self.config.broker)
+        self._attach()
 
     async def on_message(self, msg: Msg, send: SendFn) -> None:
+        if self._conn is None:
+            raise RuntimeError(NO_BROKER)
         topic = self.config.topic or str(msg.get("topic") or "")
         if not topic:
             raise ValueError("no topic: set it in the node or in msg.topic")
@@ -314,4 +366,4 @@ class MqttOut(_MqttNode):
             self.status("red", f"disconnected — {len(self._conn.backlog)} queued")
 
 
-NODES = [MqttIn, MqttOut]
+NODES = [MqttBroker, MqttIn, MqttOut]

@@ -26,6 +26,7 @@ import re
 from dataclasses import dataclass, field
 from typing import Any
 
+from ..nodes.mqtt import check_broker
 from ..project import ID_PATTERN
 
 _ID_RE = re.compile(ID_PATTERN)
@@ -252,6 +253,8 @@ class Converter:
             self.by_id[str(i["id"])] = i
         self._ids: dict[str, str] = {}
         self._used: set[str] = set(taken or set())
+        self.broker_options: dict[str, dict[str, Any]] = {}  # Node-RED broker id -> name, client id, TLS…
+        self.broker_of: dict[str, str] = {}  # converted MQTT node id -> its Node-RED broker id
 
     # ---- ids
 
@@ -286,6 +289,7 @@ class Converter:
                 out_subflows.append(self.subflow(sf))
             except Exception as exc:  # noqa: BLE001 - a malformed subflow must not abort the import
                 self.report.add("warning", sf, f"subflow skipped: could not convert ({type(exc).__name__}: {exc})")
+        self._wire_brokers([*out_tabs, *out_subflows], {s["id"] for s in out_subflows})
         known = {"tab", "subflow"} | CONFIG_TYPES
         orphans = [i for i in self.items if i["type"] not in known and not i.get("z")]
         if orphans:
@@ -301,6 +305,25 @@ class Converter:
                 "warnings": sum(1 for r in self.report.items if r["level"] == "warning"),
             },
         }
+
+    def _wire_brokers(self, graphs: list[dict[str, Any]], subflow_ids: set[str]) -> None:
+        """MQTT nodes carry their broker as text so far: make them broker nodes and service wires."""
+        from ..servers import BROKER_TYPE, GraphNode, migrate_brokers
+
+        views = {
+            g["id"]: [GraphNode(n["id"], n["type"], n.get("x", 0), n.get("y", 0), n["config"]) for n in g["nodes"]]
+            for g in graphs
+        }
+        result = migrate_brokers(((g["id"], views[g["id"]]) for g in graphs), self._used, subflow_ids, self.broker_of)
+        for g in graphs:
+            for v in views[g["id"]]:
+                for slot, sid in v.uses.items():
+                    g["edges"].append({"source": sid, "target": v.id, "service": slot})
+            for new in result.added.get(g["id"], []):
+                config = dict(new.config)
+                if new.type == BROKER_TYPE:
+                    config.update(self.broker_options.get(result.groups.get(new.id, ""), {}))
+                g["nodes"].append({"id": new.id, "type": new.type, "x": new.x, "y": new.y, "config": config})
 
     def members(self, z: str) -> list[dict[str, Any]]:
         return [i for i in self.items if str(i.get("z")) == z and i["type"] not in CONFIG_TYPES and i["type"] != "tab"]
@@ -857,12 +880,32 @@ class Converter:
         if b is None:
             self.report.add("warning", m, "broker configuration not found in the export: localhost:1883")
             b = {}
-        host = str(b.get("broker") or "localhost").removeprefix("mqtt://").removeprefix("mqtts://")
-        if b.get("usetls"):
-            self.report.add("warning", m, "TLS broker connections are not supported yet")
-        if b.get("credentials") or b.get("user"):
-            self.report.add("warning", m, "broker username/password are not imported")
-        return f"{host}:{b.get('port') or 1883}" if ":" not in host else host
+        raw = _one_line(str(b.get("broker") or "localhost")).strip()
+        host = raw.removeprefix("mqtt://").removeprefix("mqtts://").strip()
+        address = f"{host}:{b.get('port') or 1883}" if ":" not in host else host
+        options: dict[str, Any] = {}
+        if isinstance(b.get("clientid"), str) and b["clientid"].strip():
+            options["client_id"] = _one_line(b["clientid"].strip())[:200]
+        if b.get("usetls") is True or raw.startswith("mqtts://"):
+            options["tls"] = True
+        if isinstance(b.get("name"), str) and b["name"].strip():
+            options["name"] = _one_line(b["name"].strip())[:200]
+        with contextlib.suppress(TypeError, ValueError):
+            options["keepalive"] = min(max(int(b.get("keepalive") or 60), 5), 3600)
+        creds = b.get("credentials") if isinstance(b.get("credentials"), dict) else {}
+        user = creds.get("user") or b.get("user")
+        if isinstance(user, str) and user.strip():
+            options["username"] = _one_line(user.strip())[:200]
+            self.report.add("warning", m, "broker password not in the export: set it on the MQTT broker node")
+        try:
+            check_broker(address)
+        except ValueError:
+            self.report.add("warning", m, f"broker address {address!r} is not valid: localhost:1883")
+            address = "localhost:1883"
+        key = str(m.get("broker") or address)
+        self.broker_options.setdefault(key, options)
+        self.broker_of[self.nid(m["id"])] = key
+        return address
 
     def _mqtt_in(self, m: dict[str, Any]) -> tuple[str, dict[str, Any]]:
         out = {"auto": "auto", "auto-detect": "auto", "utf8": "string", "json": "json", "buffer": "bytes", "base64": "string"}.get(

@@ -151,6 +151,9 @@ async def prepare(h: NodeHarness) -> None:
         node._conn = FakeConn()  # type: ignore[attr-defined]
         node.status("green", "connected")
         return
+    if node.type == "mqtt-broker":  # never open a connection to a random address
+        node.status("yellow", "connecting…")
+        return
     await h.start()
     if node.type == "http-request":
         await node._client.aclose()  # type: ignore[attr-defined]
