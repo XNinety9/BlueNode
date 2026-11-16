@@ -170,7 +170,7 @@ async def run(req: dict[str, Any]) -> dict[str, Any]:
         events.append({"t": ms(t0), "kind": "output", "output": output, "msg": sanitize(msg)})
 
     def set_status(node_id: str, status: dict[str, str] | None) -> None:
-        events.append({"t": ms(t0), "kind": "status", "status": status})
+        events.append({"t": ms(t0), "kind": "status", "status": sanitize(status)})
 
     def report_error(node: Node, exc: Exception, msg: dict[str, Any] | None) -> None:
         events.append(error_event(exc, filename, t0))
@@ -180,10 +180,10 @@ async def run(req: dict[str, Any]) -> dict[str, Any]:
         events.append({"t": ms(t0), "kind": "widget", "value": sanitize(value)})
 
     def append_widget_point(node_id: str, value: float, keep: int = 50) -> None:
-        events.append({"t": ms(t0), "kind": "point", "value": value})
+        events.append({"t": ms(t0), "kind": "point", "value": sanitize(value)})
 
     def toast(text: str, level: str = "info", duration: float | None = None) -> None:
-        events.append({"t": ms(t0), "kind": "toast", "text": text, "level": level})
+        events.append({"t": ms(t0), "kind": "toast", "text": sanitize(text), "level": sanitize(level)})
 
     rt.route, rt.set_status, rt.report_error = route, set_status, report_error  # type: ignore[method-assign]
     rt.set_widget_value, rt.toast = set_widget_value, toast  # type: ignore[method-assign]
@@ -262,7 +262,11 @@ def main() -> None:
             report = asyncio.run(run(req))
     finally:
         sys.stdout = sys.__stdout__
-    out.write(json.dumps(report, default=str))
+    try:
+        text = json.dumps(report, default=str, allow_nan=False)
+    except ValueError:  # NaN, an integer too large to print…: the report must stay readable JSON
+        text = json.dumps(sanitize(report), allow_nan=False)
+    out.write(text)
     out.flush()
 
 

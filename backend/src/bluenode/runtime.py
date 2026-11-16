@@ -27,6 +27,19 @@ log = logging.getLogger("bluenode.runtime")
 
 DEBUG_BUFFER = 500
 SERVER_REF = "server-ref"  # a shortcut to a server of another tab
+STATUS_COLORS = ("green", "blue", "yellow", "red", "grey")
+MAX_STATUS = 300
+
+
+def _short(value: Any, limit: int = MAX_STATUS) -> str:
+    """Any value as a short text (statuses and toasts come from node code)."""
+    if isinstance(value, bytes | bytearray):
+        value = bytes(value).decode("utf-8", errors="replace")
+    try:
+        text = value if isinstance(value, str) else str(value)
+    except Exception:  # noqa: BLE001 - a broken __str__, an int too large to print…
+        text = f"<{type(value).__name__}>"
+    return text if len(text) <= limit else text[: limit - 1] + "…"
 
 _ENV_REF = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-([^}]*))?\}")
 
@@ -85,7 +98,7 @@ def _effective(d: NodeDef, registry: Registry) -> Any:
     try:
         # expanded first: "${MQTT_BROKER:-localhost:1883}" is not a valid broker until resolved
         return cls.Config.model_validate(expand_env(d.config, d.env)).model_dump(mode="json")
-    except ValidationError:
+    except Exception:  # noqa: BLE001 - invalid config, or a bug in a project node's validator
         return d.config
 
 
@@ -155,7 +168,7 @@ class Runtime:
             ]
             # a node using a server that restarts holds its old connection: restart it too
             to_stop += self._users_of(set(to_stop), new_defs)
-            await asyncio.gather(*(self._stop_node(nid) for nid in to_stop))
+            await self._stop_nodes(to_stop)
             res.stopped = len(to_stop)
 
             # 2. swap definitions (wires take effect immediately for kept nodes)
@@ -186,12 +199,16 @@ class Runtime:
             # Status nodes started now get every status once, by replay after all nodes started,
             # whatever the start order — so live delivery to them is held back meanwhile
             self._held_status_nodes = {d.id for d in to_start if d.type == "status"}
-            for d in to_start:
-                err = await self._start_node(d)
-                if err:
-                    res.errors[d.id] = err
-                else:
-                    res.started += 1
+            try:
+                for d in to_start:
+                    err = await self._start_node(d)
+                    if err:
+                        res.errors[d.id] = err
+                    else:
+                        res.started += 1
+            except BaseException:
+                self._held_status_nodes = set()  # never leave Status nodes muted
+                raise
 
             # new Status nodes learn the statuses set before they existed (start order is arbitrary)
             for d in to_start:
@@ -229,7 +246,18 @@ class Runtime:
             text = f"{'.'.join(map(str, first['loc']))}: {first['msg']}"
             self.set_status(d.id, {"color": "red", "text": f"invalid config — {text}"})
             return text
-        node = cls(d.id, cfg, self, d.flow_id)
+        except NODE_FAILURES as exc:  # a validator of a project node raising something else
+            text = f"{type(exc).__name__}: {exc}"
+            self.set_status(d.id, {"color": "red", "text": f"invalid config — {text}"})
+            return text
+        try:
+            node = cls(d.id, cfg, self, d.flow_id)
+        except NODE_FAILURES as exc:
+            # a project node whose __init__ fails must not abort the deploy of every other node
+            text = f"{type(exc).__name__}: {exc}"
+            log.warning("node %s (%s) could not be created: %s", d.id, d.type, text)
+            self.set_status(d.id, {"color": "red", "text": f"failed to start — {text}"})
+            return text
         node.env = dict(d.env or {})
         node.servers = self._servers_for(d, cls)
         self.nodes[d.id] = node
@@ -313,23 +341,31 @@ class Runtime:
         except NODE_FAILURES:
             log.exception("error while stopping %s", node_id)
 
+    async def _stop_nodes(self, ids: list[str]) -> None:
+        """Stop nodes concurrently, but servers after the nodes that may still use their connection."""
+        from .node import Server
+
+        servers = [nid for nid in ids if isinstance(self.nodes.get(nid), Server)]
+        others = [nid for nid in ids if nid not in set(servers)]
+        await asyncio.gather(*(self._stop_node(nid) for nid in others))
+        await asyncio.gather(*(self._stop_node(nid) for nid in servers))
+
     async def stop(self) -> None:
         async with self._lock:
-            await asyncio.gather(*(self._stop_node(nid) for nid in list(self.nodes)))
+            await self._stop_nodes(list(self.nodes))
 
     # ----------------------------------------------------------------- routing
 
     async def route(self, node: Node, msg: Msg, output: int) -> None:
         """Called by Node.send(): deliver `msg` to everything wired to `output`."""
         msg.setdefault("_msgid", new_msgid())
-        self._log(node, msg, "output", output)
+        clean = self._log(node, msg, "output", output)  # sanitized once, shared by the log and the wire events
         d = self.defs.get(node.id)
         if d is None or output >= len(d.wires):
             return
         targets = [self.nodes[t] for t in d.wires[output] if t in self.nodes]
         if not targets:
             return
-        clean = sanitize(msg)
         for i, target in enumerate(targets):
             # the first receiver gets the original, others a copy (bytes are shared: immutable)
             target._deliver(msg if i == 0 else copy.deepcopy(msg))
@@ -362,6 +398,14 @@ class Runtime:
     # -------------------------------------------------------- node → runtime API
 
     def set_status(self, node_id: str, status: dict[str, str] | None) -> None:
+        if status is not None:
+            # node code may pass anything: keep what reaches every editor small and JSON-safe
+            color, text = status.get("color"), status.get("text", "")
+            status = {
+                **status,
+                "color": color if color in STATUS_COLORS else "grey",
+                "text": text if isinstance(text, str) and len(text) <= MAX_STATUS else _short(text),
+            }
         if status is None:
             if self.statuses.pop(node_id, None) is None:
                 return
@@ -433,7 +477,7 @@ class Runtime:
         self.bus.emit({"t": "point", "node": node_id, "point": point, "keep": keep})
 
     def toast(self, text: str, level: str = "info", duration: float | None = None) -> None:
-        event: dict[str, Any] = {"t": "toast", "text": text, "level": level}
+        event: dict[str, Any] = {"t": "toast", "text": _short(text, 1000), "level": str(level)}
         if duration is not None:
             event["duration"] = duration
         self.bus.emit(event)
@@ -443,8 +487,10 @@ class Runtime:
     def _nodes_of_type(self, type_: str, flow_id: str) -> list[Node]:
         return [n for n in self.nodes.values() if n.type == type_ and n.flow_id == flow_id]
 
-    def _log(self, node: Node, msg: Msg, kind: str, output: int, level: str = "info") -> None:
+    def _log(self, node: Node, msg: Msg, kind: str, output: int, level: str = "info") -> Any:
+        """Record a message in the debug log; returns its sanitized (JSON-safe) form."""
         self._seq += 1
+        clean = sanitize(msg)
         entry = {
             "id": self._seq,
             "time": time.time() * 1000,
@@ -455,11 +501,12 @@ class Runtime:
             "kind": kind,
             "output": output,
             "topic": msg.get("topic") if isinstance(msg.get("topic"), str) else None,
-            "value": sanitize(msg),
+            "value": clean,
             "level": level,
         }
         self.debug_log.append(entry)
         self.bus.emit({"t": "log", "entry": entry})
+        return clean
 
     def snapshot(self) -> dict[str, Any]:
         """Full state sent to a client when it connects."""

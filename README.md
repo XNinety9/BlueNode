@@ -33,6 +33,18 @@ cd backend && uv run bluenode run ../examples/home
 # → http://localhost:1890
 ```
 
+### Access and security
+
+BlueNode has no login yet: whoever can reach its port can edit and run flows. Keep it on a
+network you trust (or behind a reverse proxy that authenticates). Two protections are built in:
+
+- requests to the API and its WebSocket that come from **another website** are refused (a page you
+  visit cannot drive the BlueNode running on your machine). Behind a reverse proxy that changes
+  the `Host` header, list the public address: `BLUENODE_ALLOWED_ORIGINS=https://home.example.org`;
+- endpoints you create with **HTTP in** and **WebSocket** nodes are yours and stay open to other sites.
+
+Project files are written atomically (a power cut during a save leaves the previous version).
+
 ### Developing the UI
 
 Run the runtime as above, then in another terminal:

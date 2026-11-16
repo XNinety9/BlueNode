@@ -11,6 +11,7 @@ Project layout:
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import io
 import json
 import keyword
@@ -25,6 +26,7 @@ from typing import Any
 import yaml
 
 from ..events import EventBus
+from ..project import write_file
 from ..registry import Registry
 from .worker import node_classes, typed
 
@@ -71,9 +73,14 @@ async def call_worker(request: dict[str, Any], timeout: float = DEFAULT_TIMEOUT,
     )
     try:
         out, err = await asyncio.wait_for(proc.communicate(json.dumps(request).encode()), timeout)
-    except TimeoutError:
-        proc.kill()
-        await proc.wait()
+    except BaseException as exc:
+        # timeout, or the request was cancelled (server stopping): never leave a worker running
+        if proc.returncode is None:
+            with contextlib.suppress(ProcessLookupError):
+                proc.kill()
+            await proc.wait()
+        if not isinstance(exc, TimeoutError):
+            raise
         return {
             "ok": False,
             "timeout": True,
@@ -89,7 +96,15 @@ async def call_worker(request: dict[str, Any], timeout: float = DEFAULT_TIMEOUT,
             "events": [],
             "logs": [],
         }
-    return json.loads(out)
+    try:
+        return json.loads(out)
+    except ValueError:
+        return {
+            "ok": False,
+            "problems": [{"message": "worker crashed: unreadable report", "line": None, "column": None, "kind": "error"}],
+            "events": [],
+            "logs": [],
+        }
 
 
 # ------------------------------------------------------------- the service
@@ -166,7 +181,7 @@ class Studio:
         """Always write the file (never lose work); register the node only if it is valid."""
         report = await self.validate(name, code)
         self.dir.mkdir(parents=True, exist_ok=True)
-        self.path(name).write_text(code)
+        write_file(self.path(name), code)
         self.problems[name] = report.get("problems", [])
         if report.get("ok"):
             try:
@@ -265,14 +280,14 @@ class Studio:
             p.unlink(missing_ok=True)
             (self.dir / "tests" / f"test_{name}.py").unlink(missing_ok=True)
             return None
-        p.write_text(yaml.safe_dump({"cases": cases}, sort_keys=False, allow_unicode=True))
+        write_file(p, yaml.safe_dump({"cases": cases}, sort_keys=False, allow_unicode=True))
         return self.write_pytest(name)
 
     def write_pytest(self, name: str) -> Path:
         tests = self.dir / "tests"
         tests.mkdir(parents=True, exist_ok=True)
         target = tests / f"test_{name}.py"
-        target.write_text(PYTEST_TEMPLATE.format(name=name))
+        write_file(target, PYTEST_TEMPLATE.format(name=name))
         return target
 
     async def run_cases(self, name: str, code: str | None = None) -> list[dict[str, Any]]:
