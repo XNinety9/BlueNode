@@ -9,7 +9,7 @@ from ..node import Node
 
 log = logging.getLogger("bluenode.nodes")
 
-_MODULES = ["common", "function", "template", "logic", "mqtt", "http", "websocket", "dashboard", "storage"]
+_MODULES = ["common", "function", "template", "logic", "mqtt", "http", "websocket", "dashboard", "storage", "execute", "watch"]
 
 
 def load() -> list[type[Node]]:

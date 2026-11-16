@@ -35,6 +35,17 @@ import {
   Keyboard,
   Clipboard,
   ClipboardList,
+  Terminal,
+  Eye,
+  MessageCircleQuestionMark,
+  Lock,
+  ExternalLink,
+  Coffee,
+  AppWindow,
+  Moon,
+  BatteryMedium,
+  CirclePlay,
+  Music,
 } from '@lucide/svelte';
 import { api } from './api';
 
@@ -124,6 +135,17 @@ const icons: Record<string, Component> = {
   keyboard: Keyboard,
   clipboard: Clipboard,
   'clipboard-list': ClipboardList,
+  terminal: Terminal,
+  eye: Eye,
+  'message-circle-question-mark': MessageCircleQuestionMark,
+  lock: Lock,
+  'external-link': ExternalLink,
+  coffee: Coffee,
+  'app-window': AppWindow,
+  moon: Moon,
+  'battery-medium': BatteryMedium,
+  'circle-play': CirclePlay,
+  music: Music,
 };
 
 export const categories: { id: Category; label: string }[] = [

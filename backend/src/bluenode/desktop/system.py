@@ -264,7 +264,8 @@ PORTAL_PATH = "/org/freedesktop/portal/desktop"
 class Bus:
     """One session-bus connection with signal dispatch, shared by the Linux backends."""
 
-    def __init__(self) -> None:
+    def __init__(self, system: bool = False) -> None:
+        self.system = system  # the system bus (logind, UPower) instead of the session bus
         self.bus: Any = None
         self._lock = asyncio.Lock()
         self.listeners: list[Callable[[Any], None]] = []
@@ -274,11 +275,12 @@ class Bus:
         async with self._lock:
             if self.bus is None or not self.bus.connected:
                 try:
+                    from dbus_fast import BusType
                     from dbus_fast.aio import MessageBus
                 except ImportError as e:
                     raise DesktopError("the desktop extra is not installed (dbus-fast)") from e
                 try:
-                    self.bus = await MessageBus().connect()
+                    self.bus = await MessageBus(bus_type=BusType.SYSTEM if self.system else BusType.SESSION).connect()
                 except Exception as e:
                     raise DesktopError(f"no D-Bus session bus: {e}") from e
                 self.bus.add_message_handler(self._dispatch)
@@ -715,6 +717,14 @@ def make_clipboard() -> Clipboard | DesktopError:
 
 
 MAX_PENDING_NOTIFICATIONS = 200
+DIALOGS: Any = None  # set by the desktop launcher: shows the Ask node's dialogs in windows
+
+
+def _unsupported(what: str) -> Any:
+    async def source(feed: Any) -> None:
+        raise DesktopError(f"{what} is not supported on {sys.platform} yet")
+
+    return source
 
 
 class DesktopSystem:
@@ -731,6 +741,10 @@ class DesktopSystem:
         self._notifier = notifier
         self._clipboard = clipboard
         self._bus: Bus | None = None
+        self._system_bus: Bus | None = None
+        self._feeds: dict[str, Any] = {}
+        self._idle: Any = None
+        self._mpris: Any = None
         self.icon = icon
         self._routes: dict[int, Callable[[str], None]] = {}
         self._routing = False
@@ -740,6 +754,90 @@ class DesktopSystem:
         if self._bus is None:
             self._bus = Bus()
         return self._bus
+
+    @property
+    def system_bus(self) -> Bus:
+        if self._system_bus is None:
+            self._system_bus = Bus(system=True)
+        return self._system_bus
+
+    # ---- second batch: sources shared by the nodes, created on first use
+
+    def _feed(self, key: str, make: Callable[[], Any]) -> Any:
+        if key not in self._feeds:
+            self._feeds[key] = make()
+        return self._feeds[key]
+
+    def session(self) -> Any:
+        from .sources import Feed, logind_source, mac_session_source
+
+        def make() -> Any:
+            if sys.platform == "darwin":
+                return Feed("session events", mac_session_source())
+            if sys.platform.startswith("linux"):
+                return Feed("session events", logind_source(self.system_bus))
+            return Feed("session events", _unsupported("session events"))
+
+        return self._feed("session", make)
+
+    def active_app(self) -> Any:
+        from .sources import Feed, active_app_source
+
+        return self._feed("active-app", lambda: Feed("active app", active_app_source()))
+
+    def power(self) -> Any:
+        from .sources import Feed, mac_power_source, upower_source
+
+        def make() -> Any:
+            if sys.platform == "darwin":
+                return Feed("power status", mac_power_source())
+            if sys.platform.startswith("linux"):
+                return Feed("power status", upower_source(self.system_bus))
+            return Feed("power status", _unsupported("power status"))
+
+        return self._feed("power", make)
+
+    def mpris(self) -> Any:
+        from .sources import Mpris
+
+        if not sys.platform.startswith("linux"):
+            raise DesktopError("media control is available on Linux (MPRIS) only for now")
+        if self._mpris is None:
+            self._mpris = Mpris(self.bus)
+        return self._mpris
+
+    def now_playing(self, player: str = "") -> Any:
+        from .sources import Feed, now_playing_source
+
+        def make() -> Any:
+            if not sys.platform.startswith("linux"):
+                return Feed("now playing", _unsupported("now playing (Linux only for now)"))
+            return Feed("now playing", now_playing_source(self.mpris(), player))
+
+        return self._feed(f"now-playing:{player.lower()}", make)
+
+    def idle(self) -> Any:
+        from .sources import IdleMonitor
+
+        if self._idle is None:
+            self._idle = IdleMonitor()
+        return self._idle
+
+    def inhibitor(self) -> Any:
+        from .sources import Inhibitor
+
+        return Inhibitor()
+
+    async def open(self, target: str) -> None:
+        from .sources import open_target
+
+        await open_target(target)
+
+    @property
+    def dialogs(self) -> Any:
+        if DIALOGS is None:
+            raise DesktopError("dialogs need the BlueNode desktop window")
+        return DIALOGS
 
     @property
     def hotkeys(self) -> Hotkeys:
@@ -805,6 +903,14 @@ class DesktopSystem:
         return self._clipboard
 
     async def close(self) -> None:
+        for feed in self._feeds.values():
+            with contextlib.suppress(Exception):
+                await feed.stop()
+        if self._idle is not None:
+            with contextlib.suppress(Exception):
+                await self._idle.close()
+        if self._system_bus is not None:
+            self._system_bus.close()
         for part in (self._hotkeys, self._notifier, self._clipboard):
             if part is not None:
                 with contextlib.suppress(Exception):

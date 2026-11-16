@@ -266,6 +266,10 @@ def main(argv: list[str] | None = None) -> int:
         install_desktop_entry(default_icon())
         registry = default_registry()
         registry.register_all(DESKTOP_NODES)
+        from . import system as desktop_system
+        from .dialogs import PywebviewDialogs
+
+        desktop_system.DIALOGS = PywebviewDialogs()  # the Ask node's windows
         sock = bind_socket("0.0.0.0" if args.lan else "127.0.0.1", args.port)
         server = EmbeddedServer(create_app(project, ui.resolve(), registry), sock)
         server.start()

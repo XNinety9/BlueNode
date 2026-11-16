@@ -79,10 +79,22 @@ The palette gets a **Desktop** category, in the desktop app only:
 | **Notification** | desktop notification, with up to 3 buttons whose clicks come back into the flow |
 | **Clipboard** | write the payload to the clipboard, or read it |
 | **Clipboard watch** | a message each time text is copied |
+| **Ask** | asks a question in a small window (buttons, optional text field); the answer goes on in the flow |
+| **Session** | screen locked / unlocked, computer going to sleep / waking up (logind on Linux) |
+| **Open** | opens a URL, file or folder with its default application |
+| **Keep awake** | prevents sleep (and optionally the screen saver) while on (`systemd-inhibit`, `caffeinate`) |
+| **Active app** | the application in front changed (Hyprland, X11, macOS) |
+| **Idle** | nobody used the computer for N minutes, then back (Wayland idle notifications, `xprintidle`, macOS) |
+| **Power** | mains / battery and battery level (UPower, `pmset`) |
+| **Media control** / **Now playing** | play, pause, next…; what is playing (MPRIS players on Linux) |
 
 On Hyprland, bind the shortcut yourself (the node's status shows the name), e.g.
 `bind = CTRL ALT, B, global, dev.bluenode.BlueNode:ctrl-alt-b`. A flow using these nodes still
 loads on a server, where they show *desktop app only*.
+
+Two new core nodes work everywhere, server included: **Exec** (run a command: stdout, stderr and exit
+code on three outputs; the payload is passed as one argument, never as shell code) and **Watch**
+(a message when files change in a folder). Node-RED's `exec` and `watch` nodes now import as them.
 
 Standalone build (one folder, no Python needed on the target):
 

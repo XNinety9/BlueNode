@@ -130,7 +130,7 @@ def test_fixture_keeps_enabled_tabs_and_reports_the_disabled_one():
     assert [s["label"] for s in r["subflows"]] == ["Smooth"]
     assert any(i["level"] == "info" and "Old stuff" in i["message"] for i in r["report"])
     assert not any("Old stuff" in t["label"] for t in r["tabs"])
-    assert r["stats"] == {"tabs": 2, "subflows": 1, "nodes": 24, "warnings": 5}
+    assert r["stats"] == {"tabs": 2, "subflows": 1, "nodes": 24, "warnings": 4}
 
 
 def test_fixture_node_types_per_tab():
@@ -150,7 +150,7 @@ def test_fixture_node_types_per_tab():
         "switch",
         "ui-gauge",
     ]
-    assert lights == ["comment", "debug", "delay", "filter", "function", "mqtt-out", "template", "ui-switch", "ui-text"]
+    assert lights == ["comment", "debug", "delay", "exec", "filter", "mqtt-out", "template", "ui-switch", "ui-text"]
 
 
 def test_fixture_link_between_tabs_is_dropped_with_a_warning():
@@ -644,14 +644,14 @@ def test_every_handler_converts_a_bare_node_without_placeholder(type_):
 
 
 def test_unknown_type_becomes_a_placeholder_with_its_outputs_and_a_warning():
-    r = convert_nodes(N("exec", command="notify-send", wires=[[], [], []]))
+    r = convert_nodes(N("serial in", serial="port1", wires=[[], [], []]))
     [n] = tab_of(r, "Test")["nodes"]
     assert n["type"] == "function" and n["config"]["outputs"] == 3
     code = n["config"]["code"]
-    assert '"command": "notify-send"' in code  # the original settings are kept as a comment
-    assert "to rewrite: exec" in code and 'node.status("yellow"' in code
+    assert '"serial": "port1"' in code  # the original settings are kept as a comment
+    assert "to rewrite: serial in" in code and 'node.status("yellow"' in code
     assert call(n, {"payload": 1}) is None  # drops every message
-    assert any("no BlueNode equivalent for “exec”" in w for w in warnings(r))
+    assert any("no BlueNode equivalent for “serial in”" in w for w in warnings(r))
     valid(n)
 
 
@@ -1027,3 +1027,61 @@ def test_several_subflow_inputs_merge_into_one_port() -> None:
     sf = r["subflows"][0]
     assert [n["type"] for n in sf["nodes"]].count("subflow-in") == 1
     assert {e["target"] for e in sf["edges"]} == {"a", "b"}
+
+
+# ------------------------------------------------------------------ exec / watch
+
+
+def test_exec_in_exec_mode_runs_through_the_shell():
+    r = convert_nodes(N("exec", command="ls", append="-l", addpay="payload", useSpawn="false", timer="5", wires=[[], [], []]))
+    [n] = tab_of(r, "Test")["nodes"]
+    assert n["type"] == "exec"
+    assert n["config"] == {"command": "ls -l", "append_payload": True, "shell": True, "mode": "wait", "timeout": 5.0}
+    assert any("after the extra arguments" in w for w in warnings(r))
+    valid(n)
+
+
+def test_exec_in_spawn_mode_streams_without_shell():
+    r = convert_nodes(N("exec", command="tail -f x.log", addpay=False, useSpawn="true", oldrc=True, wires=[[], [], []]))
+    [n] = tab_of(r, "Test")["nodes"]
+    assert n["config"] == {"command": "tail -f x.log", "append_payload": False, "shell": False, "mode": "stream", "timeout": 0.0}
+    assert not any(i["level"] == "info" and "exit code" in i["message"] for i in r["report"])  # oldrc: same format
+    valid(n)
+
+
+@pytest.mark.parametrize("addpay", [True, "true", "payload"])
+def test_exec_addpay_forms(addpay):
+    [n] = tab_of(convert_nodes(N("exec", command="echo", addpay=addpay, wires=[[], [], []])), "Test")["nodes"]
+    assert n["config"]["append_payload"] is True
+
+
+@pytest.mark.parametrize("command", ["", "   ", "echo 'unbalanced", None])
+def test_exec_unreadable_command_becomes_echo(command):
+    r = convert_nodes(N("exec", command=command, wires=[[], [], []]))
+    [n] = tab_of(r, "Test")["nodes"]
+    assert n["config"]["command"] == "echo"
+    assert any("could not be read" in w for w in warnings(r))
+    valid(n)
+
+
+@pytest.mark.parametrize("timer", ["abc", -3, "1e9", float("nan"), None])
+def test_exec_odd_timers_are_clamped(timer):
+    [n] = tab_of(convert_nodes(N("exec", command="ls", timer=timer, wires=[[], [], []])), "Test")["nodes"]
+    assert 0 <= n["config"]["timeout"] <= 86400
+    valid(n)
+
+
+def test_watch_keeps_the_first_path():
+    r = convert_nodes(N("watch", files="/tmp/in, /tmp/other", recursive=True))
+    [n] = tab_of(r, "Test")["nodes"]
+    assert n["type"] == "watch" and n["config"] == {"path": "/tmp/in", "recursive": True}
+    assert any("only '/tmp/in' is kept" in w for w in warnings(r))
+    valid(n)
+
+
+@pytest.mark.parametrize("files", ["", " , ", None, "\0"])
+def test_watch_without_path_watches_the_project(files):
+    r = convert_nodes(N("watch", files=files))
+    [n] = tab_of(r, "Test")["nodes"]
+    assert n["config"]["path"] == "."
+    valid(n)

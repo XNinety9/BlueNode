@@ -18,6 +18,7 @@ Every approximation is listed in the report.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import keyword
 import math
@@ -966,6 +967,46 @@ class Converter:
         mode = {"utf8": "text", "lines": "lines", "": "bytes", "stream": "bytes"}.get(str(m.get("format", "utf8")), "text")
         return "file-in", {"path": str(m.get("filename") or "/data/in.txt"), "mode": mode}
 
+    def _exec(self, m: dict[str, Any]) -> tuple[str, dict[str, Any]]:
+        import shlex
+
+        spawn = str(m.get("useSpawn", "false")).lower() == "true"
+        command = " ".join(str(m.get(k) or "").replace("\0", "") for k in ("command", "append")).strip()
+        addpay = m.get("addpay")
+        append_payload = addpay is True or str(addpay).lower() in ("true", "payload")
+        if append_payload and str(m.get("append") or "").strip():
+            self.report.add("warning", m, "the payload is now passed after the extra arguments, not before them")
+        try:
+            if not command:
+                raise ValueError("empty")
+            shlex.split(command)
+        except ValueError:
+            self.report.add("warning", m, f"command {command!r} could not be read: replaced by `echo`")
+            command = "echo"
+        timeout = 0.0
+        with contextlib.suppress(TypeError, ValueError):
+            timeout = min(max(float(m.get("timer") or 0), 0.0), 86400.0)
+        if math.isnan(timeout):
+            timeout = 0.0
+        if not m.get("oldrc"):
+            self.report.add("info", m, "exit code output: `payload` is the code itself (Node-RED sends {code: …})")
+        return "exec", {
+            "command": command,
+            "append_payload": append_payload,
+            "shell": not spawn,
+            "mode": "stream" if spawn else "wait",
+            "timeout": timeout,
+        }
+
+    def _watch(self, m: dict[str, Any]) -> tuple[str, dict[str, Any]]:
+        files = [f.strip().replace("\0", "") for f in str(m.get("files") or "").split(",") if f.strip().replace("\0", "")]
+        if not files:
+            self.report.add("warning", m, "no file or folder to watch: watching the project folder")
+            files = ["."]
+        if len(files) > 1:
+            self.report.add("warning", m, f"several paths watched: only {files[0]!r} is kept (add a Watch node per path)")
+        return "watch", {"path": files[0][:4096], "recursive": bool(m.get("recursive") is True)}
+
 
 HANDLERS = {
     "inject": "_inject", "debug": "_debug", "comment": "_comment", "catch": "_catch", "status": "_status",
@@ -975,6 +1016,7 @@ HANDLERS = {
     "http request": "_http_request", "websocket in": "_websocket", "websocket out": "_websocket",
     "ui_gauge": "_ui_gauge", "ui_chart": "_ui_chart", "ui_switch": "_ui_switch", "ui_slider": "_ui_slider",
     "ui_button": "_ui_button", "ui_text": "_ui_text", "ui_toast": "_ui_toast", "file": "_file", "file in": "_file_in",
+    "exec": "_exec", "watch": "_watch",
 }  # fmt: skip
 
 

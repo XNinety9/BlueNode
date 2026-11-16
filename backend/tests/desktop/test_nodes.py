@@ -164,7 +164,7 @@ async def until(pred: Callable[[], Any], timeout: float = 0.5) -> None:
 
 
 def section(md: str, title: str) -> str | None:
-    m = re.search(rf"^### {title}\s*$(.*?)(?=^### |\Z)", md, re.M | re.S)
+    m = re.search(rf"^### {title}\s*$(.*?)(?=^### |\Z)", md, re.MULTILINE | re.DOTALL)
     return m.group(1) if m else None
 
 
@@ -187,8 +187,9 @@ def test_describe(cls: type, type_: str, label: str, inputs: int, outputs: int) 
     assert d["config"] == cls.Config.model_json_schema()
 
 
-def test_the_four_nodes_are_the_ones_registered_for_the_desktop_app() -> None:
-    assert [c.type for c in NODES] == ["desktop-hotkey", "desktop-notify", "desktop-clipboard", "desktop-clipboard-watch"]
+def test_the_four_nodes_are_registered_for_the_desktop_app() -> None:
+    assert [c.type for c in NODES][:4] == ["desktop-hotkey", "desktop-notify", "desktop-clipboard", "desktop-clipboard-watch"]
+    assert all(c.type.startswith("desktop-") and c.category == "desktop" for c in NODES)
 
 
 @pytest.mark.parametrize("cls", NODE_CLASSES, ids=lambda c: c.type)
@@ -1077,6 +1078,6 @@ def test_help_is_well_formed_markdown(cls: type) -> None:
     md = cls.help_text()
     assert md.count("```") % 2 == 0, f"{cls.type}: unbalanced code fence"
     assert "\t" not in md, f"{cls.type}: tabs in help"
-    for title in re.findall(r"^#+ (.+)$", md, re.M):
+    for title in re.findall(r"^#+ (.+)$", md, re.MULTILINE):
         assert title in ("Inputs", "Outputs", "Configuration", "Details", "Example", "Examples"), f"{cls.type}: unexpected heading {title!r}"
     assert len(md.split("\n")) >= 5, f"{cls.type}: help too short to be useful"
