@@ -355,4 +355,42 @@ class UiNotification(Node):
         self.ui.toast(str(msg.get("payload")), self.config.level, self.config.duration)
 
 
-NODES = [UiButton, UiSwitch, UiSlider, UiText, UiGauge, UiChart, UiNotification]
+class UiFlow(Node):
+    """Shows a flow, live, in a dashboard cell, and lets you use it.
+
+    The cell draws the nodes and wires of a flow tab as in the editor: their status under each node,
+    each message as a pulse on its wire. It cannot be edited there.
+
+    ### Configuration
+    - **Dashboard page** — the dashboard page where the flow appears. Default `Home`.
+    - **Title** — shown at the top of the cell. Empty (default): the name of the flow tab.
+    - **Flow** — the flow tab to show. Empty (default): the tab this node is in.
+    - **Interactive** — tapping an Inject node injects, a Button node presses it, a Switch node
+      toggles it. On by default. Off: the flow is only shown.
+
+    ### Details
+    - Tapping any other node shows its status and the last message it sent.
+    - The drawing is zoomed to fit the cell, whatever its size: a wide, low cell suits a flow laid
+      out from left to right.
+    - The cell shows the flows as edited in the editor, deployed or not.
+    """
+
+    type = "ui-flow"
+    label = "Flow view"
+    category = "dashboard"
+    icon = "workflow"
+    widget = "flow"
+    inputs = 0
+    outputs = 0
+
+    class Config(Node.Config):
+        group: str = page_field()
+        label: str = Field(default="", title="Title", max_length=200)
+        flow: str = Field(default="", title="Flow", max_length=200, json_schema_extra={"format": "flow-tab"})
+        interactive: bool = Field(default=True, title="Interactive")
+
+    async def on_message(self, msg: Msg, send: SendFn) -> None:
+        """No input: nothing to pass on (and no output to pass it on)."""
+
+
+NODES = [UiButton, UiSwitch, UiSlider, UiText, UiGauge, UiChart, UiNotification, UiFlow]

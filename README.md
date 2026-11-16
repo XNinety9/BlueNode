@@ -103,6 +103,17 @@ uv run --project backend --extra desktop --with pyinstaller pyinstaller desktop/
 dist/BlueNode/BlueNode
 ```
 
+## Dashboard
+
+Dashboard nodes (Button, Switch, Slider, Text, Gauge, Chart…) each own a widget; place them on a page
+in edit mode. The **Flow view** widget shows a flow tab, live, in a cell: statuses, messages pulsing
+on the wires. Tapping an Inject node injects, a Button presses it, a Switch toggles it; tapping
+another node shows its status and last message.
+
+**Kiosk mode** — for a wall or rack screen: `http://<host>:1890/#/dashboard?page=<Page>&kiosk` shows
+that page full screen, without the app bar or toolbar, its rows stretched to fill the screen height
+exactly (e.g. a 1280×400 rack display). The ⛶ button of the dashboard opens it; Escape leaves it.
+
 ## Subflows
 
 A subflow packages a group of nodes as one reusable node. Select nodes and press **Ctrl+Shift+G**

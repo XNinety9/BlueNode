@@ -46,6 +46,7 @@ import {
   BatteryMedium,
   CirclePlay,
   Music,
+  Workflow,
 } from '@lucide/svelte';
 import { api } from './api';
 
@@ -70,7 +71,7 @@ export interface JsonSchemaProp {
   minimum?: number;
   maximum?: number;
   exclusiveMinimum?: number;
-  format?: 'code' | 'password' | 'textarea' | 'color' | 'dashboard-page' | 'node-list';
+  format?: 'code' | 'password' | 'textarea' | 'color' | 'dashboard-page' | 'flow-tab' | 'node-list';
   /** Show the field only when other fields have these values (a list = any of them). */
   'x-show-if'?: Record<string, unknown>;
   items?: { type?: string };
@@ -146,6 +147,7 @@ const icons: Record<string, Component> = {
   'battery-medium': BatteryMedium,
   'circle-play': CirclePlay,
   music: Music,
+  workflow: Workflow,
 };
 
 export const categories: { id: Category; label: string }[] = [

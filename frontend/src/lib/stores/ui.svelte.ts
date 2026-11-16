@@ -9,6 +9,12 @@ function readTheme(): Theme {
   return window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
 }
 
+/** `#/dashboard?page=Rack&kiosk`: query part of the hash route */
+function readQuery(): URLSearchParams {
+  const q = location.hash.indexOf('?');
+  return new URLSearchParams(q >= 0 ? location.hash.slice(q + 1) : '');
+}
+
 function readView(): View {
   if (location.hash.startsWith('#/dashboard')) return 'dashboard';
   if (location.hash.startsWith('#/studio')) return 'studio';
@@ -18,6 +24,10 @@ function readView(): View {
 class UI {
   theme = $state<Theme>(readTheme());
   view = $state<View>(readView());
+  /** full-screen dashboard (a wall or rack screen): no app bar, no toolbar, rows fit the height */
+  kiosk = $state(readQuery().has('kiosk'));
+  /** dashboard page asked for in the URL */
+  routePage = $state(readQuery().get('page'));
   paletteOpen = $state(false);
   importOpen = $state(false);
   sideTab = $state<'inspector' | 'debug' | 'help'>('debug');
@@ -32,11 +42,21 @@ class UI {
   sideOpen = $state(true);
 
   constructor() {
-    window.addEventListener('hashchange', () => (this.view = readView()));
+    window.addEventListener('hashchange', () => {
+      this.view = readView();
+      const q = readQuery();
+      this.kiosk = q.has('kiosk');
+      this.routePage = q.get('page');
+    });
   }
 
   setView(v: View) {
     location.hash = `#/${v}`;
+  }
+
+  /** the dashboard full screen on one page (Escape leaves it) */
+  enterKiosk(page: string) {
+    location.hash = `#/dashboard?page=${encodeURIComponent(page)}&kiosk`;
   }
 
   toggleTheme() {

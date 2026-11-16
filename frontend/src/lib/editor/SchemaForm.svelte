@@ -75,6 +75,14 @@
           <p class="help">{selected.length} selected</p>
         {:else if p.format === 'code'}
           <CodeEditor value={String(v ?? '')} onchange={(s) => onchange(key, s)} height={300} />
+        {:else if p.format === 'flow-tab'}
+          <select id="f-{key}" class="input" value={String(v ?? '')} onchange={(e) => onchange(key, e.currentTarget.value)}>
+            <option value="">This flow</option>
+            {#each flows.tabs.filter((t) => t.kind === 'flow') as tab (tab.id)}
+              <option value={tab.id}>{tab.label}</option>
+            {/each}
+            {#if v && !flows.tabs.some((t) => t.id === v)}<option value={String(v)}>{String(v)} (missing)</option>{/if}
+          </select>
         {:else if p.format === 'dashboard-page'}
           <select id="f-{key}" class="input" value={v} onchange={(e) => onchange(key, e.currentTarget.value)}>
             {#each dashboard.pages.includes(String(v)) ? dashboard.pages : [...dashboard.pages, String(v)] as page}
