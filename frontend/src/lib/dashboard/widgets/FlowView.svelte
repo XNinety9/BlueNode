@@ -192,9 +192,12 @@
   /* editing marks have no meaning here */
   .flowview :global(.out-label),
   .flowview :global(.changed),
-  .flowview :global(.widget),
-  .flowview :global(.svelte-flow__handle) {
+  .flowview :global(.widget) {
     visibility: hidden;
+  }
+  /* ports stay visible (wires end on them) but can't be dragged */
+  .flowview :global(.svelte-flow__handle) {
+    pointer-events: none;
   }
   .flowview:not(.interactive) :global(.inject) {
     pointer-events: none;
