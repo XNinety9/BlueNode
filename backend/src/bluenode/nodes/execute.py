@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import copy
 import os
 import shlex
 import signal
@@ -16,6 +17,7 @@ from ..jsonutil import dumps
 from ..node import NODE_FAILURES, Msg, Node, SendFn
 
 MAX_OUTPUT = 16 * 1024 * 1024  # bytes kept per stream in `wait` mode
+PIPE_GRACE = 0.5  # seconds given to the output pipes after the command exits
 
 
 def payload_text(value: Any) -> str:
@@ -59,6 +61,9 @@ class Exec(Node):
     - The command runs in the project folder, with BlueNode's environment plus the parameters of the
       enclosing subflow.
     - Output is decoded as UTF-8; in `wait` mode, up to 16 MB per output are kept.
+    - After a timeout, what the command had printed so far is still sent.
+    - The exit code is sent when the command itself ends, even if a program it left running in the
+      background keeps printing: that later output is not waited for.
     - Stopping the flow (redeploy) stops the commands still running.
     - A command that cannot start (program not found…) is an error that a Catch node can handle.
     - Status: blue with the number of commands running, then green `exit 0` or red with the code.
@@ -130,59 +135,67 @@ class Exec(Node):
 
     async def _execute(self, msg: Msg, send: SendFn) -> None:
         proc = await self._spawn(msg)
+        assert proc.stdout and proc.stderr
         self.running.add(proc)
         self._show_running()
         timed_out = False
+        streaming = self.config.mode == "stream"
+        out, err = bytearray(), bytearray()
+        if streaming:
+            readers = [self._pump(proc.stdout, msg, send, 0), self._pump(proc.stderr, msg, send, 1)]
+        else:
+            readers = [_read_capped(proc.stdout, out), _read_capped(proc.stderr, err)]
+        reading = asyncio.ensure_future(asyncio.gather(*readers))
         try:
-            work = self._stream(proc, msg, send) if self.config.mode == "stream" else self._collect(proc, msg, send)
             try:
-                if self.config.timeout > 0:
-                    await asyncio.wait_for(work, self.config.timeout)
-                else:
-                    await work
+                await asyncio.wait_for(proc.wait(), self.config.timeout or None)
             except TimeoutError:
                 timed_out = True
                 await self._terminate(proc)
             code = await proc.wait()
+            # The command ended. A child it left in the background may keep the pipes open for as
+            # long as it lives: read what is there, then stop waiting.
+            try:
+                await asyncio.wait_for(asyncio.shield(reading), PIPE_GRACE)
+            except TimeoutError:
+                pass
         finally:
             if proc.returncode is None:  # cancelled (flow stopped): don't leave it behind
                 await self._terminate(proc)
+            if not reading.done():
+                reading.cancel()
+                await asyncio.gather(reading, return_exceptions=True)
             self.running.discard(proc)
+        if not streaming:
+            await send({**msg, "payload": bytes(out).decode("utf-8", errors="replace")}, 0)
+            if err:
+                await send({**copy.deepcopy(msg), "payload": bytes(err).decode("utf-8", errors="replace")}, 1)
         sig = signal.Signals(-code).name if code < 0 and -code in signal.Signals._value2member_map_ else None
         text = "timeout" if timed_out else f"killed ({sig})" if sig else f"exit {code}"
         self.status("green" if code == 0 else "red", text)
         if self.running:
             self._show_running()
-        await send({**msg, "payload": code, "signal": sig, "timeout": timed_out}, 2)
+        # its own copy: the three outputs must not share nested objects of the incoming message
+        await send({**copy.deepcopy(msg), "payload": code, "signal": sig, "timeout": timed_out}, 2)
 
-    async def _collect(self, proc: asyncio.subprocess.Process, msg: Msg, send: SendFn) -> None:
-        assert proc.stdout and proc.stderr
-        out, err = await asyncio.gather(_read_capped(proc.stdout), _read_capped(proc.stderr))
-        await send({**msg, "payload": out.decode("utf-8", errors="replace")}, 0)
-        if err:
-            await send({**msg, "payload": err.decode("utf-8", errors="replace")}, 1)
+    async def _pump(self, stream: asyncio.StreamReader, msg: Msg, send: SendFn, output: int) -> None:
+        """Stream mode: one message per line, as soon as it is printed."""
 
-    async def _stream(self, proc: asyncio.subprocess.Process, msg: Msg, send: SendFn) -> None:
-        assert proc.stdout and proc.stderr
+        async def emit(line: bytes) -> None:
+            await send({**copy.deepcopy(msg), "payload": line.rstrip(b"\r").decode("utf-8", errors="replace")}, output)
 
-        async def emit(line: bytes, output: int) -> None:
-            await send({**msg, "payload": line.rstrip(b"\r").decode("utf-8", errors="replace")}, output)
-
-        async def pump(stream: asyncio.StreamReader, output: int) -> None:
-            # split lines ourselves: readline() drops a line longer than the reader's 64 KiB limit
-            pending = b""
-            while chunk := await stream.read(65536):
-                pending += chunk
-                *lines, pending = pending.split(b"\n")
-                for line in lines:
-                    await emit(line, output)
-                if len(pending) > MAX_OUTPUT:  # an endless line: send it in pieces
-                    await emit(pending, output)
-                    pending = b""
-            if pending:
-                await emit(pending, output)
-
-        await asyncio.gather(pump(proc.stdout, 0), pump(proc.stderr, 1))
+        # split lines ourselves: readline() drops a line longer than the reader's 64 KiB limit
+        pending = b""
+        while chunk := await stream.read(65536):
+            pending += chunk
+            *lines, pending = pending.split(b"\n")
+            for line in lines:
+                await emit(line)
+            if len(pending) > MAX_OUTPUT:  # an endless line: send it in pieces
+                await emit(pending)
+                pending = b""
+        if pending:
+            await emit(pending)
 
     def _show_running(self) -> None:
         self.status("blue", f"running: {len(self.running)}")
@@ -211,14 +224,12 @@ class Exec(Node):
         await self._kill_all()
 
 
-async def _read_capped(stream: asyncio.StreamReader) -> bytes:
-    chunks: list[bytes] = []
-    size = 0
+async def _read_capped(stream: asyncio.StreamReader, into: bytearray) -> None:
+    """Read a stream to its end into `into` (which keeps what was read if we stop waiting)."""
     while chunk := await stream.read(65536):
-        if size < MAX_OUTPUT:
-            chunks.append(chunk[: MAX_OUTPUT - size])
-        size += len(chunk)  # keep reading: a full pipe would block the command
-    return b"".join(chunks)
+        if len(into) < MAX_OUTPUT:
+            into += chunk[: MAX_OUTPUT - len(into)]
+        # keep reading past the cap: a full pipe would block the command
 
 
 NODES: list[type[Node]] = [Exec]

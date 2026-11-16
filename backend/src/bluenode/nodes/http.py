@@ -269,11 +269,12 @@ class HttpRequest(Node):
             elif isinstance(p, bytes):
                 kwargs["content"] = p
             elif p is not None:
-                kwargs["content"] = str(p)
+                kwargs["content"] = str(p).encode("utf-8", errors="replace")
         self.status("blue", "requesting…")
         try:
             resp = await self._client.request(method, url, **kwargs)
-        except httpx.HTTPError as exc:
+        except (httpx.HTTPError, httpx.InvalidURL, ValueError, TypeError) as exc:
+            # InvalidURL is not an HTTPError; bad params/headers raise ValueError/TypeError
             self.status("red", type(exc).__name__)
             raise
         if self.config.parse == "json":

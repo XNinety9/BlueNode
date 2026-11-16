@@ -25,14 +25,32 @@ Listener = Callable[[aiomqtt.Message], None]
 StatusFn = Callable[[bool, str], None]
 
 
-def check_broker(value: str) -> str:
-    """'host:port' (port optional, 1-65535)."""
-    host, sep, port = value.strip().rpartition(":") if ":" in value else (value.strip(), "", "")
+def split_address(value: str) -> tuple[str, int | None]:
+    """'host', 'host:port' or '[ipv6]:port' → (host, port or None). Raises ValueError with a clear message."""
+    text = value.strip()
+    if text.startswith("["):
+        host, sep, rest = text[1:].partition("]")
+        if not sep or not host or (rest and not rest.startswith(":")):
+            raise ValueError("an IPv6 broker is written [address]:port, e.g. [::1]:1883")
+        port = rest[1:]
+    elif text.count(":") > 1:
+        raise ValueError("an IPv6 broker is written [address]:port, e.g. [::1]:1883")
+    else:
+        host, _, port = text.partition(":")
+        if ":" in text and not port:
+            raise ValueError("invalid broker port '' (expected 1-65535)")
     if not host:
         raise ValueError("broker must look like host:port")
-    if sep:
+    if port:
         if not port.isdigit() or not 1 <= int(port) <= 65535:
             raise ValueError(f"invalid broker port {port!r} (expected 1-65535)")
+        return host, int(port)
+    return host, None
+
+
+def check_broker(value: str) -> str:
+    """'host:port' (port optional, 1-65535); IPv6 as '[address]:port'."""
+    split_address(value)
     return value.strip()
 
 
@@ -48,10 +66,10 @@ class BrokerConnection:
         tls: bool = False,
         keepalive: int = 60,
     ) -> None:
-        host, _, port = address.partition(":")
+        host, port = split_address(address)
         self.address = address
-        self.host = host or "localhost"
-        self.port = int(port or 1883)
+        self.host = host
+        self.port = port or 1883
         self.client_options: dict[str, Any] = {
             "identifier": client_id or None,
             "username": username or None,

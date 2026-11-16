@@ -1,6 +1,7 @@
 """Storage nodes: read and write files."""
 
 import asyncio
+import copy
 from pathlib import Path
 from typing import Any, Literal
 
@@ -15,7 +16,8 @@ def _encode(payload: Any, newline: bool) -> bytes:
         return payload
     # JSON for structures and JSON literals (None → null, True → true); plain text otherwise
     text = payload if isinstance(payload, str) else dumps(payload)
-    return (text + "\n" if newline else text).encode("utf-8")
+    # a lone surrogate cannot be written as UTF-8: it becomes "?" instead of failing the write
+    return (text + "\n" if newline else text).encode("utf-8", errors="replace")
 
 
 def _write(path: Path, data: bytes, append: bool) -> None:
@@ -84,7 +86,9 @@ class FileIn(Node):
                 lines.pop()
             lines = [line.removesuffix("\r") for line in lines]
             for i, line in enumerate(lines):
-                await send({**msg, "payload": line, "parts": {"index": i, "count": len(lines)}})
+                # each line gets its own message: downstream nodes must not share nested objects
+                base = msg if i == 0 else copy.deepcopy(msg)
+                await send({**base, "payload": line, "parts": {"index": i, "count": len(lines)}})
 
 
 class FileOut(Node):

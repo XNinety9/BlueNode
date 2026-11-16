@@ -201,7 +201,8 @@ async def test_new_file_sends_created_with_full_path_and_relative_topic(harness,
     await until(lambda: any(m["event"] == "created" for _, m in h.sent))
     msg = sent_for(h, "a.txt", "created")
     assert msg["payload"] == str(tmp_path.resolve() / "a.txt")
-    assert msg["filename"] == "a.txt"
+    assert msg["filename"] == msg["payload"]  # the full path: File in reads msg.filename
+    assert msg["file"] == "a.txt"
     assert h.sent[0][0] == 0  # the only output
     await h.stop()
 
@@ -318,7 +319,7 @@ async def test_watching_a_single_file_reports_its_changes(harness, tmp_path):
     await until(lambda: any(m["event"] == "modified" for _, m in h.sent))
     msg = sent_for(h, "single.txt", "modified")
     assert msg["payload"] == str(f.resolve())
-    assert msg["filename"] == "single.txt"
+    assert msg["filename"] == msg["payload"] and msg["file"] == "single.txt"
     await h.stop()
 
 

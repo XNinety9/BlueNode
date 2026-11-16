@@ -42,3 +42,14 @@ def test_dumps_always_produces_strict_json(value) -> None:
 @given(st.floats())
 def test_non_finite_floats_become_null(f: float) -> None:
     assert json.loads(dumps(f)) == (f if math.isfinite(f) else None)
+
+
+def test_a_lone_surrogate_still_gives_encodable_json():
+    value = json.loads('{"a": "\\ud800", "b": "é✓"}')  # JSON accepts the escape; UTF-8 cannot hold it
+    text = dumps(value)
+    text.encode("utf-8")
+    assert json.loads(text) == value
+
+
+def test_ordinary_unicode_is_kept_readable():
+    assert dumps({"a": "é✓"}) == '{"a": "é✓"}'

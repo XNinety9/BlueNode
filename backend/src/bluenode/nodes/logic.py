@@ -4,7 +4,7 @@ import asyncio
 import copy
 import json
 import math
-import re
+import regex
 from collections import deque
 from operator import ge, gt, le, lt
 from typing import Any, Literal, Self
@@ -46,6 +46,10 @@ def _parse(text: str) -> Any:
         return text
 
 
+REGEX_TIMEOUT = 1.0  # seconds
+MAX_TOPICS = 10_000  # topics a Filter remembers (one value each)
+
+
 def _round_half_up(x: float) -> int:
     return math.floor(x + 0.5)
 
@@ -56,13 +60,24 @@ def _compare(prop: Any, operator: str, value: str) -> bool:
         return a is not None and b is not None and _ORDERING[operator](a, b)
     if operator in ("==", "!="):
         a, b = _to_float(prop), _to_float(value)
-        equal = a == b if a is not None and b is not None else str(prop) == value
+        if a is not None and b is not None:
+            equal = a == b
+        elif prop is None or isinstance(prop, bool):
+            # the Value is typed as text: `true`, `false`, `null` (JSON) — Python's spelling still works
+            equal = value in (json.dumps(prop), str(prop))
+        else:
+            equal = str(prop) == value
         return equal if operator == "==" else not equal
     if prop is None:  # nothing to search in
         return False
     if operator == "contains":
         return value in str(prop)
-    return re.search(value, str(prop)) is not None
+    try:
+        # the `regex` engine does not blow up on patterns like (a+)+$, and gives up after a while:
+        # the text comes from the wire (MQTT, HTTP…) and must not be able to freeze every flow
+        return regex.search(value, str(prop), timeout=REGEX_TIMEOUT) is not None
+    except TimeoutError:
+        raise TimeoutError(f"the regular expression took more than {REGEX_TIMEOUT:g} s on this value") from None
 
 
 class Switch(Node):
@@ -118,8 +133,8 @@ class Switch(Node):
         def _valid_regex(self) -> Self:
             if self.operator == "regex":
                 try:
-                    re.compile(self.value)
-                except re.error as exc:
+                    regex.compile(self.value)  # the engine that will run it
+                except regex.error as exc:
                     raise ValueError(f"invalid regular expression: {exc}") from exc
             return self
 
@@ -196,11 +211,14 @@ class Change(Node):
             elif cfg.search and current is not None and str(current) == cfg.search:
                 set_prop(msg, cfg.property, _parse(cfg.to))  # whole-value replacement for non-strings
         elif cfg.action == "move":
-            same = cfg.property.removeprefix("msg.") == cfg.to.removeprefix("msg.")
-            if has_prop(msg, cfg.property) and not same:
+            src, dst = cfg.property.removeprefix("msg."), cfg.to.removeprefix("msg.")
+            if dst.startswith(src + "."):
+                raise ValueError(f"cannot move {src!r} inside itself ({dst!r})")
+            if has_prop(msg, cfg.property) and src != dst:
                 value = get_prop(msg, cfg.property)
                 set_prop(msg, cfg.to, value)  # may raise: the source is still intact
-                del_prop(msg, cfg.property)
+                if not src.startswith(dst + "."):  # moved onto its own parent: the source is already gone
+                    del_prop(msg, cfg.property)
         else:
             del_prop(msg, cfg.property)
         await send(msg)
@@ -396,12 +414,13 @@ class Trigger(Node):
         self._timer: asyncio.Task[Any] | None = None
 
     async def on_message(self, msg: Msg, send: SendFn) -> None:
+        later = copy.deepcopy(msg)  # the second message must not share objects with the first one
         if self._timer is None or self._timer.done():
             await send({**msg, "payload": _parse(self.config.first)})
         else:
             # Already triggered: extend the delay instead of resending `first`.
             self._timer.cancel()
-        self._timer = self.create_task(self._then(msg, send))
+        self._timer = self.create_task(self._then(later, send))
         self.status("blue", "triggered")
 
     async def _then(self, msg: Msg, send: SendFn) -> None:
@@ -454,7 +473,17 @@ class Filter(Node):
     @staticmethod
     def _same(a: Any, b: Any) -> bool:
         # True == 1 in Python, but they are different values for a flow
-        return type(a) is type(b) and a == b
+        if type(a) is not type(b):
+            return False
+        if isinstance(a, float) and math.isnan(a) and math.isnan(b):
+            return True  # NaN != NaN, yet a sensor repeating NaN has not changed
+        return bool(a == b)
+
+    def _remember(self, topic: str, value: Any) -> None:
+        self._last.pop(topic, None)
+        self._last[topic] = value  # most recent last
+        while len(self._last) > MAX_TOPICS:
+            del self._last[next(iter(self._last))]  # forget the topic unseen for the longest time
 
     async def on_message(self, msg: Msg, send: SendFn) -> None:
         topic = msg.get("topic", "")
@@ -465,7 +494,7 @@ class Filter(Node):
             if topic in self._last and self._same(self._last[topic], payload):
                 return
             # keep our own copy: downstream nodes may mutate the payload in place
-            self._last[topic] = copy.deepcopy(payload)
+            self._remember(topic, copy.deepcopy(payload))
         else:
             value = _to_float(msg.get("payload"))
             if value is None:
@@ -474,7 +503,7 @@ class Filter(Node):
             self.clear_status()
             if topic in self._last and abs(value - self._last[topic]) < self.config.band:
                 return
-            self._last[topic] = value
+            self._remember(topic, value)
         await send(msg)
 
 

@@ -11,6 +11,7 @@ import time
 import warnings
 
 import pytest
+import regex
 from pydantic import ValidationError
 
 from bluenode.nodes.logic import NODES, Change, Delay, Filter, Range, Switch, Trigger
@@ -296,11 +297,11 @@ async def test_switch_preserves_msgid_topic_and_extra_keys_on_each_output():
 # ---------------------------------------------------- 6. errors
 
 
-async def test_switch_invalid_regex_raises_re_error_at_message_time():
+async def test_switch_invalid_regex_raises_a_regex_error_at_message_time():
     # Built without validation on purpose: exercises the message-time failure path.
     cfg = Switch.Config.model_construct(property="msg.payload", operator="regex", value="[", otherwise=True)
     node = Switch("n1", cfg, FakeRuntime(), "f1")  # type: ignore[arg-type]
-    with pytest.raises(re.error, match="unterminated"):
+    with pytest.raises(regex.error):
         await node.on_message({"payload": "x"}, node.send)
 
 
@@ -1770,3 +1771,104 @@ async def test_rate_limit_queue_is_bounded(monkeypatch) -> None:
     with pytest.raises(OverflowError, match="queue full"):
         await h.input({"payload": 99})
     await h.stop()
+
+
+# ---------------------------------------------------- review regressions
+
+
+@pytest.mark.parametrize(
+    ("value", "payload", "match"),
+    [
+        ("true", True, True),
+        ("false", False, True),
+        ("null", None, True),
+        ("True", True, True),  # Python's spelling still accepted
+        ("None", None, True),
+        ("true", "true", True),
+        ("true", False, False),
+        ("true", 1, False),  # a number is not a boolean
+        ("1", True, False),
+        ("null", "", False),
+    ],
+)
+async def test_switch_equality_with_booleans_and_null_uses_their_json_text(value, payload, match):
+    h = NodeHarness(Switch, {"operator": "==", "value": value})
+    await h.input({"payload": payload})
+    assert h.sent[0][0] == (0 if match else 1)
+
+
+async def test_switch_regex_does_not_freeze_on_a_catastrophic_pattern():
+    h = NodeHarness(Switch, {"operator": "regex", "value": r"^(a+)+$"})
+    start = time.monotonic()
+    await h.input({"payload": "a" * 40 + "!"})  # `re` would need hours on this
+    assert time.monotonic() - start < 2
+    assert h.sent[0][0] == 1
+
+
+async def test_switch_regex_that_runs_too_long_is_a_clear_error(monkeypatch):
+    from bluenode.nodes import logic
+
+    def slow(pattern, text, timeout=None):
+        raise TimeoutError
+
+    monkeypatch.setattr(logic.regex, "search", slow)
+    h = NodeHarness(Switch, {"operator": "regex", "value": "x"})
+    with pytest.raises(TimeoutError, match="regular expression took more than"):
+        await h.input({"payload": "x"})
+
+
+async def test_change_move_inside_itself_is_refused_and_keeps_the_value():
+    h = NodeHarness(Change, {"action": "move", "property": "msg.data", "to": "msg.data.inner"})
+    msg = {"payload": 1, "data": {"x": 1}}
+    with pytest.raises(ValueError, match="inside itself"):
+        await h.input(msg)
+    assert msg["data"] == {"x": 1} and h.sent == []
+
+
+async def test_change_move_onto_its_parent_keeps_the_value():
+    h = NodeHarness(Change, {"action": "move", "property": "msg.data.inner", "to": "msg.data"})
+    await h.input({"data": {"inner": {"v": 7}, "other": 1}})
+    assert h.sent[0][1]["data"] == {"v": 7}
+
+
+async def test_change_move_between_similar_names_still_works():
+    h = NodeHarness(Change, {"action": "move", "property": "msg.data", "to": "msg.data2"})
+    await h.input({"data": 5})
+    assert h.sent[0][1] == {"data2": 5}
+
+
+async def test_trigger_second_message_does_not_share_objects_with_the_first():
+    h = NodeHarness(Trigger, {"first": "1", "then": "0", "after": 0.02})
+    await h.start()
+    await h.input({"data": {"temp": 20}})
+    first = h.sent[0][1]
+    first["data"]["temp"] = 99  # a downstream node edits the first message in place
+    await h.wait(0.08)
+    assert h.sent[1][1]["data"] == {"temp": 20}
+    await h.stop()
+
+
+async def test_filter_treats_a_repeated_nan_as_unchanged():
+    h = NodeHarness(Filter, {"mode": "on change"})
+    await h.start()
+    for _ in range(3):
+        await h.input({"payload": float("nan")})
+    assert len(h.sent) == 1
+    await h.input({"payload": 1.0})
+    await h.input({"payload": float("nan")})
+    assert len(h.sent) == 3
+
+
+async def test_filter_forgets_the_oldest_topics_beyond_its_limit(monkeypatch):
+    from bluenode.nodes import logic
+
+    monkeypatch.setattr(logic, "MAX_TOPICS", 3)
+    h = NodeHarness(Filter, {"mode": "on change"})
+    await h.start()
+    for topic in ["a", "b", "c"]:
+        await h.input({"topic": topic, "payload": 1})
+    await h.input({"topic": "a", "payload": 1})  # unchanged, and refreshes "a"… no: unchanged values are not re-stored
+    await h.input({"topic": "d", "payload": 1})
+    assert len(h.node._last) == 3 and "a" not in h.node._last  # the oldest was dropped
+    await h.input({"topic": "a", "payload": 1})  # forgotten: passes again
+    assert [m["topic"] for _, m in h.sent] == ["a", "b", "c", "d", "a"]

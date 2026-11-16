@@ -671,3 +671,43 @@ async def test_file_out_in_runtime_appends_each_message_and_forwards_it(tmp_path
     await wait_until(lambda: len(debug_entries(rt)) == 2)
     assert path.read_text(encoding="utf-8") == '{"id": 7}\n{"id": 7}\n'
     await rt.stop()
+
+
+# ------------------------------------------------ review regressions
+
+
+async def test_a_lone_surrogate_does_not_fail_the_write(tmp_path):
+    target = tmp_path / "out.txt"
+    h = NodeHarness(FileOut, {"path": str(target), "mode": "overwrite"})
+    await h.input({"payload": "ok \ud800 end"})
+    await h.input({"payload": json.loads('{"a": "\\ud800"}')})
+    assert target.exists()
+
+
+async def test_lines_do_not_share_nested_objects(tmp_path):
+    source = tmp_path / "in.txt"
+    source.write_text("a\nb\nc\n")
+    h = NodeHarness(FileIn, {"path": str(source), "mode": "lines"})
+    await h.input({"meta": {"k": 1}})
+    metas = [m["meta"] for _, m in h.sent]
+    assert len(metas) == 3 and len({id(m) for m in metas}) == 3
+
+
+async def test_file_in_reads_the_file_a_watch_node_reports(tmp_path, monkeypatch):
+    from bluenode.nodes.watch import Watch
+
+    monkeypatch.chdir(tmp_path)  # not the watched folder: a bare file name would be looked up here
+    inbox = tmp_path / "inbox"
+    inbox.mkdir()
+    watch = NodeHarness(Watch, {"path": str(inbox)})
+    await watch.start()
+    await asyncio.sleep(0.3)
+    (inbox / "a.txt").write_text("hello")
+    for _ in range(300):
+        if watch.sent:
+            break
+        await asyncio.sleep(0.02)
+    await watch.stop()
+    reader = NodeHarness(FileIn, {"mode": "text"})
+    await reader.input(watch.sent[0][1])
+    assert reader.sent[0][1]["payload"] == "hello"

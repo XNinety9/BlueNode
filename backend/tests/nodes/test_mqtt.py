@@ -1219,3 +1219,32 @@ async def test_broker_address_placeholder_is_expanded_before_the_node_starts(
     assert env.broker.endpoints == [expected]
     assert rt.nodes["b"].config.address == f"{expected[0]}:{expected[1]}"
     assert rt.defs["b"].config["address"] == placeholder  # the saved flow keeps the placeholder
+
+
+# ------------------------------------------------ review regressions: IPv6 brokers
+
+
+@pytest.mark.parametrize(
+    ("address", "host", "port"),
+    [
+        ("localhost", "localhost", 1883),
+        ("mqtt.local:8883", "mqtt.local", 8883),
+        ("[::1]:1883", "::1", 1883),
+        ("[fe80::1]", "fe80::1", 1883),
+        ("  [2001:db8::5]:8883 ", "2001:db8::5", 8883),
+    ],
+)
+def test_broker_addresses_including_ipv6(address, host, port):
+    from bluenode.nodes.mqtt import BrokerConnection, check_broker
+
+    check_broker(address)
+    conn = BrokerConnection(address)
+    assert (conn.host, conn.port) == (host, port)
+
+
+@pytest.mark.parametrize("address", ["::1", "fe80::1", "[::1", "[]:1883", "[::1]1883", "[::1]:0", "[::1]:x"])
+def test_bare_or_malformed_ipv6_is_rejected_with_a_hint(address):
+    from bluenode.nodes.mqtt import check_broker
+
+    with pytest.raises(ValueError):
+        check_broker(address)
