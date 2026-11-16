@@ -1,17 +1,35 @@
 <script lang="ts">
   import { fade, fly } from 'svelte/transition';
-  import { Pencil, Check, Plus, Smartphone, Monitor, LayoutGrid } from '@lucide/svelte';
+  import { Pencil, Check, Plus, Smartphone, Monitor, LayoutGrid, Maximize } from '@lucide/svelte';
+  import { ui } from '../stores/ui.svelte';
   import { dashboard, COLS, type Placement } from '../stores/dashboard.svelte';
   import { typeOf } from '../catalog.svelte';
   import WidgetCard from './WidgetCard.svelte';
 
-  const ROW = 88;
-  const GAP = 14;
+  const KIOSK_PAD = 8;
 
   let width = $state(0);
+  let viewHeight = $state(0);
+  const GAP = $derived(ui.kiosk ? 8 : 14);
+  // kiosk: the rows of the page fill the screen height exactly (a 1280×400 rack screen…)
+  const usedRows = $derived(Math.max(1, ...dashboard.layout.map((p) => p.y + p.h)));
+  const ROW = $derived(
+    ui.kiosk && viewHeight
+      ? Math.max(36, (viewHeight - 2 * KIOSK_PAD - GAP * (usedRows - 1)) / usedRows)
+      : 88,
+  );
+
+  // the page named in the URL (#/dashboard?page=…)
+  $effect(() => {
+    const wanted = ui.routePage;
+    if (wanted && dashboard.pages.includes(wanted)) dashboard.page = wanted;
+  });
+  $effect(() => {
+    if (ui.kiosk) dashboard.editing = false;
+  });
   let newPage = $state<string | null>(null);
   let preview = $state<'auto' | 'mobile'>('auto');
-  const compact = $derived(preview === 'mobile' || width < 680);
+  const compact = $derived(!ui.kiosk && (preview === 'mobile' || width < 680));
   const colW = $derived((width - GAP * (COLS - 1)) / COLS);
 
   // live drag/resize state
@@ -39,7 +57,9 @@
   );
 
   const rows = $derived(
-    Math.max(4, ...dashboard.layout.map((p) => p.y + p.h), active ? active.target.y + active.target.h + 1 : 0),
+    ui.kiosk
+      ? usedRows
+      : Math.max(4, ...dashboard.layout.map((p) => p.y + p.h), active ? active.target.y + active.target.h + 1 : 0),
   );
 
   function begin(e: PointerEvent, p: Placement, mode: 'move' | 'resize') {
@@ -85,7 +105,8 @@
 
 <svelte:window {onpointermove} {onpointerup} />
 
-<div class="dash">
+<div class="dash" class:kiosk={ui.kiosk}>
+  {#if !ui.kiosk}
   <div class="head">
     <nav class="pages">
       {#each dashboard.pages as p}
@@ -124,10 +145,19 @@
           <Pencil size={14} /> Edit layout
         </button>
       {/if}
+      <button
+        class="btn btn-ghost btn-icon"
+        title="Full screen for a wall or rack screen (Escape to leave)"
+        aria-label="Kiosk mode"
+        onclick={() => ui.enterKiosk(dashboard.page)}
+      >
+        <Maximize size={15} />
+      </button>
     </div>
   </div>
+  {/if}
 
-  <div class="scroll">
+  <div class="scroll" bind:clientHeight={viewHeight}>
     <div class="frame" class:mobile={preview === 'mobile'} bind:clientWidth={width}>
       {#if dashboard.editing && dashboard.unplaced.length}
         <div class="tray" transition:fly={{ y: -8, duration: 180 }}>
@@ -290,6 +320,13 @@
     min-height: 0;
     overflow-y: auto;
     padding: var(--space-5);
+  }
+  .kiosk .scroll {
+    padding: 8px;
+    overflow: hidden;
+  }
+  .kiosk .frame {
+    max-width: none;
   }
   .frame {
     max-width: 1400px;

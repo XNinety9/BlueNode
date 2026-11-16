@@ -22,6 +22,7 @@ const DEFAULT_SIZE: Record<string, { w: number; h: number }> = {
   text: { w: 3, h: 1 },
   gauge: { w: 3, h: 3 },
   chart: { w: 6, h: 3 },
+  flow: { w: 6, h: 3 },
 };
 
 let saveTimer: ReturnType<typeof setTimeout> | undefined;

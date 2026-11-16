@@ -43,6 +43,10 @@
   }
 
   function onkeydown(e: KeyboardEvent) {
+    if (e.key === 'Escape' && ui.kiosk && !ui.paletteOpen) {
+      ui.setView('dashboard'); // leave the full screen
+      return;
+    }
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
       e.preventDefault();
       ui.paletteOpen = !ui.paletteOpen;
@@ -56,7 +60,8 @@
 
 <svelte:window {onkeydown} />
 
-<div class="shell">
+<div class="shell" class:kiosk={ui.kiosk && ui.view === 'dashboard'}>
+  {#if !(ui.kiosk && ui.view === 'dashboard')}
   <header class="topbar">
     <div class="brand">
       <img src="/logo.svg" alt="" width="26" height="26" />
@@ -105,6 +110,7 @@
       </button>
     </div>
   </header>
+  {/if}
 
   <main>
     {#if ui.view === 'editor'}
@@ -130,6 +136,9 @@
     display: grid;
     grid-template-rows: 52px 1fr;
     height: 100%;
+  }
+  .shell.kiosk {
+    grid-template-rows: 1fr;
   }
   main {
     min-height: 0;

@@ -1,0 +1,356 @@
+"""Desktop app: the BlueNode server embedded in a native window.
+
+The runtime runs exactly as with `bluenode run`, in a background thread, listening on
+localhost only (unless `--lan`). The window shows the same UI the browser would. Closing
+the window stops the flows cleanly and quits.
+
+Needs the `desktop` extra (pywebview + a web engine): `uv sync --extra desktop`.
+"""
+
+from __future__ import annotations
+
+import argparse
+import logging
+import os
+import signal
+import socket
+import sys
+import threading
+from contextlib import suppress
+from pathlib import Path
+from typing import IO, TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
+import uvicorn
+
+from ..cli import DEFAULT_PORT, _default_ui_dir
+
+log = logging.getLogger("bluenode.desktop")
+
+APP_NAME = "BlueNode"
+PORT_TRIES = 10  # 1890..1899, then any free port
+
+
+def data_dir() -> Path:
+    """Where the desktop app keeps its default project and browser storage, per OS."""
+    if sys.platform == "win32":
+        base = Path(os.environ.get("APPDATA") or Path.home() / "AppData" / "Roaming")
+        return base / APP_NAME
+    if sys.platform == "darwin":
+        return Path.home() / "Library" / "Application Support" / APP_NAME
+    base = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local" / "share")
+    return base / "bluenode"
+
+
+def bind_socket(host: str, preferred: int, tries: int = PORT_TRIES) -> socket.socket:
+    """Bind a listening socket on the first free port from `preferred`, else any free port.
+
+    A stable port matters: the window's local storage (UI preferences) is per origin.
+    The socket is handed to uvicorn as is, so no other process can grab the port meanwhile.
+    """
+    family = socket.AF_INET6 if ":" in host else socket.AF_INET
+    candidates = [*range(preferred, preferred + tries), 0] if preferred else [0]
+    for port in candidates:
+        sock = socket.socket(family, socket.SOCK_STREAM)
+        if sys.platform != "win32":
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        try:
+            sock.bind((host, port))
+        except OSError:
+            sock.close()
+            continue
+        sock.listen(128)
+        return sock
+    raise OSError(f"no free port on {host}")
+
+
+class ProjectLock:
+    """An exclusive lock on a project folder: two runtimes on one project would fight over its files."""
+
+    def __init__(self, project: Path) -> None:
+        self.path = project / ".bluenode.lock"
+        self._file: IO[str] | None = None
+
+    def acquire(self) -> bool:
+        f = self.path.open("a+")
+        try:
+            if sys.platform == "win32":
+                import msvcrt
+
+                f.seek(0)
+                msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, 1)
+            else:
+                import fcntl
+
+                fcntl.flock(f.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            f.close()
+            return False
+        self._file = f
+        return True
+
+    def release(self) -> None:
+        if self._file is None:
+            return
+        with suppress(OSError):
+            if sys.platform == "win32":
+                import msvcrt
+
+                self._file.seek(0)
+                msvcrt.locking(self._file.fileno(), msvcrt.LK_UNLCK, 1)
+            else:
+                import fcntl
+
+                fcntl.flock(self._file.fileno(), fcntl.LOCK_UN)
+        self._file.close()
+        self._file = None
+        with suppress(OSError):
+            self.path.unlink()
+
+
+class EmbeddedServer:
+    """The BlueNode server running in a background thread."""
+
+    def __init__(self, app: object, sock: socket.socket) -> None:
+        self.sock = sock
+        self.server = uvicorn.Server(
+            uvicorn.Config(
+                app, log_level="warning", lifespan="on", timeout_graceful_shutdown=2
+            )
+        )
+        self.thread = threading.Thread(
+            target=self._run, name="bluenode-server", daemon=True
+        )
+        self.error: BaseException | None = None
+
+    @property
+    def port(self) -> int:
+        return self.sock.getsockname()[1]
+
+    def _run(self) -> None:
+        try:
+            self.server.run(sockets=[self.sock])
+        except BaseException as e:  # noqa: BLE001 - reported to the main thread
+            self.error = e
+
+    def start(self, timeout: float = 30) -> None:
+        """Start and wait until the server accepts requests (flows deployed)."""
+        self.thread.start()
+        ready = threading.Event()
+
+        def watch() -> None:
+            while self.thread.is_alive() and not self.server.started:
+                ready.wait(0.05)
+            ready.set()
+
+        threading.Thread(target=watch, daemon=True).start()
+        if not ready.wait(timeout) or not self.server.started:
+            self.stop()
+            raise RuntimeError(
+                f"BlueNode server did not start: {self.error or 'timeout'}"
+            )
+
+    def stop(self, timeout: float = 15) -> None:
+        """Stop the flows (lifespan shutdown) and the server."""
+        self.server.should_exit = True
+        self.thread.join(timeout)
+        with suppress(OSError):
+            self.sock.close()
+
+
+def on_termination(callback: Callable[[], None]) -> None:
+    """Call `callback` (from a helper thread) on Ctrl+C / SIGTERM.
+
+    The GUI event loop runs in native code, so Python-level signal handlers would only run
+    once it returns — never. The C-level handler, however, writes to the wakeup fd at once.
+    """
+    reader, writer = socket.socketpair()
+    writer.setblocking(False)
+    signal.set_wakeup_fd(writer.fileno(), warn_on_full_buffer=False)
+    for sig in (signal.SIGINT, signal.SIGTERM):
+        signal.signal(sig, lambda *_: None)
+
+    def watch() -> None:
+        _keep_open = writer  # the wakeup fd must outlive this function
+        if reader.recv(1):
+            log.info("termination signal, closing")
+            callback()
+
+    threading.Thread(target=watch, name="bluenode-signals", daemon=True).start()
+
+
+def main(argv: list[str] | None = None) -> int:
+    argv = sys.argv[1:] if argv is None else argv
+    if argv[:1] == [
+        "--studio-worker"
+    ]:  # frozen app: the Studio sandbox re-launches this binary
+        from ..studio.worker import main as worker
+
+        worker()
+        return 0
+    parser = argparse.ArgumentParser(
+        prog="bluenode-desktop", description="BlueNode desktop app"
+    )
+    parser.add_argument(
+        "project",
+        nargs="?",
+        type=Path,
+        default=None,
+        help="project folder (default: per-user folder)",
+    )
+    parser.add_argument(
+        "--port",
+        type=int,
+        default=DEFAULT_PORT,
+        help="preferred port (default: 1890, then the next free one)",
+    )
+    parser.add_argument(
+        "--lan",
+        action="store_true",
+        help="also serve the local network (dashboard on a phone…)",
+    )
+    parser.add_argument(
+        "--ui", type=Path, default=None, help="folder of the built UI (default: auto)"
+    )
+    parser.add_argument("--log-level", default="info")
+    parser.add_argument("--debug", action="store_true", help="enable the web inspector")
+    parser.add_argument(
+        "--no-tray",
+        action="store_true",
+        help="no tray icon: closing the window quits (default: keep running in the tray)",
+    )
+    args = parser.parse_args(argv)
+
+    logging.basicConfig(
+        level=args.log_level.upper(),
+        format="%(asctime)s %(levelname)-7s %(name)s: %(message)s",
+    )
+
+    try:
+        import webview
+    except ImportError:
+        print(
+            "The desktop app needs the 'desktop' extra: uv sync --extra desktop",
+            file=sys.stderr,
+        )
+        return 2
+
+    from ..registry import default_registry
+    from ..server import create_app
+    from .install import install_desktop_entry
+    from .nodes import NODES as DESKTOP_NODES
+    from .system import APP_ID, default_icon
+    from .tray import create_tray, qt_application
+
+    project = (args.project or data_dir() / "project").expanduser().resolve()
+    project.mkdir(parents=True, exist_ok=True)
+    ui = args.ui or bundled_ui_dir() or _default_ui_dir()
+    if not ui or not (ui / "index.html").exists():
+        print(
+            "BlueNode UI not found: build it (cd frontend && npm run build) or pass --ui",
+            file=sys.stderr,
+        )
+        return 2
+
+    lock = ProjectLock(project)
+    if not lock.acquire():
+        print(f"BlueNode is already running on {project}", file=sys.stderr)
+        return 1
+
+    try:
+        os.chdir(
+            project
+        )  # relative paths in nodes are relative to the project, as with `bluenode run`
+        install_desktop_entry(default_icon())
+        registry = default_registry()
+        registry.register_all(DESKTOP_NODES)
+        from . import system as desktop_system
+        from .dialogs import PywebviewDialogs
+
+        desktop_system.DIALOGS = PywebviewDialogs()  # the Ask node's windows
+        sock = bind_socket("0.0.0.0" if args.lan else "127.0.0.1", args.port)
+        server = EmbeddedServer(create_app(project, ui.resolve(), registry), sock)
+        server.start()
+        url = f"http://127.0.0.1:{server.port}/"
+        log.info("project %s — %s", project, url)
+
+        webview.settings["ALLOW_DOWNLOADS"] = True  # Studio "export plugin"
+        webview.settings["OPEN_EXTERNAL_LINKS_IN_BROWSER"] = True
+        title = f"BlueNode — {project.name}"
+        window = webview.create_window(
+            title,
+            url,
+            width=1440,
+            height=900,
+            min_size=(900, 600),
+            text_select=True,
+        )
+        gui = gui_backend()
+        quitting = threading.Event()
+
+        def quit_app() -> None:
+            quitting.set()
+            window.destroy()
+
+        def show_window() -> None:
+            window.show()
+            window.restore()
+
+        tray = None
+        if not args.no_tray:
+            if gui == "qt":  # kept referenced: a QApplication without a Python reference is destroyed
+                qt_app = qt_application(APP_ID, "BlueNode")  # noqa: F841
+            tray = create_tray(gui, icon_path(), title, show_window, quit_app)
+
+        def closing() -> bool:
+            """With a tray icon, closing the window only hides it: flows keep running."""
+            if tray is None or quitting.is_set():
+                return True
+            threading.Thread(target=window.hide, daemon=True).start()
+            log.info("window hidden, BlueNode keeps running in the tray")
+            return False
+
+        window.events.closing += closing
+        on_termination(quit_app)
+        storage = data_dir() / "webview"
+        storage.mkdir(parents=True, exist_ok=True)
+        webview.start(
+            gui=gui,
+            debug=args.debug,
+            private_mode=False,
+            storage_path=str(storage),
+            icon=icon_path(),
+        )
+        log.info("window closed, stopping flows")
+        tray = None
+        server.stop()
+        log.info(
+            "flows stopped"
+            if not server.thread.is_alive()
+            else "flows did not stop in time"
+        )
+    finally:
+        lock.release()
+    return 0
+
+
+def gui_backend() -> str | None:
+    """Qt on Linux (pip wheels, no system packages needed); the OS web view elsewhere."""
+    return os.environ.get("BLUENODE_GUI") or (
+        "qt" if sys.platform.startswith("linux") else None
+    )
+
+
+def bundled_ui_dir() -> Path | None:
+    """The UI shipped inside a frozen (PyInstaller) app."""
+    base = getattr(sys, "_MEIPASS", None)
+    return Path(base) / "ui" if base else None
+
+
+def icon_path() -> str | None:
+    base = Path(getattr(sys, "_MEIPASS", Path(__file__).parents[1]))
+    icon = base / "assets" / "icon.png"
+    return str(icon) if icon.exists() else None
+

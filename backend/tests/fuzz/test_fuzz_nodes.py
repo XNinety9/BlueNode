@@ -116,6 +116,10 @@ def configs(draw: st.DrawFn, cls: type[Node], tmp: Path) -> dict[str, Any]:
     cfg = {k: draw(prop_strategy(k, p, tmp)) for k, p in props.items() if k != "name" and draw(st.booleans())}
     if cls.type == "function":
         cfg["code"] = "def on_message(msg, send):\n    return msg\n"
+    if cls.type == "exec":  # never run random commands: a harmless program, random arguments
+        cfg["command"] = "echo fuzz"
+    if cls.type == "watch":  # never watch random paths (or the whole disk)
+        cfg["path"] = str(tmp)
     if cls.type == "websocket":
         cfg["mode"] = "server"
         cfg["url"] = "/ws/fuzz"

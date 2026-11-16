@@ -15,14 +15,26 @@ dependencies = [
     "pydantic>=2.14.3",
     "pyyaml>=6.0.3",
     "uvicorn[standard]>=0.54.0",
+    "watchfiles>=1.0",
     "websockets>=15",
 ]
 
 [project.scripts]
 bluenode = "bluenode.cli:main"
+bluenode-desktop = "bluenode.desktop:main"
 
 [project.entry-points."bluenode.nodes"]
 core = "bluenode.nodes"
+
+[project.optional-dependencies]
+desktop = [
+    "pywebview>=6",
+    # Linux: Qt WebEngine from pip wheels; Windows/macOS use the OS web view (pywebview pulls pyobjc on macOS)
+    "pywebview[qt]>=6 ; sys_platform == 'linux'",
+    # desktop nodes: D-Bus (portals, notifications) on Linux, pynput (global hotkeys) elsewhere
+    "dbus-fast>=2.44 ; sys_platform == 'linux'",
+    "pynput>=1.8 ; sys_platform != 'linux'",
+]
 
 [build-system]
 requires = ["uv_build>=0.13.8,<0.14.0"]

@@ -20,9 +20,11 @@ import re
 
 import pytest
 
+from bluenode.desktop.nodes import NODES as DESKTOP_NODES
 from bluenode.registry import default_registry
 
 REG = default_registry()
+REG.register_all(DESKTOP_NODES)  # registered by the desktop app only, documented the same way
 BUILTINS = sorted(
     (cls for t in [d["type"] for d in REG.describe()] if REG.source(t) == "builtin" for cls in [REG.get(t)]),
     key=lambda c: c.type,

@@ -9,6 +9,7 @@
   import TextWidget from './widgets/TextWidget.svelte';
   import GaugeWidget from './widgets/GaugeWidget.svelte';
   import ChartWidget from './widgets/ChartWidget.svelte';
+  import FlowWidget from './widgets/FlowWidget.svelte';
 
   type WidgetProps = { nodeId: string; config: Record<string, unknown> };
   const widgets: Record<string, Component<WidgetProps>> = {
@@ -18,6 +19,7 @@
     'ui-text': TextWidget,
     'ui-gauge': GaugeWidget,
     'ui-chart': ChartWidget,
+    'ui-flow': FlowWidget,
   };
 
   let {
@@ -39,7 +41,13 @@
   const node = $derived(flows.findNode(nodeId));
   const t = $derived(node ? typeOf(node.data.type) : null);
   const Widget = $derived(node ? widgets[node.data.type] : null);
-  const title = $derived(String(node?.data.config.label || node?.data.config.name || ''));
+  const title = $derived.by(() => {
+    const c = node?.data.config;
+    if (c?.label || c?.name) return String(c.label || c.name);
+    if (node?.data.type !== 'ui-flow') return '';
+    const tab = c?.flow ? flows.tabs.find((t) => t.id === c.flow) : flows.tabs.find((t) => t.nodes.some((n) => n.id === nodeId));
+    return tab?.label ?? '';
+  });
 </script>
 
 <div class="card" class:editing class:compact>

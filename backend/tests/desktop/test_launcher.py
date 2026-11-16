@@ -1,0 +1,228 @@
+"""Desktop launcher: everything but the window itself (no GUI needed)."""
+
+import json
+import socket
+import sys
+import urllib.request
+from pathlib import Path
+
+import pytest
+
+from bluenode import desktop
+from bluenode.desktop import EmbeddedServer, ProjectLock, bind_socket, data_dir
+from bluenode.server import create_app
+
+
+def get(port: int, path: str) -> dict:
+    with urllib.request.urlopen(f"http://127.0.0.1:{port}{path}", timeout=5) as r:
+        return json.loads(r.read())
+
+
+# ---- port -------------------------------------------------------------------
+
+
+def test_bind_prefers_the_requested_port() -> None:
+    probe = bind_socket("127.0.0.1", 0)
+    free = probe.getsockname()[1]
+    probe.close()
+    sock = bind_socket("127.0.0.1", free, tries=1)
+    try:
+        assert sock.getsockname()[1] == free
+    finally:
+        sock.close()
+
+
+def test_bind_skips_a_busy_port() -> None:
+    busy = bind_socket("127.0.0.1", 0)
+    port = busy.getsockname()[1]
+    try:
+        sock = bind_socket("127.0.0.1", port, tries=3)
+        try:
+            assert sock.getsockname()[1] != port
+        finally:
+            sock.close()
+    finally:
+        busy.close()
+
+
+def test_bind_falls_back_to_any_free_port() -> None:
+    busy = bind_socket("127.0.0.1", 0)
+    port = busy.getsockname()[1]
+    try:
+        sock = bind_socket(
+            "127.0.0.1", port, tries=1
+        )  # only the busy one to try, then 0
+        try:
+            assert sock.getsockname()[1] not in (0, port)
+        finally:
+            sock.close()
+    finally:
+        busy.close()
+
+
+def test_bound_socket_listens() -> None:
+    sock = bind_socket("127.0.0.1", 0)
+    try:
+        client = socket.create_connection(sock.getsockname(), timeout=2)
+        client.close()
+    finally:
+        sock.close()
+
+
+# ---- project lock ------------------------------------------------------------
+
+
+def test_lock_is_exclusive(tmp_path: Path) -> None:
+    first, second = ProjectLock(tmp_path), ProjectLock(tmp_path)
+    assert first.acquire()
+    try:
+        assert not second.acquire()
+    finally:
+        first.release()
+    assert second.acquire()
+    second.release()
+
+
+def test_lock_file_removed_on_release(tmp_path: Path) -> None:
+    lock = ProjectLock(tmp_path)
+    assert lock.acquire()
+    assert lock.path.exists()
+    lock.release()
+    assert not lock.path.exists()
+
+
+def test_release_twice_is_harmless(tmp_path: Path) -> None:
+    lock = ProjectLock(tmp_path)
+    lock.release()  # never acquired
+    assert lock.acquire()
+    lock.release()
+    lock.release()
+
+
+def test_stale_lock_file_does_not_block(tmp_path: Path) -> None:
+    (tmp_path / ".bluenode.lock").write_text("")  # left behind by a killed app
+    lock = ProjectLock(tmp_path)
+    assert lock.acquire()
+    lock.release()
+
+
+def test_different_projects_lock_independently(tmp_path: Path) -> None:
+    (tmp_path / "a").mkdir()
+    (tmp_path / "b").mkdir()
+    a, b = ProjectLock(tmp_path / "a"), ProjectLock(tmp_path / "b")
+    assert a.acquire() and b.acquire()
+    a.release()
+    b.release()
+
+
+# ---- embedded server ----------------------------------------------------------
+
+
+def test_embedded_server_serves_and_stops(tmp_path: Path) -> None:
+    server = EmbeddedServer(create_app(tmp_path), bind_socket("127.0.0.1", 0))
+    server.start()
+    try:
+        assert get(server.port, "/api/info")["name"] == tmp_path.name
+    finally:
+        server.stop()
+    assert not server.thread.is_alive()
+    with pytest.raises(OSError):
+        get(server.port, "/api/info")
+
+
+def test_embedded_server_runs_the_project_flows(tmp_path: Path) -> None:
+    (tmp_path / "flows").mkdir()
+    (tmp_path / "flows" / "main.yaml").write_text(
+        "id: main\nlabel: Main\nnodes:\n  - id: n1\n    type: inject\n    config: {}\n"
+    )
+    server = EmbeddedServer(create_app(tmp_path), bind_socket("127.0.0.1", 0))
+    server.start()
+    try:
+        flows = get(server.port, "/api/flows")
+        assert [n["id"] for t in flows["tabs"] for n in t["nodes"]] == ["n1"]
+    finally:
+        server.stop()
+
+
+def test_embedded_server_start_failure_is_reported(tmp_path: Path) -> None:
+    async def broken(scope, receive, send):
+        if scope["type"] == "lifespan":
+            await receive()
+            await send({"type": "lifespan.startup.failed", "message": "boom"})
+
+    server = EmbeddedServer(broken, bind_socket("127.0.0.1", 0))
+    with pytest.raises(RuntimeError, match="did not start"):
+        server.start(timeout=10)
+    assert not server.thread.is_alive()
+
+
+# ---- folders and CLI ----------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("platform", "env", "expected"),
+    [
+        ("linux", {"XDG_DATA_HOME": "/x/data"}, Path("/x/data/bluenode")),
+        ("linux", {}, Path.home() / ".local/share/bluenode"),
+        ("darwin", {}, Path.home() / "Library/Application Support/BlueNode"),
+        ("win32", {"APPDATA": "/x/roaming"}, Path("/x/roaming/BlueNode")),
+    ],
+)
+def test_data_dir_per_os(
+    monkeypatch: pytest.MonkeyPatch, platform: str, env: dict, expected: Path
+) -> None:
+    monkeypatch.setattr(sys, "platform", platform)
+    for key in ("XDG_DATA_HOME", "APPDATA"):
+        monkeypatch.delenv(key, raising=False)
+    for key, value in env.items():
+        monkeypatch.setenv(key, value)
+    assert data_dir() == expected
+
+
+def test_gui_backend(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("BLUENODE_GUI", raising=False)
+    monkeypatch.setattr(sys, "platform", "linux")
+    assert desktop.gui_backend() == "qt"
+    monkeypatch.setattr(sys, "platform", "darwin")
+    assert desktop.gui_backend() is None
+    monkeypatch.setenv("BLUENODE_GUI", "gtk")
+    assert desktop.gui_backend() == "gtk"
+
+
+def test_bundled_ui_dir_only_when_frozen(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delattr(sys, "_MEIPASS", raising=False)
+    assert desktop.bundled_ui_dir() is None
+    monkeypatch.setattr(sys, "_MEIPASS", "/frozen", raising=False)
+    assert desktop.bundled_ui_dir() == Path("/frozen/ui")
+
+
+def test_icon_is_shipped() -> None:
+    assert desktop.icon_path() is not None
+
+
+def test_missing_ui_is_reported(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys
+) -> None:
+    pytest.importorskip("webview")
+    monkeypatch.chdir(tmp_path)
+    assert desktop.main([str(tmp_path / "p"), "--ui", str(tmp_path / "nope")]) == 2
+    assert "UI not found" in capsys.readouterr().err
+
+
+def test_already_running_project_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys
+) -> None:
+    pytest.importorskip("webview")
+    ui = tmp_path / "ui"
+    ui.mkdir()
+    (ui / "index.html").write_text("<html></html>")
+    project = tmp_path / "p"
+    project.mkdir()
+    monkeypatch.chdir(tmp_path)
+    held = ProjectLock(project)
+    assert held.acquire()
+    try:
+        assert desktop.main([str(project), "--ui", str(ui)]) == 1
+        assert "already running" in capsys.readouterr().err
+    finally:
+        held.release()

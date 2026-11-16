@@ -25,7 +25,6 @@ from typing import Any
 import yaml
 
 from ..events import EventBus
-from ..node import Node
 from ..registry import Registry
 from .worker import node_classes, typed
 
@@ -51,12 +50,20 @@ def check_name(name: str) -> str:
 # ------------------------------------------------------------- the worker
 
 
+WORKER_FLAG = "--studio-worker"
+
+
+def worker_command() -> list[str]:
+    """How to start the worker: `python -m …`, or the frozen desktop binary with a flag."""
+    if getattr(sys, "frozen", False):
+        return [sys.executable, WORKER_FLAG]
+    return [sys.executable, "-m", "bluenode.studio.worker"]
+
+
 async def call_worker(request: dict[str, Any], timeout: float = DEFAULT_TIMEOUT, cwd: Path | None = None) -> dict[str, Any]:
     """Run the isolated worker; kill it if it exceeds `timeout` seconds."""
     proc = await asyncio.create_subprocess_exec(
-        sys.executable,
-        "-m",
-        "bluenode.studio.worker",
+        *worker_command(),
         stdin=asyncio.subprocess.PIPE,
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.PIPE,

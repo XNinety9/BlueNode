@@ -209,6 +209,9 @@ class Runtime:
     async def _start_node(self, d: NodeDef) -> str | None:
         cls = self.registry.get(d.type)
         if cls is None:
+            if d.type.startswith("desktop-"):
+                self.set_status(d.id, {"color": "grey", "text": "desktop app only"})
+                return f"{d.type!r} works in the BlueNode desktop app only"
             self.set_status(d.id, {"color": "red", "text": f"unknown type {d.type}"})
             return f"unknown node type {d.type!r}"
         try:

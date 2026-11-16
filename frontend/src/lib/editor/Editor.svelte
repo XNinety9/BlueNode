@@ -153,9 +153,14 @@
     padding: var(--space-4);
   }
 
+  /* narrow (a tiled desktop window…): no palette, so two columns — a hidden grid item takes
+     no column, and the canvas would otherwise land in the palette's empty one */
   @media (max-width: 900px) {
     .editor {
-      grid-template-columns: 0 minmax(0, 1fr) 320px;
+      grid-template-columns: minmax(0, 1fr) 320px;
+    }
+    .editor.closed {
+      grid-template-columns: minmax(0, 1fr) 52px;
     }
     .editor :global(.palette) {
       display: none;

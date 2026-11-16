@@ -21,6 +21,7 @@ from bluenode.nodes.dashboard import (
     NODES,
     UiButton,
     UiChart,
+    UiFlow,
     UiGauge,
     UiNotification,
     UiSlider,
@@ -32,7 +33,7 @@ from bluenode.runtime import FlowDef, NodeDef, Runtime
 from bluenode.testing import NodeHarness
 
 REG = default_registry()
-ALL_WIDGETS = [UiButton, UiSwitch, UiSlider, UiText, UiGauge, UiChart, UiNotification]
+ALL_WIDGETS = [UiButton, UiSwitch, UiSlider, UiText, UiGauge, UiChart, UiNotification, UiFlow]
 
 
 # ----------------------------------------------------------------- helpers
@@ -97,6 +98,7 @@ async def rt():
         (UiGauge, "ui-gauge", "gauge", 1, 0),
         (UiChart, "ui-chart", "chart", 1, 0),
         (UiNotification, "ui-notification", "notification", 1, 0),
+        (UiFlow, "ui-flow", "flow", 0, 0),
     ],
 )
 def test_describe_reports_type_widget_category_and_ports(cls, type_, widget, inputs, outputs) -> None:
@@ -112,7 +114,7 @@ def test_describe_takes_description_from_docstring() -> None:
     assert UiButton.describe()["description"] == "A dashboard button that emits a message when pressed."
 
 
-def test_all_seven_widgets_are_exported_and_registered() -> None:
+def test_all_widgets_are_exported_and_registered() -> None:
     assert NODES == ALL_WIDGETS
     for cls in ALL_WIDGETS:
         assert cls.type in REG
@@ -862,3 +864,42 @@ async def test_switch_on_payload_matches_in_any_case(text: str) -> None:
     await h.start()
     await h.input({"payload": text})
     assert h.rt.widget_values[h.node.id] is True
+
+
+# ------------------------------------------------------------------ Flow view (ui-flow)
+# A display-only node: the frontend draws the flow and talks to the other nodes directly
+# (inject, widget inputs). Checklist items 3-9 have no runtime behaviour to test here.
+
+
+def test_flow_view_defaults() -> None:
+    cfg = UiFlow.Config()
+    assert (cfg.group, cfg.label, cfg.flow, cfg.interactive) == ("Home", "", "", True)
+
+
+def test_flow_view_schema_marks_the_flow_picker() -> None:
+    props = UiFlow.Config.model_json_schema()["properties"]
+    assert props["flow"]["format"] == "flow-tab"
+    assert props["group"]["format"] == "dashboard-page"
+    assert all("title" in p and "default" in p for p in props.values())
+
+
+@pytest.mark.parametrize("bad", [{"label": "x" * 201}, {"flow": "f" * 201}, {"interactive": "maybe"}])
+def test_flow_view_rejects_bad_config(bad: dict[str, Any]) -> None:
+    with pytest.raises(ValidationError):
+        UiFlow.Config.model_validate(bad)
+
+
+async def test_flow_view_has_no_runtime_behaviour() -> None:
+    h = NodeHarness(UiFlow, {"group": "Rack", "flow": "heating", "interactive": False})
+    await h.start()
+    await h.stop()
+    assert h.sent == [] and h.status is None
+
+
+async def test_flow_view_deploys_next_to_the_flow_it_shows() -> None:
+    runtime = Runtime(REG)
+    res = await runtime.deploy(
+        [FlowDef(id="f1", label="Flow 1", nodes=[NodeDef(id="v", type="ui-flow", flow_id="f1", config={"flow": "f1"}, wires=[])])]
+    )
+    assert res.errors == {} and res.started == 1
+    await runtime.stop()

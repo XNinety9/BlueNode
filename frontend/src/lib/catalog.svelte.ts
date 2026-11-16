@@ -32,10 +32,33 @@ import {
   Bell,
   FileInput,
   FileOutput,
+  Keyboard,
+  Clipboard,
+  ClipboardList,
+  Terminal,
+  Eye,
+  MessageCircleQuestionMark,
+  Lock,
+  ExternalLink,
+  Coffee,
+  AppWindow,
+  Moon,
+  BatteryMedium,
+  CirclePlay,
+  Music,
+  Workflow,
 } from '@lucide/svelte';
 import { api } from './api';
 
-export type Category = 'common' | 'function' | 'logic' | 'network' | 'dashboard' | 'storage' | 'subflows';
+export type Category =
+  | 'common'
+  | 'function'
+  | 'logic'
+  | 'network'
+  | 'dashboard'
+  | 'storage'
+  | 'desktop'
+  | 'subflows';
 
 /** The subset of JSON Schema that Pydantic emits for our configs. */
 export interface JsonSchemaProp {
@@ -48,7 +71,7 @@ export interface JsonSchemaProp {
   minimum?: number;
   maximum?: number;
   exclusiveMinimum?: number;
-  format?: 'code' | 'password' | 'textarea' | 'color' | 'dashboard-page' | 'node-list';
+  format?: 'code' | 'password' | 'textarea' | 'color' | 'dashboard-page' | 'flow-tab' | 'node-list';
   /** Show the field only when other fields have these values (a list = any of them). */
   'x-show-if'?: Record<string, unknown>;
   items?: { type?: string };
@@ -110,6 +133,21 @@ const icons: Record<string, Component> = {
   bell: Bell,
   'file-input': FileInput,
   'file-output': FileOutput,
+  keyboard: Keyboard,
+  clipboard: Clipboard,
+  'clipboard-list': ClipboardList,
+  terminal: Terminal,
+  eye: Eye,
+  'message-circle-question-mark': MessageCircleQuestionMark,
+  lock: Lock,
+  'external-link': ExternalLink,
+  coffee: Coffee,
+  'app-window': AppWindow,
+  moon: Moon,
+  'battery-medium': BatteryMedium,
+  'circle-play': CirclePlay,
+  music: Music,
+  workflow: Workflow,
 };
 
 export const categories: { id: Category; label: string }[] = [
@@ -119,6 +157,7 @@ export const categories: { id: Category; label: string }[] = [
   { id: 'network', label: 'Network' },
   { id: 'dashboard', label: 'Dashboard' },
   { id: 'storage', label: 'Storage' },
+  { id: 'desktop', label: 'Desktop' },
   { id: 'subflows', label: 'Subflows' },
 ];
 

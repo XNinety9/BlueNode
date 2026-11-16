@@ -51,6 +51,69 @@ cd backend && uv run pytest        # runtime + every node (see backend/tests/REA
 cd frontend && npm run check       # type-check the UI
 ```
 
+## Desktop app (experimental)
+
+The same runtime and UI in a native window: no Docker, no browser. The server listens on
+localhost only (port 1890, or the next free one) and stops cleanly when the window closes.
+
+```bash
+cd frontend && npm run build && cd ..
+cd backend && uv sync --extra desktop
+uv run bluenode-desktop                    # per-user project (~/.local/share/bluenode/project on Linux)
+uv run bluenode-desktop ../examples/home   # or any project folder
+uv run bluenode-desktop --lan              # also serve the network (dashboard on a phone)
+```
+
+A project can be open in one BlueNode at a time (`.bluenode.lock`). On Linux the window uses
+Qt WebEngine (pip wheels, nothing to install system-wide); on Windows and macOS, the OS web view.
+
+Closing the window keeps BlueNode running in the **system tray** (flows, shortcuts…): *Quit
+BlueNode* in the tray menu stops it (`--no-tray` to quit with the window). On Linux the app adds
+itself to the application launcher (`~/.local/share/applications/dev.bluenode.BlueNode.desktop`).
+
+The palette gets a **Desktop** category, in the desktop app only:
+
+| Node | What it does |
+| ---- | ------------ |
+| **Hotkey** | a global keyboard shortcut starts a flow (Linux: XDG GlobalShortcuts portal — KDE, GNOME 48+, Hyprland; macOS/Windows: pynput) |
+| **Notification** | desktop notification, with up to 3 buttons whose clicks come back into the flow |
+| **Clipboard** | write the payload to the clipboard, or read it |
+| **Clipboard watch** | a message each time text is copied |
+| **Ask** | asks a question in a small window (buttons, optional text field); the answer goes on in the flow |
+| **Session** | screen locked / unlocked, computer going to sleep / waking up (logind on Linux) |
+| **Open** | opens a URL, file or folder with its default application |
+| **Keep awake** | prevents sleep (and optionally the screen saver) while on (`systemd-inhibit`, `caffeinate`) |
+| **Active app** | the application in front changed (Hyprland, X11, macOS) |
+| **Idle** | nobody used the computer for N minutes, then back (Wayland idle notifications, `xprintidle`, macOS) |
+| **Power** | mains / battery and battery level (UPower, `pmset`) |
+| **Media control** / **Now playing** | play, pause, next…; what is playing (MPRIS players on Linux) |
+
+On Hyprland, bind the shortcut yourself (the node's status shows the name), e.g.
+`bind = CTRL ALT, B, global, dev.bluenode.BlueNode:ctrl-alt-b`. A flow using these nodes still
+loads on a server, where they show *desktop app only*.
+
+Two new core nodes work everywhere, server included: **Exec** (run a command: stdout, stderr and exit
+code on three outputs; the payload is passed as one argument, never as shell code) and **Watch**
+(a message when files change in a folder). Node-RED's `exec` and `watch` nodes now import as them.
+
+Standalone build (one folder, no Python needed on the target):
+
+```bash
+uv run --project backend --extra desktop --with pyinstaller pyinstaller desktop/bluenode.spec
+dist/BlueNode/BlueNode
+```
+
+## Dashboard
+
+Dashboard nodes (Button, Switch, Slider, Text, Gauge, Chart…) each own a widget; place them on a page
+in edit mode. The **Flow view** widget shows a flow tab, live, in a cell: statuses, messages pulsing
+on the wires. Tapping an Inject node injects, a Button presses it, a Switch toggles it; tapping
+another node shows its status and last message.
+
+**Kiosk mode** — for a wall or rack screen: `http://<host>:1890/#/dashboard?page=<Page>&kiosk` shows
+that page full screen, without the app bar or toolbar, its rows stretched to fill the screen height
+exactly (e.g. a 1280×400 rack display). The ⛶ button of the dashboard opens it; Escape leaves it.
+
 ## Subflows
 
 A subflow packages a group of nodes as one reusable node. Select nodes and press **Ctrl+Shift+G**
