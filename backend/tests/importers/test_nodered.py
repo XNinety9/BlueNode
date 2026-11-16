@@ -62,6 +62,14 @@ def warnings(result: dict[str, Any]) -> list[str]:
     return [i["message"] for i in result["report"] if i["level"] == "warning"]
 
 
+SERVER_TYPES = ("mqtt-broker", "server-ref")  # nodes the import adds next to the MQTT nodes that use them
+
+
+def service_wires(tab: dict[str, Any]) -> list[tuple[str, str]]:
+    """(source, target) of the service wires of a converted tab, sorted."""
+    return sorted((e["source"], e["target"]) for e in tab["edges"] if e.get("service") == "broker")
+
+
 def targets(tab: dict[str, Any], source: str, output: int = 0) -> list[str]:
     return sorted(e["target"] for e in tab["edges"] if e["source"] == source and e["output"] == output)
 
@@ -78,9 +86,14 @@ def valid(node: dict[str, Any]) -> None:
 
 
 def one(n: dict[str, Any], *others: dict[str, Any]) -> dict[str, Any]:
-    """The converted node of one Node-RED node in the test tab; `others` are configuration nodes it refers to."""
-    [converted] = convert_nodes(*others, n)["tabs"][0]["nodes"]
-    valid(converted)
+    """The converted node of one Node-RED node in the test tab; `others` are configuration nodes it refers to.
+
+    The server nodes the import adds for it (an MQTT broker, a shortcut) are checked but not returned.
+    """
+    nodes = convert_nodes(*others, n)["tabs"][0]["nodes"]
+    for converted in nodes:
+        valid(converted)
+    [converted] = [x for x in nodes if x["type"] not in SERVER_TYPES]
     return converted
 
 
@@ -130,7 +143,8 @@ def test_fixture_keeps_enabled_tabs_and_reports_the_disabled_one():
     assert [s["label"] for s in r["subflows"]] == ["Smooth"]
     assert any(i["level"] == "info" and "Old stuff" in i["message"] for i in r["report"])
     assert not any("Old stuff" in t["label"] for t in r["tabs"])
-    assert r["stats"] == {"tabs": 2, "subflows": 1, "nodes": 24, "warnings": 4}
+    # 24 converted nodes + the MQTT broker node (first tab) + its shortcut (second tab)
+    assert r["stats"] == {"tabs": 2, "subflows": 1, "nodes": 26, "warnings": 4}
 
 
 def test_fixture_node_types_per_tab():
@@ -144,13 +158,36 @@ def test_fixture_node_types_per_tab():
         "function",
         "http-request",
         "inject",
+        "mqtt-broker",  # the Home broker of the export: first used in this tab
         "mqtt-in",
         "mqtt-out",
         "subflow:aa11bb22cc33dd44",
         "switch",
         "ui-gauge",
     ]
-    assert lights == ["comment", "debug", "delay", "exec", "filter", "mqtt-out", "template", "ui-switch", "ui-text"]
+    assert lights == [
+        "comment",
+        "debug",
+        "delay",
+        "exec",
+        "filter",
+        "mqtt-out",
+        "server-ref",  # a shortcut to the broker of the Climate tab
+        "template",
+        "ui-switch",
+        "ui-text",
+    ]
+
+
+def test_fixture_mqtt_nodes_use_the_broker_through_service_wires():
+    r = convert(fixture())
+    climate, lights = tab_of(r, "Climate"), tab_of(r, "Lights")
+    [broker] = [n for n in climate["nodes"] if n["type"] == "mqtt-broker"]
+    [ref] = [n for n in lights["nodes"] if n["type"] == "server-ref"]
+    assert broker["config"]["address"] == "192.168.1.10:1883"
+    assert ref["config"]["server"] == broker["id"]
+    assert service_wires(climate) == sorted((broker["id"], n["id"]) for n in climate["nodes"] if n["type"] in ("mqtt-in", "mqtt-out"))
+    assert service_wires(lights) == [(ref["id"], "e3e3e3e3e3e3e3e3")]
 
 
 def test_fixture_link_between_tabs_is_dropped_with_a_warning():
@@ -465,46 +502,162 @@ def test_json_node_obj_and_str_actions():
 
 
 MQTT_BROKER = {"id": "b0", "type": "mqtt-broker", "broker": "192.168.1.10", "port": "1883"}
+TAB2 = {"id": "t2", "type": "tab", "label": "Other"}
 
 
-def test_mqtt_in_resolves_the_broker_and_maps_qos_and_topic():
-    r = convert_nodes(MQTT_BROKER, N("mqtt in", broker="b0", topic="home/#", qos="1", datatype="auto-detect"))
-    [n] = tab_of(r, "Test")["nodes"]
-    assert (n["type"], n["config"]) == ("mqtt-in", {"broker": "192.168.1.10:1883", "topic": "home/#", "qos": 1, "output": "auto"})
+def broker_of(r: dict[str, Any], label: str = "Test") -> dict[str, Any]:
+    """The one MQTT broker node the import added to the tab `label`."""
+    [broker] = [n for n in tab_of(r, label)["nodes"] if n["type"] == "mqtt-broker"]
+    return broker
+
+
+def test_mqtt_in_uses_the_broker_through_a_service_wire():
+    r = convert_nodes(MQTT_BROKER, N("mqtt in", id_="m1", broker="b0", topic="home/#", qos="1", datatype="auto-detect"))
+    tab = tab_of(r, "Test")
+    broker = broker_of(r)
+    assert broker["config"]["address"] == "192.168.1.10:1883"
+    assert {n["id"]: n["type"] for n in tab["nodes"]} == {"m1": "mqtt-in", broker["id"]: "mqtt-broker"}
+    [m] = [n for n in tab["nodes"] if n["type"] == "mqtt-in"]
+    assert m["config"] == {"topic": "home/#", "qos": 1, "output": "auto"}  # no broker setting any more
+    assert tab["edges"] == [{"source": broker["id"], "target": "m1", "service": "broker"}]
+    ApiFlows.model_validate({"tabs": r["tabs"], "subflows": r["subflows"]})
 
 
 @pytest.mark.parametrize("datatype, output", [("utf8", "string"), ("json", "json"), ("buffer", "bytes"), ("auto-detect", "auto")])
 def test_mqtt_in_datatype_mapping(datatype, output):
-    assert one(N("mqtt in", broker="b0", topic="t", datatype=datatype))["config"]["output"] == output
+    assert one(N("mqtt in", broker="b0", topic="t", datatype=datatype), MQTT_BROKER)["config"]["output"] == output
 
 
 def test_mqtt_in_without_topic_listens_to_everything():
-    assert one(N("mqtt in", broker="b0", topic=""))["config"]["topic"] == "#"
+    assert one(N("mqtt in", broker="b0", topic=""), MQTT_BROKER)["config"]["topic"] == "#"
 
 
 def test_mqtt_broker_url_prefix_and_port_are_resolved():
     broker = {"id": "b1", "type": "mqtt-broker", "broker": "mqtt://broker.local", "port": "1884"}
-    assert one(N("mqtt in", broker="b1", topic="t"), broker)["config"]["broker"] == "broker.local:1884"
+    assert broker_of(convert_nodes(broker, N("mqtt in", broker="b1", topic="t")))["config"]["address"] == "broker.local:1884"
     no_port = {"id": "b2", "type": "mqtt-broker", "broker": "plain.local"}
-    assert one(N("mqtt in", broker="b2", topic="t"), no_port)["config"]["broker"] == "plain.local:1883"
+    assert broker_of(convert_nodes(no_port, N("mqtt in", broker="b2", topic="t")))["config"]["address"] == "plain.local:1883"
 
 
 def test_mqtt_out_qos_topic_and_retain_text():
     cfg = one(N("mqtt out", broker="b0", topic="home/ac/set", qos="", retain="true"), MQTT_BROKER)["config"]
-    assert cfg == {"broker": "192.168.1.10:1883", "topic": "home/ac/set", "qos": 0, "retain": True}
+    assert cfg == {"topic": "home/ac/set", "qos": 0, "retain": True}
     assert one(N("mqtt out", broker="b0", topic="t", qos="2", retain="false"), MQTT_BROKER)["config"] == {
-        "broker": "192.168.1.10:1883",
         "topic": "t",
         "qos": 2,
         "retain": False,
     }
 
 
-def test_mqtt_tls_and_credentials_are_reported_not_imported():
+def test_mqtt_tls_is_imported_and_the_username_is_kept_without_its_password():
     broker = {**MQTT_BROKER, "usetls": True, "user": "u", "credentials": {"password": "p"}}
     r = convert_nodes(broker, N("mqtt out", broker="b0", topic="t"))
+    config = broker_of(r)["config"]
+    assert config["tls"] is True
+    assert config["username"] == "u"
+    assert "password" not in config  # secrets are not in the flow file: the user sets it on the broker node
     msgs = warnings(r)
-    assert any("TLS" in m for m in msgs) and any("username" in m for m in msgs)
+    assert any("password" in m for m in msgs)
+    assert not any("TLS" in m for m in msgs)
+
+
+def test_mqtt_broker_without_tls_or_username_is_imported_plain():
+    config = broker_of(convert_nodes(MQTT_BROKER, N("mqtt out", broker="b0", topic="t")))["config"]
+    assert "tls" not in config and "username" not in config
+    assert config["address"] == "192.168.1.10:1883"
+
+
+# ------------------------------------------------------------------ mqtt: broker nodes, shortcuts, options
+
+
+def test_one_broker_shared_by_two_tabs_is_a_broker_node_and_a_shortcut():
+    r = convert_nodes(MQTT_BROKER, TAB2, N("mqtt in", "m1", broker="b0", topic="a"), N("mqtt out", "m2", z="t2", broker="b0", topic="b"))
+    first, second = tab_of(r, "Test"), tab_of(r, "Other")
+    broker = broker_of(r)
+    [ref] = [n for n in second["nodes"] if n["type"] == "server-ref"]
+    assert ref["id"] == f"{broker['id']}-ref"
+    assert ref["config"]["server"] == broker["id"]  # the shortcut stands for the broker of the first tab
+    assert not [n for n in second["nodes"] if n["type"] == "mqtt-broker"]  # one broker, not one per tab
+    assert service_wires(first) == [(broker["id"], "m1")]
+    assert service_wires(second) == [(ref["id"], "m2")]
+    for node in [*first["nodes"], *second["nodes"]]:
+        valid(node)
+    ApiFlows.model_validate({"tabs": r["tabs"], "subflows": r["subflows"]})
+
+
+def test_broker_goes_to_the_first_tab_that_uses_it():
+    r = convert_nodes(MQTT_BROKER, TAB2, N("mqtt in", "m1", z="t2", broker="b0", topic="a"))
+    assert [n["type"] for n in tab_of(r, "Test")["nodes"]] == []
+    assert broker_of(r, "Other")["config"]["address"] == "192.168.1.10:1883"
+    assert not any(n["type"] == "server-ref" for t in r["tabs"] for n in t["nodes"])
+
+
+def test_two_different_brokers_become_two_broker_nodes_without_shortcuts():
+    brokers = [
+        {"id": "b0", "type": "mqtt-broker", "broker": "one.test", "port": "1883"},
+        {"id": "b1", "type": "mqtt-broker", "broker": "two.test", "port": "1884"},
+    ]
+    r = convert([TAB, TAB2, *brokers, N("mqtt in", "m1", broker="b0", topic="a"), N("mqtt out", "m2", z="t2", broker="b1", topic="b")])
+    assert broker_of(r, "Test")["config"]["address"] == "one.test:1883"
+    assert broker_of(r, "Other")["config"]["address"] == "two.test:1884"
+    assert not any(n["type"] == "server-ref" for t in r["tabs"] for n in t["nodes"])
+    assert service_wires(tab_of(r, "Test")) == [(broker_of(r, "Test")["id"], "m1")]
+    assert service_wires(tab_of(r, "Other")) == [(broker_of(r, "Other")["id"], "m2")]
+    ApiFlows.model_validate({"tabs": r["tabs"], "subflows": r["subflows"]})
+
+
+@pytest.mark.parametrize(
+    ("keepalive", "expected"),
+    [("abc", 60), (None, 60), ("1", 5), (1, 5), ("99999", 3600), ("30", 30), (7200, 3600)],
+    ids=["text-falls-back", "missing", "one-is-raised-to-five", "int-one", "huge-is-capped", "thirty", "int-capped"],
+)
+def test_keepalive_is_clamped_to_the_broker_range(keepalive, expected):
+    broker = {"id": "k1", "type": "mqtt-broker", "broker": "x.test", "keepalive": keepalive}
+    config = broker_of(convert_nodes(broker, N("mqtt in", broker="k1", topic="t")))["config"]
+    assert REGISTRY.get("mqtt-broker").Config.model_validate(config).keepalive == expected
+
+
+def test_client_id_is_kept_and_limited_to_the_api_length():
+    short = {"id": "k1", "type": "mqtt-broker", "broker": "x.test", "clientid": "bn-1"}
+    assert broker_of(convert_nodes(short, N("mqtt in", broker="k1", topic="t")))["config"]["client_id"] == "bn-1"
+    long = {"id": "k2", "type": "mqtt-broker", "broker": "x.test", "clientid": "c" * 300}
+    config = broker_of(convert_nodes(long, N("mqtt in", broker="k2", topic="t")))["config"]
+    assert config["client_id"] == "c" * 200
+    assert REGISTRY.get("mqtt-broker").Config.model_validate(config).client_id == "c" * 200
+
+
+def test_blank_client_id_is_not_imported():
+    blank = {"id": "k1", "type": "mqtt-broker", "broker": "x.test", "clientid": "   "}
+    assert "client_id" not in broker_of(convert_nodes(blank, N("mqtt in", broker="k1", topic="t")))["config"]
+
+
+def test_invalid_broker_address_falls_back_to_localhost_with_a_warning():
+    bad = {"id": "k1", "type": "mqtt-broker", "broker": "bad host:notaport"}
+    r = convert_nodes(bad, N("mqtt in", broker="k1", topic="t"))
+    assert broker_of(r)["config"]["address"] == "localhost:1883"
+    assert any("bad host:notaport" in m and "localhost:1883" in m for m in warnings(r))
+    ApiFlows.model_validate({"tabs": r["tabs"], "subflows": r["subflows"]})
+
+
+def test_missing_broker_configuration_falls_back_to_localhost_with_a_warning():
+    r = convert_nodes(N("mqtt in", broker="gone", topic="t"))
+    assert broker_of(r)["config"]["address"] == "localhost:1883"
+    assert any("not found in the export" in m for m in warnings(r))
+
+
+def test_two_brokers_on_the_same_address_keep_their_own_settings():
+    reader = {"id": "b0", "type": "mqtt-broker", "broker": "plc.local", "port": "1883", "user": "reader"}
+    admin = {"id": "b1", "type": "mqtt-broker", "broker": "plc.local", "port": "1883", "user": "admin", "usetls": True}
+    r = convert_nodes(reader, admin, N("mqtt in", "m1", broker="b0", topic="a"), N("mqtt out", "m2", broker="b1", topic="b"))
+    tab = tab_of(r, "Test")
+    [source] = [e["source"] for e in tab["edges"] if e.get("service") == "broker" and e["target"] == "m2"]
+    used_by_admin = next(n for n in tab["nodes"] if n["id"] == source)
+    assert used_by_admin["config"]["username"] == "admin"
+    assert used_by_admin["config"]["tls"] is True
+
+
+def test_broker_node_takes_the_name_of_the_node_red_broker():
+    assert broker_of(convert(fixture()), "Climate")["config"]["name"] == "Home broker"
 
 
 # ------------------------------------------------------------------ handlers: http
@@ -639,8 +792,10 @@ def test_file_in_format_becomes_mode(fmt, mode):
 def test_every_handler_converts_a_bare_node_without_placeholder(type_):
     r = convert_nodes(N(type_))
     assert not any("no BlueNode equivalent" in w for w in warnings(r))
-    [n] = tab_of(r, "Test")["nodes"]
-    valid(n)
+    nodes = tab_of(r, "Test")["nodes"]
+    for n in nodes:
+        valid(n)
+    [n] = [x for x in nodes if x["type"] not in SERVER_TYPES]  # a bare MQTT node also gets its (default) broker
 
 
 def test_unknown_type_becomes_a_placeholder_with_its_outputs_and_a_warning():
@@ -857,8 +1012,9 @@ GARBAGE = [
 @pytest.mark.parametrize("node", GARBAGE, ids=[f"{i}-{n['type']}" for i, n in enumerate(GARBAGE)])
 def test_garbage_settings_convert_without_raising(node):
     nodes = tab_of(convert_nodes(node), "Test")["nodes"]
-    assert len(nodes) == 1
-    valid(nodes[0])
+    assert len([n for n in nodes if n["type"] not in SERVER_TYPES]) == 1
+    for n in nodes:
+        valid(n)
 
 
 REPORTED = [
@@ -894,7 +1050,7 @@ def test_inject_zero_or_negative_repeat_means_no_repeat(repeat):
 
 
 def test_mqtt_out_retain_given_as_a_boolean():
-    assert one(N("mqtt out", broker="b0", topic="t", qos=0, retain=True))["config"]["retain"] is True
+    assert one(N("mqtt out", broker="b0", topic="t", qos=0, retain=True), MQTT_BROKER)["config"]["retain"] is True
 
 
 

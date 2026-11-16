@@ -36,7 +36,7 @@ if TYPE_CHECKING:
 Msg = dict[str, Any]
 SendFn = Callable[..., Awaitable[None]]
 StatusColor = Literal["green", "blue", "yellow", "red", "grey"]
-Category = Literal["common", "function", "logic", "network", "dashboard", "storage", "desktop"]
+Category = Literal["common", "function", "logic", "network", "dashboard", "storage", "desktop", "servers"]
 
 log = logging.getLogger("bluenode.node")
 
@@ -140,6 +140,8 @@ class Node:
     outputs: ClassVar[int] = 1
     output_labels: ClassVar[list[str]] = []
     widget: ClassVar[str | None] = None  # dashboard widget kind, e.g. "gauge"
+    # servers the node needs, wired to its service ports: slot -> kind, e.g. {"broker": "mqtt"}
+    uses: ClassVar[dict[str, str]] = {}
     # Markdown help shown in the editor. By default: the class docstring (its first line is
     # the short description of the palette). Set it explicitly to load it from elsewhere.
     help: ClassVar[str | None] = None
@@ -154,6 +156,7 @@ class Node:
         self.id = id
         self.config = config
         self.flow_id = flow_id
+        self.servers: dict[str, Server] = {}  # slot -> the running server wired to it (set before start)
         self._rt = runtime
         self._queue: asyncio.Queue[Msg] = asyncio.Queue(maxsize=1000)
         self._tasks: set[asyncio.Task[Any]] = set()
@@ -293,5 +296,29 @@ class Node:
             "outputs": cls.outputs,
             "outputLabels": cls.output_labels or None,
             "widget": cls.widget,
+            "uses": dict(cls.uses) or None,
+            "provides": getattr(cls, "provides", None),
             "config": cls.Config.model_json_schema(),
         }
+
+    def server(self, slot: str) -> Server | None:
+        """The server wired to this node's service port `slot`, or None when nothing is connected."""
+        return self.servers.get(slot)
+
+
+class Server(Node):
+    """A shared connection (an MQTT broker, an HTTP endpoint…) that other nodes use through a service wire.
+
+    A server node has no message input or output, only a service port. The nodes wired to it get it
+    with `self.server("<slot>")`; it starts before them and they restart when it changes. Subclasses
+    set `provides` (the kind of service, e.g. "mqtt") and open/close their connection in
+    `on_start` / `on_stop`.
+    """
+
+    category: ClassVar[Category] = "servers"
+    inputs = 0
+    outputs = 0
+    provides: ClassVar[str] = ""
+
+    async def on_message(self, msg: Msg, send: SendFn) -> None:
+        """No input."""

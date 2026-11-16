@@ -15,10 +15,12 @@
   import type { ClipboardData } from '../stores/flows.svelte';
   import BlueNode from './BlueNode.svelte';
   import PulseEdge from './PulseEdge.svelte';
+  import ServiceEdge from './ServiceEdge.svelte';
   import { flows } from '../stores/flows.svelte';
   import { ui } from '../stores/ui.svelte';
   import { findType } from '../catalog.svelte';
-  import type { BNData } from '../types';
+  import { SERVICE_OUT, slotOf, type BNData } from '../types';
+  import type { Connection } from '@xyflow/svelte';
   import { canvas } from './canvas';
   import { autoLayout } from './layout';
   import EdgePeek from './EdgePeek.svelte';
@@ -26,8 +28,30 @@
 
   let { onselect }: { onselect: () => void } = $props();
 
+  /** the kind of service a node provides: its own, or (a shortcut) its server's */
+  function provided(nodeId: string): string | null {
+    const n = flows.findNode(nodeId);
+    if (!n) return null;
+    if (n.data.type === 'server-ref') {
+      const target = flows.findNode(String(n.data.config.server ?? ''));
+      return target ? (findType(target.data.type)?.provides ?? null) : null;
+    }
+    return findType(n.data.type)?.provides ?? null;
+  }
+
+  /** message ports connect to message ports; a server only to a service port of its kind */
+  function isValidConnection(c: Connection | { source: string; target: string; sourceHandle?: string | null; targetHandle?: string | null }) {
+    const slot = slotOf(c.targetHandle);
+    const fromServer = c.sourceHandle === SERVICE_OUT;
+    if (fromServer !== (slot !== null)) return false;
+    if (!fromServer) return true;
+    const target = flows.findNode(c.target);
+    const kind = target ? findType(target.data.type)?.uses?.[slot!] : undefined;
+    return !!kind && provided(c.source) === kind;
+  }
+
   const nodeTypes: NodeTypes = { bn: BlueNode as NodeTypes[string] };
-  const edgeTypes: EdgeTypes = { pulse: PulseEdge };
+  const edgeTypes: EdgeTypes = { pulse: PulseEdge, service: ServiceEdge };
 
   const { screenToFlowPosition, fitView, zoomIn, zoomOut, setCenter, getViewport } = useSvelteFlow();
   let wrapper: HTMLDivElement;
@@ -91,7 +115,7 @@
     flows.paste(data, at);
   }
 
-  canvas.addAtCenter = (type) => {
+  canvas.addAtCenter = (type, config) => {
     const sf = flows.subflowOfType(type);
     if (sf && !flows.canPlace(sf.id)) {
       live.toast('A subflow cannot contain itself', 'warning', 3);
@@ -99,7 +123,7 @@
     }
     const r = wrapper.getBoundingClientRect();
     const p = screenToFlowPosition({ x: r.left + r.width / 2 - 85, y: r.top + r.height / 2 - 24 });
-    flows.addNode(type, p);
+    flows.addNode(type, p, config);
     onselect();
   };
   canvas.fitView = () => fitView({ padding: 0.2, maxZoom: 1.2, duration: 400 });
@@ -142,7 +166,13 @@
       return;
     }
     const p = screenToFlowPosition({ x: e.clientX - 85, y: e.clientY - 24 });
-    flows.addNode(type, p);
+    let config: Record<string, unknown> | undefined;
+    try {
+      config = JSON.parse(e.dataTransfer?.getData('application/bluenode-config') || 'null') ?? undefined;
+    } catch {
+      config = undefined;
+    }
+    flows.addNode(type, p, config);
     onselect();
   }
 
@@ -227,9 +257,16 @@
         deleteKey={['Backspace', 'Delete']}
         multiSelectionKey={['Shift', 'Control', 'Meta']}
         proOptions={{ hideAttribution: true }}
+        {isValidConnection}
         onbeforeconnect={(connection) => {
           flows.checkpoint();
-          return connection;
+          const slot = slotOf(connection.targetHandle);
+          if (connection.sourceHandle !== SERVICE_OUT || !slot) return connection;
+          // one server per service port: a new wire replaces the old one
+          flows.active.edges = flows.active.edges.filter(
+            (e) => !(e.target === connection.target && e.targetHandle === connection.targetHandle),
+          );
+          return { ...connection, id: `${connection.source}=>${connection.target}.${slot}`, type: 'service' };
         }}
         onbeforedelete={async () => {
           flows.checkpoint();

@@ -75,6 +75,15 @@
           <p class="help">{selected.length} selected</p>
         {:else if p.format === 'code'}
           <CodeEditor value={String(v ?? '')} onchange={(s) => onchange(key, s)} height={300} />
+        {:else if p.format === 'server-ref'}
+          <select id="f-{key}" class="input" value={String(v ?? '')} onchange={(e) => onchange(key, e.currentTarget.value)}>
+            {#each flows.tabs as tab (tab.id)}
+              {#each tab.nodes.filter((n) => { const p = typeOf(n.data.type).provides; return p && p !== '*'; }) as n (n.id)}
+                <option value={n.id}>{n.data.config.name || typeOf(n.data.type).label} — {tab.label}</option>
+              {/each}
+            {/each}
+            {#if v && !flows.findNode(String(v))}<option value={String(v)}>{String(v)} (deleted)</option>{/if}
+          </select>
         {:else if p.format === 'flow-tab'}
           <select id="f-{key}" class="input" value={String(v ?? '')} onchange={(e) => onchange(key, e.currentTarget.value)}>
             <option value="">This flow</option>

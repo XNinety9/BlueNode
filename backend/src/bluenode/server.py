@@ -4,31 +4,37 @@ from __future__ import annotations
 
 import asyncio
 import json
-import math
 import logging
+import math
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Any
+from typing import Annotated, Any, Literal
 
 from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
-from typing import Annotated, Literal
-
-from pydantic import AfterValidator, BaseModel, ConfigDict, Field, model_validator
+from pydantic import (
+    AfterValidator,
+    BaseModel,
+    ConfigDict,
+    Field,
+    model_serializer,
+    model_validator,
+)
 
 from . import __version__
 from .events import sanitize
+from .importers.nodered import convert as convert_node_red
 from .jsonutil import jsonable
 from .project import ID_PATTERN, Project
 from .registry import Registry, default_registry
 from .runtime import FlowDef, NodeDef, Runtime
-from .watchdog import LoopWatchdog
-from .importers.nodered import convert as convert_node_red
-from .subflows import SubflowDef, SubflowParam, check_param, find_cycle, sync_types
+from .servers import migrate_defs
 from .studio import templates as studio_templates
 from .studio.service import Studio, StudioError
+from .subflows import SubflowDef, SubflowParam, check_param, find_cycle, sync_types
+from .watchdog import LoopWatchdog
 
 log = logging.getLogger("bluenode.server")
 
@@ -55,6 +61,15 @@ class ApiEdge(BaseModel):
     source: ID
     output: int = Field(default=0, ge=0, lt=MAX_OUTPUTS)
     target: ID
+    # a service wire: from a server node to the target's service port `service` (e.g. "broker")
+    service: str | None = Field(default=None, min_length=1, max_length=40, pattern=r"^[a-z][a-z0-9_]*$")
+
+    @model_serializer(mode="wrap")
+    def _drop_empty_service(self, handler: Any) -> dict[str, Any]:
+        data = handler(self)
+        if data.get("service") is None:
+            data.pop("service", None)  # message wires keep their usual shape
+        return data
 
 
 class ApiTab(BaseModel):
@@ -174,6 +189,7 @@ class StudioCases(BaseModel):
 def _graph_api(defs: list[NodeDef]) -> tuple[list[ApiNode], list[ApiEdge]]:
     nodes = [ApiNode(id=n.id, type=n.type, x=n.position[0], y=n.position[1], config=n.config) for n in defs]
     edges = [ApiEdge(source=n.id, output=i, target=t) for n in defs for i, targets in enumerate(n.wires) for t in targets]
+    edges += [ApiEdge(source=sid, target=n.id, service=slot) for n in defs for slot, sid in n.uses.items()]
     return nodes, edges
 
 
@@ -207,13 +223,18 @@ def _graph_defs(tab: ApiTab, registry: Registry | None) -> list[NodeDef]:
         n_out = int(n.config.get("outputs", 0)) if cls and "outputs" in cls.Config.model_fields else 0
         n_out = max(n_out, cls.outputs if cls else 0)
         wires: list[list[str]] = [[] for _ in range(n_out)]
+        uses = {e.service: e.source for e in tab.edges if e.service and e.target == n.id and e.source in ids}
         for e in tab.edges:
+            if e.service:
+                continue
             if e.source == n.id and e.target in ids:
                 while len(wires) <= e.output:
                     wires.append([])
                 if e.target not in wires[e.output]:
                     wires[e.output].append(e.target)
-        defs.append(NodeDef(id=n.id, type=n.type, flow_id=tab.id, config=n.config, position=(n.x, n.y), wires=wires))
+        defs.append(
+            NodeDef(id=n.id, type=n.type, flow_id=tab.id, config=n.config, position=(n.x, n.y), wires=wires, uses=uses)
+        )
     return defs
 
 
@@ -249,8 +270,12 @@ def create_app(project_dir: Path, ui_dir: Path | None = None, registry: Registry
     async def lifespan(app: FastAPI):  # noqa: ANN202
         studio.load_all()  # project nodes must exist before the flows that use them start
         subflows = project.load_subflows()
+        flows = project.load_flows()
+        if migrate_defs(flows, subflows):  # flows written before server nodes existed
+            project.save_flows(flows, subflows)
+            log.info("flows migrated to MQTT broker nodes and saved")
         sync_types(registry, subflows)
-        await runtime.deploy(project.load_flows(), subflows)
+        await runtime.deploy(flows, subflows)
         await watchdog.start()
         yield
         await watchdog.stop()

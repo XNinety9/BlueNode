@@ -1,7 +1,7 @@
 <script lang="ts">
-  import { Search, ChevronDown, Package, Plus, Pencil } from '@lucide/svelte';
+  import { Search, ChevronDown, Package, Plus, Pencil, Link } from '@lucide/svelte';
   import { slide } from 'svelte/transition';
-  import { categories, allTypes, type NodeType } from '../catalog.svelte';
+  import { categories, allTypes, typeOf, type NodeType } from '../catalog.svelte';
   import { canvas } from './canvas';
   import { ui } from '../stores/ui.svelte';
   import { flows } from '../stores/flows.svelte';
@@ -16,6 +16,7 @@
         items: allTypes().filter(
           (t) =>
             t.category === c.id &&
+            t.type !== 'server-ref' && // created from a server of another tab (below)
             placeable(t) &&
             (!query ||
               t.label.toLowerCase().includes(query.toLowerCase()) ||
@@ -23,8 +24,32 @@
         ),
       }))
       // the Subflows group always shows, for its "New subflow" button
-      .filter((g) => g.items.length || (g.id === 'subflows' && !query)),
+      .filter((g) => g.items.length || (g.id === 'subflows' && !query) || (g.id === 'servers' && shortcuts.length)),
   );
+
+  /** Servers of the other tabs: dropping one adds a shortcut to it here (service wires stay in a tab). */
+  const shortcuts = $derived.by(() => {
+    const here = flows.active?.id;
+    const out: { id: string; name: string; tab: string; kind: NodeType }[] = [];
+    for (const tab of flows.tabs) {
+      if (tab.id === here) continue;
+      for (const n of tab.nodes) {
+        const t = typeOf(n.data.type);
+        if (!t.provides || t.provides === '*') continue;
+        const name = String(n.data.config.name || t.label);
+        if (query && !name.toLowerCase().includes(query.toLowerCase())) continue;
+        out.push({ id: n.id, name, tab: tab.label, kind: t });
+      }
+    }
+    return out;
+  });
+  const refConfig = (s: { id: string; name: string }) => ({ server: s.id, name: s.name });
+
+  function ondragshortcut(e: DragEvent, s: { id: string; name: string }) {
+    e.dataTransfer?.setData('application/bluenode', 'server-ref');
+    e.dataTransfer?.setData('application/bluenode-config', JSON.stringify(refConfig(s)));
+    if (e.dataTransfer) e.dataTransfer.effectAllowed = 'move';
+  }
 
   /** Ports only inside a subflow; a subflow never inside itself. */
   function placeable(t: NodeType): boolean {
@@ -68,6 +93,25 @@
               <button class="new-subflow" onclick={newSubflow} title="Create an empty subflow (or select nodes and press Ctrl+Shift+G)">
                 <Plus size={13} /> New subflow
               </button>
+            {/if}
+            {#if g.id === 'servers'}
+              {#each shortcuts as s (s.id)}
+                <div
+                  class="item shortcut"
+                  role="button"
+                  tabindex="0"
+                  draggable="true"
+                  title="Shortcut to “{s.name}” (tab {s.tab}): wire it like the server itself"
+                  style="--cat: var(--cat-servers)"
+                  ondragstart={(e) => ondragshortcut(e, s)}
+                  ondblclick={() => canvas.addAtCenter('server-ref', refConfig(s))}
+                  onkeydown={(e) => e.key === 'Enter' && canvas.addAtCenter('server-ref', refConfig(s))}
+                >
+                  <span class="icon"><Link size={14} strokeWidth={2.1} /></span>
+                  <span class="name">{s.name}</span>
+                  <span class="tag" title="Server of the tab {s.tab}">{s.tab}</span>
+                </div>
+              {/each}
             {/if}
             {#each g.items as t (t.type)}
               <div

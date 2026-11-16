@@ -5,6 +5,7 @@
   import { X } from '@lucide/svelte';
   import BlueNode from '../../editor/BlueNode.svelte';
   import PulseEdge from '../../editor/PulseEdge.svelte';
+  import ServiceEdge from '../../editor/ServiceEdge.svelte';
   import JsonTree from '../../editor/JsonTree.svelte';
   import { flows } from '../../stores/flows.svelte';
   import { live } from '../../stores/live.svelte';
@@ -14,7 +15,7 @@
   let { tabId, interactive, self }: { tabId: string | null; interactive: boolean; self: string } = $props();
 
   const nodeTypes: NodeTypes = { bn: BlueNode as NodeTypes[string] };
-  const edgeTypes: EdgeTypes = { pulse: PulseEdge };
+  const edgeTypes: EdgeTypes = { pulse: PulseEdge, service: ServiceEdge };
   const { fitView } = useSvelteFlow();
 
   /** node types a tap acts on (when interactive) */
@@ -37,7 +38,9 @@
       connectable: false,
       class: canAct && n.data.type in ACTIONS ? 'tappable' : '',
     }));
-    edges = (t?.edges ?? []).filter((e) => e.source !== self && e.target !== self).map((e) => ({ ...e, type: 'pulse', selected: false, selectable: false }));
+    edges = (t?.edges ?? [])
+      .filter((e) => e.source !== self && e.target !== self)
+      .map((e) => ({ ...e, type: e.type === 'service' ? 'service' : 'pulse', selected: false, selectable: false }));
     untrack(scheduleRefit);
   });
 

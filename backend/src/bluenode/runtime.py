@@ -26,6 +26,7 @@ if TYPE_CHECKING:
 log = logging.getLogger("bluenode.runtime")
 
 DEBUG_BUFFER = 500
+SERVER_REF = "server-ref"  # a shortcut to a server of another tab
 
 _ENV_REF = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-([^}]*))?\}")
 
@@ -62,6 +63,7 @@ class NodeDef:
     position: tuple[float, float] = (0.0, 0.0)
     wires: list[list[str]] = field(default_factory=list)
     env: dict[str, str] | None = None  # subflow parameters seen by the node as ${name}
+    uses: dict[str, str] = field(default_factory=dict)  # service slot -> server node id (service wires)
 
     def same_instance(self, other: NodeDef, registry: Registry) -> bool:
         """True if `other` can keep the running instance (only position/wires changed).
@@ -69,6 +71,8 @@ class NodeDef:
         Configs are compared after validation, so `{}` and `{"x": <default>}` are equal.
         """
         if self.type != other.type or self.flow_id != other.flow_id or (self.env or {}) != (other.env or {}):
+            return False
+        if self.uses != other.uses:
             return False
         return _effective(self, registry) == _effective(other, registry)
 
@@ -149,6 +153,8 @@ class Runtime:
                 # the node's class was reloaded (Node Studio) → restart with the new code
                 or (nid in self.nodes and type(self.nodes[nid]) is not self.registry.get(old.type))
             ]
+            # a node using a server that restarts holds its old connection: restart it too
+            to_stop += self._users_of(set(to_stop), new_defs)
             await asyncio.gather(*(self._stop_node(nid) for nid in to_stop))
             res.stopped = len(to_stop)
 
@@ -173,8 +179,10 @@ class Runtime:
                 res.errors[nid] = err
                 self.set_status(nid, {"color": "red", "text": f"cannot expand — {err}"})
 
-            # 3. start new / modified nodes
-            to_start = [d for nid, d in new_defs.items() if nid not in self.nodes]
+            # 3. start new / modified nodes — servers first: the nodes using them get them at start
+            to_start = sorted(
+                (d for nid, d in new_defs.items() if nid not in self.nodes), key=lambda d: not self._is_server(d.type)
+            )
             # Status nodes started now get every status once, by replay after all nodes started,
             # whatever the start order — so live delivery to them is held back meanwhile
             self._held_status_nodes = {d.id for d in to_start if d.type == "status"}
@@ -223,6 +231,7 @@ class Runtime:
             return text
         node = cls(d.id, cfg, self, d.flow_id)
         node.env = dict(d.env or {})
+        node.servers = self._servers_for(d, cls)
         self.nodes[d.id] = node
         try:
             await node._start()
@@ -239,6 +248,58 @@ class Runtime:
                 log.exception("cleanup after failed start of %s", d.id)
             return f"{type(exc).__name__}: {exc}"
         return None
+
+    # ----------------------------------------------------------------- servers
+
+    def _is_server(self, type_: str) -> bool:
+        from .node import Server
+
+        cls = self.registry.get(type_)
+        return cls is not None and (issubclass(cls, Server) or type_ == SERVER_REF)
+
+    def resolve_server(self, node_id: str, defs: dict[str, NodeDef] | None = None) -> str | None:
+        """The id of the server a service wire points to, following shortcuts to it."""
+        defs = self.defs if defs is None else defs
+        for _ in range(8):  # a chain of shortcuts, cut short if it loops
+            d = defs.get(node_id)
+            if d is None:
+                return None
+            if d.type != SERVER_REF:
+                return node_id
+            node_id = str(d.config.get("server") or "")
+        return None
+
+    def _servers_for(self, d: NodeDef, cls: type[Node]) -> dict[str, Any]:
+        """slot -> running server of the right kind, for the service wires of `d`."""
+        from .node import Server
+
+        found: dict[str, Any] = {}
+        for slot, sid in d.uses.items():
+            if slot not in cls.uses:
+                continue
+            target = self.nodes.get(self.resolve_server(sid) or "")
+            if isinstance(target, Server) and target.provides == cls.uses[slot]:
+                found[slot] = target
+        return found
+
+    def _users_of(self, stopping: set[str], new_defs: dict[str, NodeDef]) -> list[str]:
+        """Running nodes (transitively) wired to a server that is stopping."""
+        extra: list[str] = []
+        changed = True
+        while changed:
+            changed = False
+            for nid, d in self.defs.items():
+                if nid in stopping or nid not in self.nodes:
+                    continue
+                d_now = new_defs.get(nid, d)
+                for sid in d_now.uses.values():
+                    chain = {sid, self.resolve_server(sid, new_defs) or "", self.resolve_server(sid) or ""}
+                    if chain & stopping:
+                        stopping.add(nid)
+                        extra.append(nid)
+                        changed = True
+                        break
+        return extra
 
     async def _stop_node(self, node_id: str) -> None:
         node = self.nodes.pop(node_id, None)

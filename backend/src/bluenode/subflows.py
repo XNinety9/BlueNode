@@ -331,6 +331,8 @@ class _Level:
                 position=n.position,
                 wires=wires,
                 env=self.env or None,
+                # service wires name a server of the same graph (in an instance: its own copy)
+                uses={slot: self.cid(sid) for slot, sid in n.uses.items() if sid in self.nodes},
             )
 
 

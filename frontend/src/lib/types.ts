@@ -5,7 +5,7 @@ export interface BNData extends Record<string, unknown> {
   config: Record<string, unknown>;
 }
 export type BNNode = Node<BNData, 'bn'>;
-export type BNEdge = Edge<Record<string, unknown>, 'pulse'>;
+export type BNEdge = Edge<Record<string, unknown>, 'pulse' | 'service'>;
 
 /** Wire format of the runtime API (see backend server.py). */
 export interface ApiNode {
@@ -19,6 +19,8 @@ export interface ApiEdge {
   source: string;
   output: number;
   target: string;
+  /** a service wire: from a server node to the target's service port of that name (e.g. "broker") */
+  service?: string;
 }
 export interface ApiTab {
   id: string;
@@ -40,3 +42,41 @@ export interface ApiSubflow extends ApiTab {
 }
 
 export const edgeId = (source: string, output: number, target: string) => `${source}:${output}->${target}`;
+
+/** Handle ids of service wires: the server's port, and a node's port for a slot. */
+export const SERVICE_OUT = 'svc';
+export const serviceIn = (slot: string) => `svc-${slot}`;
+export const slotOf = (handle: string | null | undefined) =>
+  handle?.startsWith('svc-') ? handle.slice(4) : null;
+export const isServiceEdge = (e: { sourceHandle?: string | null }) => e.sourceHandle === SERVICE_OUT;
+
+export function edgeFromApi(e: ApiEdge): BNEdge {
+  if (e.service) {
+    return {
+      id: `${e.source}=>${e.target}.${e.service}`,
+      source: e.source,
+      target: e.target,
+      sourceHandle: SERVICE_OUT,
+      targetHandle: serviceIn(e.service),
+      type: 'service',
+    };
+  }
+  return {
+    id: edgeId(e.source, e.output, e.target),
+    source: e.source,
+    target: e.target,
+    sourceHandle: `out-${e.output}`,
+    targetHandle: 'in',
+    type: 'pulse',
+  };
+}
+
+export function edgeToApi(e: BNEdge): ApiEdge {
+  const slot = slotOf(e.targetHandle);
+  if (isServiceEdge(e) && slot) return { source: e.source, output: 0, target: e.target, service: slot };
+  return {
+    source: e.source,
+    output: Number(String(e.sourceHandle ?? 'out-0').replace('out-', '')) || 0,
+    target: e.target,
+  };
+}
