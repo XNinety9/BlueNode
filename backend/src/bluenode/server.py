@@ -26,6 +26,7 @@ from pydantic import (
 
 from . import __version__
 from .events import sanitize
+from .fields import FieldError, validate_config
 from .importers.nodered import convert as convert_node_red
 from .jsonutil import jsonable
 from .project import ID_PATTERN, Project
@@ -173,6 +174,10 @@ def finite_json(value: Any, _depth: int = 0) -> Any:
 
 
 FiniteJson = Annotated[Any, AfterValidator(finite_json)]
+
+
+class ConfigCheck(BaseModel):
+    config: dict[str, FiniteJson] = Field(default_factory=dict)
 
 
 class WidgetInput(BaseModel):
@@ -395,6 +400,13 @@ def create_app(project_dir: Path, ui_dir: Path | None = None, registry: Registry
     @app.get("/api/node-types")
     async def node_types() -> list[dict[str, Any]]:
         return registry.describe()
+
+    @app.post("/api/node-types/{type}/validate")
+    async def validate_node_config(type: str, body: ConfigCheck) -> dict[str, list[FieldError]]:
+        cls = registry.get(type)
+        if cls is None:
+            raise HTTPException(404, f"unknown node type {type!r}")
+        return {"errors": validate_config(cls, body.config, skip_placeholders=True)}
 
     @app.get("/api/flows")
     async def get_flows() -> ApiFlows:

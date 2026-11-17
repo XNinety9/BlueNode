@@ -13,15 +13,17 @@ from __future__ import annotations
 import re
 from collections.abc import Sequence
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, TypedDict
 
-from pydantic import AfterValidator
+from pydantic import AfterValidator, ValidationError
 from pydantic import Field as PydanticField
 from pydantic.fields import FieldInfo
 from pydantic_core import PydanticUndefined
 
 if TYPE_CHECKING:
     from pydantic import BaseModel
+
+    from .node import Node
 
 # Every user-facing string of the field rules. The editor's texts live in
 # frontend/src/lib/editor/fieldtexts.ts (cahier des charges §11).
@@ -54,6 +56,19 @@ TEXTS: dict[str, str] = {
     "portable.backref": "back-references such as \\1 are not portable: repeat the pattern instead",
     "portable.quantifier": "{,n} is not portable: write {0,n}",
     "portable.comment": "(?#…) comments are not portable: remove them",
+    "portable.atomic": "atomic groups (?>…) are not portable: use a plain group (…)",
+    "portable.conditional": "conditionals (?(…)…) are not portable: write out the alternatives",
+    "portable.possessive": "possessive quantifiers such as a++ are not portable: use the plain one, such as a+",
+    "portable.posix": "POSIX classes such as [[:alpha:]] are not portable: write the characters out, for example [A-Za-z]",
+    "error.ge": "must be at least {ge}",
+    "error.le": "must be at most {le}",
+    "error.gt": "must be more than {gt}",
+    "error.lt": "must be less than {lt}",
+    "error.whole": "must be a whole number",
+    "error.number": "must be a number",
+    "error.min_length": "at least {min_length} characters",
+    "error.max_length": "at most {max_length} characters",
+    "error.choices": "must be one of: {choices}",
 }
 
 
@@ -84,6 +99,7 @@ CHECKS: dict[str, tuple[str, str]] = {
 }
 
 _FLAG_GROUP = re.compile(r"\(\?[aiLmsux-]+[:)]")
+_POSIX_CLASS = re.compile(r"\[:\^?[a-z]+:\]")  # [:alpha:] inside a bracket expression
 
 
 def _group_problem(regex: str, i: int) -> str | None:
@@ -94,6 +110,10 @@ def _group_problem(regex: str, i: int) -> str | None:
         return TEXTS["portable.lookbehind"]
     if regex.startswith("(?#", i):
         return TEXTS["portable.comment"]
+    if regex.startswith("(?>", i):
+        return TEXTS["portable.atomic"]
+    if regex.startswith("(?(", i):
+        return TEXTS["portable.conditional"]
     if _FLAG_GROUP.match(regex, i):
         return TEXTS["portable.flags"]
     return None
@@ -118,6 +138,8 @@ def portability_problem(regex: str) -> str | None:
             i += 2
             continue
         if in_class:
+            if c == "[" and _POSIX_CLASS.match(regex, i):
+                return TEXTS["portable.posix"]
             in_class = c != "]"
         elif c == "[":
             in_class = True
@@ -133,6 +155,8 @@ def portability_problem(regex: str) -> str | None:
                 return problem
         elif c == "{" and regex.startswith("{,", i):
             return TEXTS["portable.quantifier"]
+        elif c in "*+?}" and regex[i + 1 : i + 2] == "+":
+            return TEXTS["portable.possessive"]
         i += 1
     return None
 
@@ -263,4 +287,76 @@ def check_rule_fields(model: type[BaseModel]) -> None:
             )
 
 
-__all__ = ["CHECKS", "TEXTS", "Field", "FieldRuleError", "check_rule_fields", "portability_problem"]
+class FieldError(TypedDict):
+    """One problem with a node's config. `field` is the dotted location, "" for the node as a whole."""
+
+    field: str
+    message: str
+
+
+# pydantic error type -> the TEXTS key of its message, formatted with the error's ctx
+_CTX_TEXTS: dict[str, str] = {
+    "greater_than_equal": "error.ge",
+    "less_than_equal": "error.le",
+    "greater_than": "error.gt",
+    "less_than": "error.lt",
+    "int_from_float": "error.whole",
+    "int_parsing": "error.whole",
+    "float_parsing": "error.number",
+    "string_too_short": "error.min_length",
+    "string_too_long": "error.max_length",
+}
+
+
+def _choices(expected: str) -> str:
+    """pydantic's list of choices, "'a', 'b' or 'c'", as "a, b, c"."""
+    return ", ".join(item.strip("'\"") for item in re.split(r", | or ", expected))
+
+
+def _readable(error: dict[str, Any]) -> str:
+    kind = error["type"]
+    ctx = error.get("ctx") or {}
+    if kind == "value_error":  # a validator's own message, without pydantic's "Value error, " prefix
+        return str(ctx.get("error", error["msg"].removeprefix("Value error, ")))
+    if kind in ("literal_error", "enum"):
+        return TEXTS["error.choices"].format(choices=_choices(ctx["expected"]))
+    if kind in _CTX_TEXTS:
+        return TEXTS[_CTX_TEXTS[kind]].format(**ctx)
+    return str(error["msg"])
+
+
+def validate_config(cls: type[Node], config: dict[str, Any], *, skip_placeholders: bool = False) -> list[FieldError]:
+    """Every problem with `config` for the node class `cls`, in pydantic's order.
+
+    skip_placeholders: drop the errors of a field whose value is a str containing `${`, since its
+    value is only known once expanded (deploy checks the expanded value).
+    A validator raising something other than a ValueError gives one error for the node as a whole.
+    """
+    from .node import NODE_FAILURES  # node.py imports Field from this module
+
+    try:
+        cls.Config.model_validate(config)
+    except ValidationError as exc:
+        errors: list[FieldError] = []
+        for error in exc.errors():
+            loc = error["loc"]
+            value = config.get(loc[0]) if loc else None
+            if skip_placeholders and isinstance(value, str) and "${" in value:
+                continue
+            errors.append(FieldError(field=".".join(str(part) for part in loc), message=_readable(error)))
+        return errors
+    except NODE_FAILURES as exc:  # a project node's validator with a bug
+        return [FieldError(field="", message=str(exc))]
+    return []
+
+
+__all__ = [
+    "CHECKS",
+    "TEXTS",
+    "Field",
+    "FieldError",
+    "FieldRuleError",
+    "check_rule_fields",
+    "portability_problem",
+    "validate_config",
+]

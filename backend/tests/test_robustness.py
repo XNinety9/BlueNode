@@ -447,3 +447,18 @@ def test_the_import_runs_off_the_event_loop(tmp_path: Path, monkeypatch: pytest.
         r = client.post("/api/import/node-red", json={"flows": [{"id": "t", "type": "tab", "label": "T"}, {"id": "i", "type": "inject", "z": "t", "wires": [[]]}]})
         assert r.status_code == 200
     assert seen and seen[0].startswith("asyncio_")  # asyncio's default executor, not the loop's thread
+
+
+# ------------------------------------------------------------------ config validation
+
+
+def test_validate_endpoint(tmp_path: Path) -> None:
+    with TestClient(create_app(tmp_path)) as client:
+        res = client.post("/api/node-types/http-in/validate", json={"config": {"url": "/api/x"}})
+        assert res.status_code == 200
+        [error] = res.json()["errors"]
+        assert error["field"] == "url" and "reserved" in error["message"]
+        assert client.post("/api/node-types/no-such-node/validate", json={"config": {}}).status_code == 404
+        # placeholders are not checked here: deploy checks them once expanded
+        assert client.post("/api/node-types/http-in/validate", json={"config": {"url": "${X}"}}).json() == {"errors": []}
+        assert client.post("/api/node-types/http-in/validate", json={"config": {"method": "${M}"}}).json() == {"errors": []}
