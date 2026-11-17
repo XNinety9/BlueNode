@@ -262,7 +262,7 @@ class Runtime:
         except NODE_FAILURES as exc:  # a validator of a project node raising something else
             text = f"{type(exc).__name__}: {exc}"
             self.set_status(d.id, {"color": "red", "text": f"invalid config — {text}"})
-            return text, [FieldError(field="", message=str(exc))]
+            return text, [FieldError(field="", message=text)]
         try:
             node = cls(d.id, cfg, self, d.flow_id)
         except NODE_FAILURES as exc:

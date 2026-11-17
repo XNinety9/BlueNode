@@ -253,4 +253,4 @@ def test_validator_crash_is_a_field_error() -> None:
 
     errors = validate_config(_probe(Config), {"host": "x"})
     assert len(errors) == 1
-    assert errors[0]["field"] == "" and "boom" in errors[0]["message"]
+    assert errors == [{"field": "", "message": "KeyError: 'boom'"}]

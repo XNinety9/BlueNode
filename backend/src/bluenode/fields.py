@@ -346,7 +346,7 @@ def validate_config(cls: type[Node], config: dict[str, Any], *, skip_placeholder
             errors.append(FieldError(field=".".join(str(part) for part in loc), message=_readable(error)))
         return errors
     except NODE_FAILURES as exc:  # a project node's validator with a bug
-        return [FieldError(field="", message=str(exc))]
+        return [FieldError(field="", message=f"{type(exc).__name__}: {exc}")]
     return []
 
 
