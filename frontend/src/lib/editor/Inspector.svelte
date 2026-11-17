@@ -77,7 +77,11 @@
       nodeId={node.id}
       schema={t.config}
       values={node.data.config}
-      onchange={(k, v) => flows.updateConfig(node.id, k, v)}
+      serverErrors={flows.configErrors[node.id]}
+      onchange={(k, v) => {
+        flows.updateConfig(node.id, k, v);
+        flows.validateSelected();
+      }}
     />
   {/key}
 {:else if flows.active?.kind === 'subflow'}

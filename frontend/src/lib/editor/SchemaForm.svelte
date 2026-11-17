@@ -1,11 +1,13 @@
 <script lang="ts">
   // Generic form generated from a JSON Schema — the real product feeds it the
   // schema of each node's Pydantic Config model. No per-node UI code needed.
-  import type { JsonSchema } from '../catalog.svelte';
+  import type { FieldError, JsonSchema } from '../catalog.svelte';
   import CodeEditor from './CodeEditor.svelte';
   import { dashboard } from '../stores/dashboard.svelte';
   import { flows } from '../stores/flows.svelte';
   import { typeOf, type JsonSchemaProp } from '../catalog.svelte';
+  import { checkField, fieldHint } from './fieldcheck';
+  import { fieldtexts, fill } from './fieldtexts';
   import { Check } from '@lucide/svelte';
 
   // enum options keep their JSON type (QoS 0/1/2 are numbers, not strings)
@@ -16,12 +18,15 @@
     values,
     onchange,
     nodeId,
+    serverErrors = [],
   }: {
     schema: JsonSchema;
     values: Record<string, unknown>;
     onchange: (key: string, value: unknown) => void;
     /** the node being edited (for node pickers) */
     nodeId?: string;
+    /** config errors the runtime found for this node (its last deploy, or its last check) */
+    serverErrors?: FieldError[];
   } = $props();
 
   function visible(p: JsonSchemaProp): boolean {
@@ -33,6 +38,56 @@
   }
 
   const fields = $derived(Object.entries(schema.properties).filter(([, p]) => visible(p)));
+  const visibleKeys = $derived(new Set(fields.map(([key]) => key)));
+  const titleOf = (key: string) => schema.properties[key]?.title ?? key;
+
+  /** What is shown under a field: its error (the browser's first), else its hint; and where the server found it. */
+  type Status = { error?: string; hint?: string; instance?: string };
+  function statusOf(key: string, p: JsonSchemaProp, v: unknown): Status {
+    const check = checkField(p, v);
+    const served = serverErrors.filter((e) => e.field === key);
+    const error = !check.ok
+      ? check.message
+      : served.length
+        ? served.map((e) => e.message).join(fieldtexts['hint.joiner'])
+        : undefined;
+    return {
+      error,
+      hint: check.ok && check.placeholder ? fieldtexts.checkedAtStart : fieldHint(p) || undefined,
+      instance: instanceLine([...new Set(served.flatMap((e) => e.instances ?? []))]),
+    };
+  }
+
+  function instanceLine(ids: string[]): string | undefined {
+    if (ids.length === 0) return undefined;
+    const list = ids.map((id) => flows.instanceLabel(id)).join(fieldtexts['instance.separator']);
+    return fill(fieldtexts['instance.in'], { list });
+  }
+
+  /** " (shown when …)" for a hidden field, from its x-show-if. */
+  function shownWhen(key: string): string {
+    const cond = schema.properties[key]?.['x-show-if'];
+    if (!cond) return '';
+    const conditions = Object.entries(cond)
+      .map(([k, want]) =>
+        fill(fieldtexts['hidden.condition'], {
+          key: titleOf(k),
+          value: (Array.isArray(want) ? want : [want]).map(String).join(fieldtexts['hidden.or']),
+        }),
+      )
+      .join(fieldtexts['hidden.and']);
+    return ' ' + fill(fieldtexts['hidden.shown_when'], { conditions });
+  }
+
+  /** Server errors no visible field shows: on a hidden field, or on the node as a whole. */
+  const formErrors = $derived(
+    serverErrors
+      .filter((e) => e.field === '' || !visibleKeys.has(e.field))
+      .map((e) => ({
+        text: (e.field === '' ? '' : `${titleOf(e.field)}: `) + e.message + shownWhen(e.field),
+        instance: instanceLine(e.instances ?? []),
+      })),
+  );
 
   // other nodes of the same flow, for node-list fields
   const siblings = $derived(
@@ -45,17 +100,36 @@
   }
 </script>
 
+{#snippet notes(st: Status)}
+  {#if st.error}<p class="help err">{st.error}</p>{:else if st.hint}<p class="help">{st.hint}</p>{/if}
+  {#if st.instance}<p class="help">{st.instance}</p>{/if}
+{/snippet}
+
 <div class="form">
+  {#if formErrors.length}
+    <ul class="form-errors">
+      {#each formErrors as e}
+        <li>
+          {e.text}
+          {#if e.instance}<span class="inst">{e.instance}</span>{/if}
+        </li>
+      {/each}
+    </ul>
+  {/if}
   {#each fields as [key, p] (key)}
     {@const v = values[key]}
+    {@const st = statusOf(key, p, v)}
     {#if p.type === 'boolean'}
-      <label class="check">
-        <input type="checkbox" checked={Boolean(v)} onchange={(e) => onchange(key, e.currentTarget.checked)} />
-        <span class="box"></span>
-        <span>{p.title ?? key}</span>
-      </label>
+      <div class="bool" class:invalid={st.error !== undefined}>
+        <label class="check">
+          <input type="checkbox" checked={Boolean(v)} onchange={(e) => onchange(key, e.currentTarget.checked)} />
+          <span class="box"></span>
+          <span>{p.title ?? key}</span>
+        </label>
+        {@render notes(st)}
+      </div>
     {:else}
-      <div class="field" class:wide={p.format === 'code'}>
+      <div class="field" class:wide={p.format === 'code'} class:invalid={st.error !== undefined}>
         <label for="f-{key}">{p.title ?? key}</label>
         {#if p.format === 'node-list'}
           {@const selected = Array.isArray(v) ? (v as string[]) : []}
@@ -159,7 +233,7 @@
             </datalist>
           {/if}
         {/if}
-        {#if p.description}<p class="help">{p.description}</p>{/if}
+        {@render notes(st)}
       </div>
     {/if}
   {/each}
@@ -239,6 +313,43 @@
     margin: 0;
     font-size: var(--text-xs);
     color: var(--text-3);
+  }
+  .help.err {
+    color: var(--danger);
+  }
+  .form-errors {
+    margin: 0;
+    padding: 8px 12px 8px 28px;
+    border: 1px solid color-mix(in srgb, var(--danger) 40%, var(--border));
+    border-radius: var(--radius-sm);
+    background: color-mix(in srgb, var(--danger) 8%, transparent);
+    color: var(--danger);
+    font-size: var(--text-sm);
+    line-height: 1.5;
+  }
+  .form-errors li + li {
+    margin-top: 4px;
+  }
+  .inst {
+    display: block;
+    font-size: var(--text-xs);
+    color: var(--text-3);
+  }
+  .invalid .input,
+  .invalid .picker,
+  .invalid .seg button {
+    border-color: var(--danger);
+  }
+  .invalid .input {
+    box-shadow: 0 0 0 1px var(--danger);
+  }
+  .bool {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .bool.invalid .box {
+    border-color: var(--danger);
   }
   .area {
     height: auto;

@@ -34,6 +34,16 @@ export const fieldtexts = {
   'hint.le': 'at most {n}',
   'hint.lt': 'less than {n}',
   'hint.whole': 'a whole number',
+
+  'checkedAtStart': 'checked at start, once ${…} is filled in',
+  'hidden.shown_when': '(shown when {conditions})',
+  'hidden.condition': '{key} = {value}',
+  'hidden.and': ' and ',
+  'hidden.or': ' or ',
+  'instance.in': 'in: {list}',
+  'instance.separator': ', ',
+  'instance.path': '{tab} ▸ {name}',
+  'deploy.config_errors': 'Deployed — {n} node(s) with config errors',
 } as const;
 
 export type FieldTextKey = keyof typeof fieldtexts;

@@ -97,6 +97,14 @@ export interface JsonSchema {
   required?: string[];
 }
 
+/** A config error the backend found. `field` is the dotted location ("" for the node as a whole). */
+export interface FieldError {
+  field: string;
+  message: string;
+  /** deployed inside subflow instances: the instance ids (the first segment of the deployed id) */
+  instances?: string[];
+}
+
 export interface NodeType {
   type: string;
   label: string;
