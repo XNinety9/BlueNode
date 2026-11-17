@@ -109,6 +109,7 @@ class ApiSubflow(ApiTab):
 class ApiFlows(BaseModel):
     tabs: list[ApiTab] = Field(max_length=500)
     subflows: list[ApiSubflow] = Field(default_factory=list, max_length=500)
+    rev: int | None = None  # in GET: the deploy these flows come from (ignored in PUT: see `base`)
 
     @model_validator(mode="after")
     def _unique_ids(self) -> ApiFlows:
@@ -392,13 +393,18 @@ def create_app(project_dir: Path, ui_dir: Path | None = None, registry: Registry
 
     @app.get("/api/flows")
     async def get_flows() -> ApiFlows:
-        return flows_to_api(runtime.flows, runtime.subflows)
+        data = flows_to_api(runtime.flows, runtime.subflows)
+        data.rev = runtime.rev
+        return data
 
     deploying = asyncio.Lock()  # two editors deploying at once: what runs and what is saved must match
 
     @app.put("/api/flows")
-    async def deploy(data: ApiFlows) -> dict[str, Any]:
+    async def deploy(data: ApiFlows, base: int | None = None) -> dict[str, Any]:
+        """Deploy. `base`: the deploy the editor started from — refused (409) if another editor deployed since."""
         async with deploying:
+            if base is not None and base != runtime.rev:
+                raise HTTPException(409, f"the flows were deployed from another editor (rev {runtime.rev}, yours {base})")
             subflows = api_to_subflows(data, registry)
             # instance node types follow their subflow (palette, outputs, parameter form)
             if sync_types(registry, subflows):
@@ -412,7 +418,8 @@ def create_app(project_dir: Path, ui_dir: Path | None = None, registry: Registry
     async def import_node_red(body: NodeRedImport) -> dict[str, Any]:
         """Convert a Node-RED export; the editor adds the result to the project (nothing is deployed)."""
         try:
-            result = convert_node_red(body.flows, set(body.taken))
+            # in a thread: a big export takes a while, and the runtime must keep running meanwhile
+            result = await asyncio.to_thread(convert_node_red, body.flows, set(body.taken))
             # what we return must be deployable as is
             ApiFlows.model_validate({"tabs": result["tabs"], "subflows": result["subflows"]})
         except ValueError as exc:

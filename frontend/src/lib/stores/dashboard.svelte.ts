@@ -33,7 +33,24 @@ class DashboardStore {
   editing = $state(false);
   layouts = $state<Record<string, Placement[]>>({});
 
-  layout = $derived(this.layouts[this.page] ?? []);
+  /** The placements of the page whose widget node still exists and still belongs to this page. */
+  layout = $derived(
+    (this.layouts[this.page] ?? []).filter((p) => {
+      if (!flows.tabs.length) return true; // flows not loaded yet: don't hide anything
+      const node = flows.findNode(p.id);
+      return !!node && this.widgetOf(node.data.type) !== null && (node.data.config.group ?? 'Home') === this.page;
+    }),
+  );
+
+  /** Saved pages, plus pages that widget nodes name but nobody created (e.g. imported from Node-RED). */
+  knownPages = $derived.by(() => {
+    const extra = new Set<string>();
+    for (const n of flows.allNodes) {
+      const group = n.data.config.group;
+      if (this.widgetOf(n.data.type) && typeof group === 'string' && group && !this.pages.includes(group)) extra.add(group);
+    }
+    return [...this.pages, ...extra];
+  });
 
   async load() {
     const data = await api.get<{ pages: string[]; layouts: Record<string, Placement[]> }>('/api/dashboard');
@@ -46,7 +63,12 @@ class DashboardStore {
   private save() {
     clearTimeout(saveTimer);
     saveTimer = setTimeout(() => {
-      api.put('/api/dashboard', { pages: this.pages, layouts: this.layouts }).catch(() => {});
+      // placements of deleted widget nodes are dropped (once the flows are known)
+      const layouts: Record<string, Placement[]> = {};
+      for (const [page, list] of Object.entries(this.layouts)) {
+        layouts[page] = flows.tabs.length ? list.filter((p) => flows.findNode(p.id)) : list;
+      }
+      api.put('/api/dashboard', { pages: this.knownPages, layouts }).catch(() => {});
     }, 400);
   }
 
@@ -73,7 +95,7 @@ class DashboardStore {
   move(id: string, next: Omit<Placement, 'id'>) {
     const p = { id, ...next };
     if (p.x < 0 || p.y < 0 || p.x + p.w > COLS || this.collides(p, id)) return false;
-    this.layouts[this.page] = this.layout.map((o) => (o.id === id ? p : o));
+    this.layouts[this.page] = (this.layouts[this.page] ?? []).filter((o) => o.id !== id && this.layout.includes(o)).concat(p);
     this.save();
     return true;
   }
@@ -84,7 +106,7 @@ class DashboardStore {
       for (let x = 0; x <= COLS - size.w; x++) {
         const p = { id, x, y, ...size };
         if (!this.collides(p, id)) {
-          this.layouts[this.page] = [...this.layout, p];
+          this.layouts[this.page] = [...this.layout.filter((o) => o.id !== id), p];
           this.save();
           return;
         }
@@ -93,7 +115,7 @@ class DashboardStore {
   }
 
   remove(id: string) {
-    this.layouts[this.page] = this.layout.filter((p) => p.id !== id);
+    this.layouts[this.page] = (this.layouts[this.page] ?? []).filter((p) => p.id !== id);
     this.save();
   }
 

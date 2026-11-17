@@ -22,7 +22,7 @@
   // the page named in the URL (#/dashboard?page=…)
   $effect(() => {
     const wanted = ui.routePage;
-    if (wanted && dashboard.pages.includes(wanted)) dashboard.page = wanted;
+    if (wanted && dashboard.knownPages.includes(wanted)) dashboard.page = wanted;
   });
   $effect(() => {
     if (ui.kiosk) dashboard.editing = false;
@@ -109,7 +109,7 @@
   {#if !ui.kiosk}
   <div class="head">
     <nav class="pages">
-      {#each dashboard.pages as p}
+      {#each dashboard.knownPages as p}
         <button class:active={dashboard.page === p} onclick={() => (dashboard.page = p)}>{p}</button>
       {/each}
       {#if dashboard.editing}
@@ -323,7 +323,7 @@
   }
   .kiosk .scroll {
     padding: 8px;
-    overflow: hidden;
+    overflow-x: hidden; /* rows fit the height; a page with too many rows still scrolls */
   }
   .kiosk .frame {
     max-width: none;

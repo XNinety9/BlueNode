@@ -1,5 +1,7 @@
 <script lang="ts">
   import { Workflow, LayoutDashboard, Moon, Sun, Search, Rocket, Check, Code2 } from '@lucide/svelte';
+  import { untrack } from 'svelte';
+  import { ApiError } from './lib/api';
   import { ui } from './lib/stores/ui.svelte';
   import { flows } from './lib/stores/flows.svelte';
   import { live } from './lib/stores/live.svelte';
@@ -38,9 +40,18 @@
       deployed = true;
       setTimeout(() => (deployed = false), 1600);
     } catch (e) {
-      live.toast(`Deploy failed: ${e instanceof Error ? e.message : e}`, 'error');
+      if (e instanceof ApiError && e.status === 409) {
+        flows.outOfDate = true;
+        live.toast('Not deployed: the flows were deployed from another window meanwhile. Reload the page to get them (your changes here would overwrite theirs).', 'error', 12);
+      } else live.toast(`Deploy failed: ${e instanceof Error ? e.message : e}`, 'error');
     }
   }
+
+  // another editor deployed: say it once, while there is still time to avoid a conflict
+  $effect(() => {
+    if (flows.outOfDate)
+      untrack(() => live.toast('The flows were deployed from another window. Reload to get them before deploying from here.', 'warning', 10));
+  });
 
   function onkeydown(e: KeyboardEvent) {
     if (e.key === 'Escape' && ui.kiosk && !ui.paletteOpen) {

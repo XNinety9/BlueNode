@@ -94,7 +94,7 @@
           </select>
         {:else if p.format === 'dashboard-page'}
           <select id="f-{key}" class="input" value={v} onchange={(e) => onchange(key, e.currentTarget.value)}>
-            {#each dashboard.pages.includes(String(v)) ? dashboard.pages : [...dashboard.pages, String(v)] as page}
+            {#each dashboard.knownPages.includes(String(v)) ? dashboard.knownPages : [...dashboard.knownPages, String(v)] as page}
               <option value={page}>{page}</option>
             {/each}
           </select>
@@ -137,7 +137,11 @@
             max={p.maximum}
             step={p.type === 'integer' ? 1 : 'any'}
             value={v as number}
-            oninput={(e) => onchange(key, e.currentTarget.valueAsNumber)}
+            oninput={(e) => {
+              // an empty or half-typed number ("-", "1e") is not a value yet: keep the last valid one
+              const n = e.currentTarget.valueAsNumber;
+              if (Number.isFinite(n)) onchange(key, n);
+            }}
           />
         {:else}
           <input

@@ -198,8 +198,19 @@ class FlowStore {
   selectedId = $state<string | null>(null);
   /** Node ids modified since the last deploy (shown with a dot, like Node-RED). */
   changed = new SvelteSet<string>();
-  structureDirty = $state(false);
+  /** structural edits (wires, nodes added/removed, tabs, subflows) count up; a deploy records the one it sent */
+  private structureRev = $state(0);
+  private deployedStructureRev = $state(0);
+  get structureDirty(): boolean {
+    return this.structureRev !== this.deployedStructureRev;
+  }
+  set structureDirty(dirty: boolean) {
+    if (dirty) this.structureRev++;
+    else this.deployedStructureRev = this.structureRev;
+  }
   deploying = $state(false);
+  /** the runtime's deploy these flows come from: a deploy from another editor since then is a conflict */
+  baseRev = $state<number | null>(null);
   /** per tab undo/redo stacks; bumped to make canUndo/canRedo reactive */
   private history = new Map<string, History>();
   private historyRev = $state(0);
@@ -209,10 +220,12 @@ class FlowStore {
     this.tabs.find((t) => t.id === this.activeId) ?? this.subflows.find((t) => t.id === this.activeId) ?? this.tabs[0],
   );
   selected = $derived(this.active?.nodes.find((n) => n.id === this.selectedId) ?? null);
-  dirty = $derived(this.changed.size > 0 || this.structureDirty);
+  dirty = $derived(this.changed.size > 0 || this.structureRev !== this.deployedStructureRev);
 
   async load() {
-    const data = await api.get<{ tabs: ApiTab[]; subflows?: ApiSubflow[] }>('/api/flows');
+    const data = await api.get<{ tabs: ApiTab[]; subflows?: ApiSubflow[]; rev?: number | null }>('/api/flows');
+    this.baseRev = data.rev ?? null;
+    this.outOfDate = false;
     this.tabs = data.tabs.map((t) => fromApi(t));
     this.subflows = (data.subflows ?? []).map((t) => fromApi(t, 'subflow'));
     this.openSubflows = [];
@@ -223,20 +236,40 @@ class FlowStore {
   }
 
   /** Send every tab to the runtime. Returns the runtime's report. */
-  async deploy(): Promise<{ started: number; stopped: number; errors: Record<string, string> }> {
+  async deploy(): Promise<{ rev: number; started: number; stopped: number; errors: Record<string, string> }> {
     this.deploying = true;
     try {
-      const res = await api.put<{ started: number; stopped: number; errors: Record<string, string> }>(
-        '/api/flows',
-        { tabs: this.tabs.map(toApi), subflows: this.subflows.map(subflowToApi) },
+      const payload = { tabs: this.tabs.map(toApi), subflows: this.subflows.map(subflowToApi) };
+      const sentStructure = this.structureRev;
+      const sent = new Map(
+        [...payload.tabs, ...payload.subflows].flatMap((g) => g.nodes.map((n) => [n.id, JSON.stringify(n)] as const)),
       );
-      this.changed.clear();
-      this.structureDirty = false;
+      const base = this.baseRev === null ? '' : `?base=${this.baseRev}`;
+      const res = await api.put<{ rev: number; started: number; stopped: number; errors: Record<string, string> }>(
+        `/api/flows${base}`,
+        payload,
+      );
+      this.baseRev = res.rev;
+      // edits made while the request was on its way were not deployed: they stay marked
+      const now = new Map(
+        [...this.tabs, ...this.subflows].flatMap((g) => toApi(g).nodes.map((n) => [n.id, JSON.stringify(n)] as const)),
+      );
+      for (const id of [...this.changed]) {
+        if (!now.has(id) || now.get(id) === sent.get(id)) this.changed.delete(id);
+      }
+      this.deployedStructureRev = sentStructure;
       return res;
     } finally {
       this.deploying = false;
     }
   }
+
+  /** Another editor deployed (seen on the live connection): this one is now out of date. */
+  deployedElsewhere(rev: number) {
+    if (this.deploying || this.baseRev === null || rev <= this.baseRev) return;
+    this.outOfDate = true;
+  }
+  outOfDate = $state(false);
 
   /** All nodes across tabs (the runtime sees every tab). */
   get allNodes(): BNNode[] {
@@ -361,7 +394,25 @@ class FlowStore {
     if (!sf) return;
     if (patch.label !== undefined) sf.label = patch.label;
     if (patch.description !== undefined) sf.description = patch.description;
-    if (patch.params !== undefined) sf.params = patch.params;
+    if (patch.params !== undefined) {
+      // a renamed parameter keeps the values the instances gave it (same position, new name)
+      const before = sf.params;
+      if (before.length === patch.params.length) {
+        for (let i = 0; i < before.length; i++) {
+          const from = before[i].name;
+          const to = patch.params[i].name;
+          if (from === to || !from || !to) continue;
+          for (const { node } of this.instancesOf(id)) {
+            const config = node.data.config;
+            if (from in config && !(to in config)) {
+              config[to] = config[from];
+              delete config[from];
+            }
+          }
+        }
+      }
+      sf.params = patch.params;
+    }
     if (patch.icon !== undefined) sf.setIcon(patch.icon);
     this.structureDirty = true;
     // instances changed type (ports, parameters): they need redeploying
@@ -490,6 +541,7 @@ class FlowStore {
   }
 
   private restore(s: Snapshot) {
+    this.lastEdit = { key: '', at: 0 }; // the next keystroke starts a new undo step
     this.active.nodes = s.nodes;
     this.active.edges = s.edges;
     if (this.selectedId && !s.nodes.some((n) => n.id === this.selectedId)) this.selectedId = null;

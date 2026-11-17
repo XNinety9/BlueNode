@@ -407,3 +407,43 @@ async def test_studio_report_is_strict_json_even_with_nan_points(tmp_path: Path)
 
 def test_environment_is_clean() -> None:
     assert "BLUENODE_ALLOWED_ORIGINS" not in os.environ
+
+
+# ------------------------------------------------------------------ two editors
+
+
+def test_get_flows_tells_which_deploy_they_come_from(tmp_path: Path) -> None:
+    with TestClient(create_app(tmp_path)) as client:
+        rev = client.get("/api/flows").json()["rev"]
+        res = client.put("/api/flows", json={"tabs": []}).json()
+        assert res["rev"] == rev + 1 and client.get("/api/flows").json()["rev"] == rev + 1
+
+
+def test_a_deploy_based_on_old_flows_is_refused(tmp_path: Path) -> None:
+    with TestClient(create_app(tmp_path)) as client:
+        base = client.get("/api/flows").json()["rev"]
+        tab = {"id": "f1", "label": "F", "nodes": [], "edges": []}
+        assert client.put(f"/api/flows?base={base}", json={"tabs": [tab]}).status_code == 200  # editor A
+        r = client.put(f"/api/flows?base={base}", json={"tabs": []})  # editor B, still on the old flows
+        assert r.status_code == 409 and "another editor" in r.json()["detail"]
+        assert [t["id"] for t in client.get("/api/flows").json()["tabs"]] == ["f1"]  # A's work kept
+        assert client.put("/api/flows", json={"tabs": [tab]}).status_code == 200  # no base: scripts still work
+
+
+def test_the_import_runs_off_the_event_loop(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import threading
+
+    from bluenode import server
+
+    seen: list[str] = []
+    real = server.convert_node_red
+
+    def spy(*args: Any, **kwargs: Any) -> Any:
+        seen.append(threading.current_thread().name)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(server, "convert_node_red", spy)
+    with TestClient(create_app(tmp_path)) as client:
+        r = client.post("/api/import/node-red", json={"flows": [{"id": "t", "type": "tab", "label": "T"}, {"id": "i", "type": "inject", "z": "t", "wires": [[]]}]})
+        assert r.status_code == 200
+    assert seen and seen[0].startswith("asyncio_")  # asyncio's default executor, not the loop's thread
