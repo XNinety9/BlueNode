@@ -429,7 +429,13 @@ def create_app(project_dir: Path, ui_dir: Path | None = None, registry: Registry
             flows = api_to_flows(data, registry)
             res = await runtime.deploy(flows, subflows)
             await asyncio.to_thread(project.save_flows, flows, subflows)
-            return {"rev": runtime.rev, "started": res.started, "stopped": res.stopped, "errors": res.errors}
+            return {
+                "rev": runtime.rev,
+                "started": res.started,
+                "stopped": res.stopped,
+                "errors": res.errors,
+                "field_errors": res.field_errors,
+            }
 
     @app.post("/api/import/node-red")
     async def import_node_red(body: NodeRedImport) -> dict[str, Any]:
