@@ -157,17 +157,18 @@ def event_json(event: Any) -> str:
         return json.dumps(sanitize(event), allow_nan=False)  # last resort: may truncate
 
 
+MAX_JSON_DEPTH = 100
+
+
 def finite_json(value: Any, _depth: int = 0) -> Any:
     """Reject NaN/Infinity (Python's parser accepts them, but they are not JSON)."""
     if isinstance(value, float) and not math.isfinite(value):
         raise ValueError("NaN and Infinity are not valid JSON values")
-    if _depth < 100:
-        if isinstance(value, dict):
-            for v in value.values():
-                finite_json(v, _depth + 1)
-        elif isinstance(value, list):
-            for v in value:
-                finite_json(v, _depth + 1)
+    if isinstance(value, dict | list):
+        if _depth >= MAX_JSON_DEPTH:  # past it, nothing would be checked: refuse instead
+            raise ValueError(f"value nested more than {MAX_JSON_DEPTH} levels deep")
+        for v in value.values() if isinstance(value, dict) else value:
+            finite_json(v, _depth + 1)
     return value
 
 
