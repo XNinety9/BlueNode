@@ -72,6 +72,19 @@ export interface JsonSchemaProp {
   minimum?: number;
   maximum?: number;
   exclusiveMinimum?: number;
+  exclusiveMaximum?: number;
+  minLength?: number;
+  maxLength?: number;
+  /** a str field's regular expression (ASCII, dot-all on both sides) */
+  pattern?: string;
+  /** one pattern per rule when a field has several: the shortcuts, then the regex */
+  allOf?: { pattern?: string }[];
+  /** the shortcut checks of the field, by name (`check=`) */
+  'x-check'?: string[];
+  /** the author's regex (`regex=`), as written */
+  'x-regex'?: string;
+  /** the author's `hint=`, or the shortcut phrases when there is none */
+  'x-hint'?: string;
   format?: 'code' | 'password' | 'textarea' | 'color' | 'dashboard-page' | 'flow-tab' | 'server-ref' | 'node-list';
   /** Show the field only when other fields have these values (a list = any of them). */
   'x-show-if'?: Record<string, unknown>;
