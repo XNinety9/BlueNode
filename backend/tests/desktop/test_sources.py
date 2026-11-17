@@ -6,6 +6,7 @@ D-Bus, sandboxed commands. Nothing touches the real desktop.
 
 import asyncio
 import json
+import os
 import struct
 import sys
 from pathlib import Path
@@ -496,6 +497,17 @@ class Bus:
         self.disconnected = asyncio.Event()
         self.bus = SimpleNamespace(unique_name=":1.9", connected=True, wait_for_disconnect=self.disconnected.wait)
 
+    def add_listener(self, listener: Any) -> None:
+        if listener not in self.listeners:
+            self.listeners.append(listener)
+
+    async def owner(self, name: str) -> str | None:
+        return name
+
+    def from_service(self, msg: Any, name: str) -> bool:
+        sender = getattr(msg, "sender", None)
+        return sender is None or sender == name
+
     async def get(self) -> Any:
         return self.bus
 
@@ -679,8 +691,8 @@ async def test_mpris_now_playing() -> None:
 @pytest.mark.parametrize(
     ("platform", "what", "expected"),
     [
-        ("darwin", "sleep", ["caffeinate", "-i"]),
-        ("darwin", "screen", ["caffeinate", "-di"]),
+        ("darwin", "sleep", ["caffeinate", "-i", "-w", str(os.getpid())]),
+        ("darwin", "screen", ["caffeinate", "-di", "-w", str(os.getpid())]),
         ("linux", "sleep", "--what=sleep"),
         ("linux", "screen", "--what=sleep:idle"),
     ],

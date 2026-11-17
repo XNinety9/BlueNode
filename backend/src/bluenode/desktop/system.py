@@ -12,7 +12,6 @@ an OS feature that is missing only affects the nodes that need it.
 from __future__ import annotations
 
 import asyncio
-import base64
 import contextlib
 import html
 import json
@@ -194,6 +193,8 @@ class Hotkeys:
     def __init__(self, backend: HotkeyBackend) -> None:
         self.backend = backend
         backend.on_activate = self._activated
+        if hasattr(backend, "on_reset"):
+            backend.on_reset = self._schedule  # the backend lost its bindings: apply them again
         self.regs: list[HotkeyRegistration] = []
         self._task: asyncio.Task[None] | None = None
         self._dirty = False
@@ -258,18 +259,35 @@ class Hotkeys:
 # --------------------------------------------------------------------------- D-Bus
 
 PORTAL = "org.freedesktop.portal.Desktop"
+NOTIFICATIONS = "org.freedesktop.Notifications"
 PORTAL_PATH = "/org/freedesktop/portal/desktop"
 
 
 class Bus:
-    """One session-bus connection with signal dispatch, shared by the Linux backends."""
+    """One bus connection with signal dispatch, shared by the Linux backends.
+
+    It reconnects by itself when the connection is lost, re-adding the match rules (signals would
+    otherwise stop arriving, silently) and telling the backends that hold per-connection state.
+    """
+
+    RETRY = 5.0
 
     def __init__(self, system: bool = False) -> None:
         self.system = system  # the system bus (logind, UPower) instead of the session bus
         self.bus: Any = None
         self._lock = asyncio.Lock()
         self.listeners: list[Callable[[Any], None]] = []
-        self._rules: set[str] = set()
+        self.on_reconnect: list[Callable[[], None]] = []  # called after a lost connection is replaced
+        self._wanted: list[str] = []  # every rule asked for: re-added on each new connection
+        self._rules: set[str] = set()  # rules added on the current connection
+        self._owners: dict[str, str] = {}  # well-known name -> unique name of its owner
+        self._watcher: asyncio.Task[None] | None = None
+        self._connected_once = False
+        self._closed = False
+
+    def add_listener(self, listener: Callable[[Any], None]) -> None:
+        if listener not in self.listeners:
+            self.listeners.append(listener)
 
     async def get(self) -> Any:
         async with self._lock:
@@ -282,10 +300,46 @@ class Bus:
                 try:
                     self.bus = await MessageBus(bus_type=BusType.SYSTEM if self.system else BusType.SESSION).connect()
                 except Exception as e:
-                    raise DesktopError(f"no D-Bus session bus: {e}") from e
+                    raise DesktopError(f"no D-Bus {'system' if self.system else 'session'} bus: {e}") from e
                 self.bus.add_message_handler(self._dispatch)
                 self._rules = set()
+                self._owners = {}
+                for rule in self._wanted:
+                    await self._add_match(self.bus, rule)
+                again, self._connected_once = self._connected_once, True
+                if self._watcher is None or self._watcher.done():
+                    self._watcher = asyncio.get_running_loop().create_task(self._watch(self.bus))
+                if again:
+                    for callback in list(self.on_reconnect):
+                        try:
+                            callback()
+                        except Exception:
+                            log.exception("D-Bus reconnect callback")
             return self.bus
+
+    async def _watch(self, bus: Any) -> None:
+        """Replace the connection when it drops: nobody else would notice while waiting for signals."""
+        wait = getattr(bus, "wait_for_disconnect", None)
+        if wait is None:
+            return
+        with contextlib.suppress(Exception):
+            await wait()
+        while not self._closed and self.listeners:
+            try:
+                await self.get()
+                return  # get() started a new watcher for the new connection
+            except DesktopError:
+                await asyncio.sleep(self.RETRY)
+
+    async def _add_match(self, bus: Any, rule: str) -> None:
+        from dbus_fast import Message
+
+        if rule in self._rules:
+            return
+        await bus.call(
+            Message(destination="org.freedesktop.DBus", path="/org/freedesktop/DBus", interface="org.freedesktop.DBus", member="AddMatch", signature="s", body=[rule])
+        )
+        self._rules.add(rule)
 
     def _dispatch(self, msg: Any) -> None:
         for listener in list(self.listeners):
@@ -295,10 +349,10 @@ class Bus:
                 log.exception("D-Bus listener")
 
     async def match(self, rule: str) -> None:
-        await self.get()  # (re)connects, and forgets the rules of a lost connection
-        if rule not in self._rules:
-            await self.call("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", "AddMatch", "s", [rule])
-            self._rules.add(rule)
+        if rule not in self._wanted:
+            self._wanted.append(rule)
+        bus = await self.get()  # (re)connects; a new connection gets every wanted rule
+        await self._add_match(bus, rule)
 
     async def call(self, dest: str, path: str, iface: str, member: str, signature: str = "", body: list[Any] | None = None) -> Any:
         from dbus_fast import Message, MessageType
@@ -309,7 +363,36 @@ class Bus:
             raise DesktopError(f"{reply.error_name}: {reply.body[0] if reply.body else ''}")
         return reply.body
 
+    async def owner(self, name: str) -> str | None:
+        """The connection that owns a well-known name now (signals carry that unique name as sender)."""
+        if name not in self._owners:
+            try:
+                (unique,) = await self.call("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", "GetNameOwner", "s", [name])
+            except DesktopError:
+                return None
+            self._owners[name] = str(unique)
+        return self._owners[name]
+
+    def from_service(self, msg: Any, name: str) -> bool:
+        """True if a signal really comes from the service `name`, not from another local program.
+
+        Match rules filter broadcasts, but a signal can also be sent straight to our connection.
+        """
+        owner = self._owners.get(name)
+        sender = getattr(msg, "sender", None)
+        if owner is None or sender is None or sender == owner:
+            return True
+        # the service may have restarted under a new connection: check again for the next signal
+        self._owners.pop(name, None)
+        with contextlib.suppress(RuntimeError):
+            asyncio.get_running_loop().create_task(self.owner(name))
+        return False
+
     def close(self) -> None:
+        self._closed = True
+        if self._watcher is not None:
+            self._watcher.cancel()
+            self._watcher = None
         if self.bus is not None:
             with contextlib.suppress(Exception):
                 self.bus.disconnect()
@@ -322,11 +405,21 @@ class PortalHotkeys:
     def __init__(self, bus: Bus) -> None:
         self.bus = bus
         self.on_activate: Callable[[str], None] = lambda _id: None
+        self.on_reset: Callable[[], None] = lambda: None  # set by Hotkeys: bind everything again
         self.session: str | None = None
         self._responses: dict[str, asyncio.Future[Any]] = {}
         self._ready = False
+        self._hooked = False
+
+    def _reconnected(self) -> None:
+        """The bus connection was replaced: the portal session died with the old one."""
+        self._ready = False
+        self.session = None
+        self.on_reset()
 
     def _on_message(self, msg: Any) -> None:
+        if msg.member not in ("Response", "Activated") or not self.bus.from_service(msg, PORTAL):
+            return
         if msg.member == "Response" and msg.path in self._responses:
             fut = self._responses.pop(msg.path)
             if not fut.done():
@@ -343,9 +436,13 @@ class PortalHotkeys:
         if self._ready:
             return
         await self.bus.get()
-        self.bus.listeners.append(self._on_message)
-        await self.bus.match("type='signal',interface='org.freedesktop.portal.Request',member='Response'")
-        await self.bus.match("type='signal',interface='org.freedesktop.portal.GlobalShortcuts'")
+        self.bus.add_listener(self._on_message)
+        if not self._hooked:
+            self._hooked = True
+            self.bus.on_reconnect.append(self._reconnected)
+        await self.bus.match(f"type='signal',sender='{PORTAL}',interface='org.freedesktop.portal.Request',member='Response'")
+        await self.bus.match(f"type='signal',sender='{PORTAL}',interface='org.freedesktop.portal.GlobalShortcuts'")
+        await self.bus.owner(PORTAL)
         try:  # a stable app id (needs the .desktop entry, see install.py); harmless if refused
             await self.bus.call(PORTAL, PORTAL_PATH, "org.freedesktop.host.portal.Registry", "Register", "sa{sv}", [APP_ID, {}])
         except DesktopError as e:
@@ -505,9 +602,10 @@ class DBusNotifier:
         self.on_action: Callable[[int, str], None] = lambda _i, _a: None
         self.on_closed: Callable[[int], None] = lambda _i: None
         self.caps: set[str] | None = None
+        self._setup_lock = asyncio.Lock()
 
     def _on_message(self, msg: Any) -> None:
-        if msg.interface != "org.freedesktop.Notifications":
+        if msg.interface != NOTIFICATIONS or not self.bus.from_service(msg, NOTIFICATIONS):
             return
         if msg.member == "ActionInvoked":
             self.on_action(int(msg.body[0]), str(msg.body[1]))
@@ -515,18 +613,18 @@ class DBusNotifier:
             self.on_closed(int(msg.body[0]))
 
     async def _setup(self) -> None:
-        if self.caps is not None:
-            return
-        await self.bus.get()
-        self.bus.listeners.append(self._on_message)
-        await self.bus.match("type='signal',sender='org.freedesktop.Notifications',interface='org.freedesktop.Notifications'")
-        try:
-            (caps,) = await self.bus.call(
-                "org.freedesktop.Notifications", "/org/freedesktop/Notifications", "org.freedesktop.Notifications", "GetCapabilities"
-            )
-        except DesktopError as e:
-            raise DesktopError("no notification service is running (mako, dunst, swaync…)") from e
-        self.caps = set(caps)
+        async with self._setup_lock:  # two first notifications at once must not listen twice
+            if self.caps is not None:
+                return
+            await self.bus.get()
+            try:
+                (caps,) = await self.bus.call(NOTIFICATIONS, "/org/freedesktop/Notifications", NOTIFICATIONS, "GetCapabilities")
+            except DesktopError as e:
+                raise DesktopError("no notification service is running (mako, dunst, swaync…)") from e
+            self.bus.add_listener(self._on_message)
+            await self.bus.match(f"type='signal',sender='{NOTIFICATIONS}',interface='{NOTIFICATIONS}'")
+            await self.bus.owner(NOTIFICATIONS)
+            self.caps = set(caps)
 
     async def notify(self, title: str, body: str, buttons: list[str], urgency: Urgency, timeout: float) -> int:
         from dbus_fast import Variant
@@ -598,7 +696,7 @@ class Clipboard:
 
     read_cmd: list[str]
     write_cmd: list[str]
-    watch_cmd: list[str] | None = None  # event-driven watcher printing base64 lines, else polling
+    watch_cmd: list[str] | None = None  # event-driven watcher printing one line per change, else polling
     env: dict[str, str] = field(default_factory=dict)
     poll: float = 0.5
     empty_codes: tuple[int, ...] = ()  # exit codes meaning "nothing copied"
@@ -670,9 +768,14 @@ class Clipboard:
             )
             try:
                 assert proc.stdout
-                while line := await proc.stdout.readline():
-                    with contextlib.suppress(ValueError):
-                        self._changed(base64.b64decode(line.strip()).decode("utf-8", errors="replace"))
+                # one line per change; the content itself is read apart (a long copy would not fit a line)
+                while await proc.stdout.readline():
+                    try:
+                        self._changed(await self.read())
+                    except DesktopError as e:
+                        log.debug("clipboard: %s", e)
+            except (ValueError, OSError) as e:  # an over-long line, a broken pipe: start the watcher again
+                log.info("clipboard watcher: %s", e)
             finally:
                 if proc.returncode is None:
                     with contextlib.suppress(ProcessLookupError):
@@ -703,7 +806,8 @@ def make_clipboard() -> Clipboard | DesktopError:
         if session == "wayland":
             if not shutil.which("wl-paste"):
                 return DesktopError("the clipboard needs wl-clipboard (wl-copy, wl-paste)")
-            watch = ["wl-paste", "--type", "text", "--watch", "sh", "-c", "base64 -w0; echo"]
+            # on each change: drain the copy from stdin and print one line (we then read the clipboard)
+            watch = ["wl-paste", "--type", "text", "--watch", "sh", "-c", "cat > /dev/null; echo"]
             return Clipboard(["wl-paste", "--no-newline", "--type", "text"], ["wl-copy", "--type", "text/plain;charset=utf-8"], watch, empty_codes=(1,))
         if session == "x11":
             if not shutil.which("xclip"):

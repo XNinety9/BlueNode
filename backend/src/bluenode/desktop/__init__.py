@@ -74,26 +74,35 @@ class ProjectLock:
         self._file: IO[str] | None = None
 
     def acquire(self) -> bool:
-        f = self.path.open("a+")
-        try:
-            if sys.platform == "win32":
-                import msvcrt
+        for _ in range(5):
+            f = self.path.open("a+")
+            try:
+                if sys.platform == "win32":
+                    import msvcrt
 
-                f.seek(0)
-                msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, 1)
-            else:
-                import fcntl
+                    f.seek(0)
+                    msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, 1)
+                else:
+                    import fcntl
 
-                fcntl.flock(f.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except OSError:
+                    fcntl.flock(f.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except OSError:
+                f.close()
+                return False
+            # the holder may have removed the file between our open and our lock: we would then hold
+            # a lock on a file nobody else sees — check that we locked the file the path names now
+            if sys.platform == "win32" or _same_file(f, self.path):
+                self._file = f
+                return True
             f.close()
-            return False
-        self._file = f
-        return True
+        return False
 
     def release(self) -> None:
         if self._file is None:
             return
+        # removed while still locked: nobody can lock this file again after we let it go
+        with suppress(OSError):
+            self.path.unlink()
         with suppress(OSError):
             if sys.platform == "win32":
                 import msvcrt
@@ -106,8 +115,14 @@ class ProjectLock:
                 fcntl.flock(self._file.fileno(), fcntl.LOCK_UN)
         self._file.close()
         self._file = None
-        with suppress(OSError):
-            self.path.unlink()
+
+
+def _same_file(f: IO[str], path: Path) -> bool:
+    try:
+        a, b = os.fstat(f.fileno()), os.stat(path)
+    except OSError:
+        return False
+    return (a.st_dev, a.st_ino) == (b.st_dev, b.st_ino)
 
 
 class EmbeddedServer:
@@ -247,6 +262,7 @@ def main(argv: list[str] | None = None) -> int:
     project = (args.project or data_dir() / "project").expanduser().resolve()
     project.mkdir(parents=True, exist_ok=True)
     ui = args.ui or bundled_ui_dir() or _default_ui_dir()
+    ui = ui.expanduser().resolve() if ui else None  # now: the process later moves to the project folder
     if not ui or not (ui / "index.html").exists():
         print(
             "BlueNode UI not found: build it (cd frontend && npm run build) or pass --ui",

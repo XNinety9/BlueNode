@@ -14,6 +14,7 @@ import os
 import re
 import shutil
 import sys
+import tempfile
 import time
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
@@ -191,7 +192,7 @@ def logind_source(bus: Bus) -> Source:
                     set_locked(bool(getattr(changed["LockedHint"], "value", changed["LockedHint"])))
 
         feed.dedupe = False  # sleep, wake, sleep… are all events
-        bus.listeners.append(on_message)
+        bus.add_listener(on_message)
         try:
             await bus.match(f"type='signal',sender='{LOGIND}',interface='{LOGIND}.Manager',member='PrepareForSleep'")
             await bus.match(f"type='signal',sender='{LOGIND}',path='{path}'")
@@ -239,7 +240,12 @@ def mac_session_source(poll: float = 1.0) -> Source:
 
 
 class IdleMonitor:
-    """`watch(seconds, on_idle, on_active)`: Wayland idle notifications, else polling an idle-time command."""
+    """`watch(seconds, on_idle, on_active)`: Wayland idle notifications, else polling an idle-time command.
+
+    The Wayland connection is re-established (and every watch re-armed) if the compositor drops it.
+    """
+
+    RETRY = 5.0
 
     def __init__(self) -> None:
         self._client: Any = None
@@ -247,14 +253,20 @@ class IdleMonitor:
         self._polls: dict[int, tuple[float, Callable[[], None], Callable[[], None], list[bool]]] = {}
         self._poll_task: asyncio.Task[None] | None = None
         self._next = 1
-        self._wayland_ids: dict[int, int] = {}
+        # handle -> (seconds, on_idle, on_active, object id on the current connection)
+        self._wayland: dict[int, tuple[float, Callable[[], None], Callable[[], None], int]] = {}
+        self._keeper: asyncio.Task[None] | None = None
+
+    @property
+    def _wayland_ids(self) -> dict[int, int]:  # handle -> object id (kept for tests and diagnostics)
+        return {h: w[3] for h, w in self._wayland.items()}
 
     async def watch(self, seconds: float, on_idle: Callable[[], None], on_active: Callable[[], None]) -> int:
         handle = self._next
         self._next += 1
         if sys.platform.startswith("linux") and linux_session() == "wayland":
-            client = await self._wayland()
-            self._wayland_ids[handle] = client.watch(seconds, on_idle, on_active)
+            client = await self._connect()
+            self._wayland[handle] = (seconds, on_idle, on_active, client.watch(seconds, on_idle, on_active))
             return handle
         self._polls[handle] = (seconds, on_idle, on_active, [False])
         if self._poll_task is None or self._poll_task.done():
@@ -262,7 +274,7 @@ class IdleMonitor:
             self._poll_task = asyncio.get_running_loop().create_task(self._poll())
         return handle
 
-    async def _wayland(self) -> Any:
+    async def _connect(self) -> Any:
         from .wayland import IdleClient, WaylandError
 
         async with self._lock:
@@ -273,13 +285,37 @@ class IdleMonitor:
                 except WaylandError as e:
                     raise DesktopError(str(e)) from e
                 self._client = client
+                # watches of a lost connection: armed again on this one
+                for handle, (seconds, on_idle, on_active, _old) in list(self._wayland.items()):
+                    self._wayland[handle] = (seconds, on_idle, on_active, client.watch(seconds, on_idle, on_active))
+                if self._keeper is None or self._keeper.done():
+                    self._keeper = asyncio.get_running_loop().create_task(self._keep(client))
             return self._client
 
+    async def _keep(self, client: Any) -> None:
+        """When the compositor closes the connection (restart…), reconnect while someone is watching."""
+        assert client.closed is not None
+        reason = await client.closed
+        if self._client is not client or not self._wayland:
+            return
+        log.info("idle notifications: %s — reconnecting", reason)
+        self._keeper = None
+        while self._wayland:
+            try:
+                await self._connect()
+                return
+            except DesktopError as e:
+                log.debug("idle notifications: %s", e)
+                await asyncio.sleep(self.RETRY)
+
     async def unwatch(self, handle: int) -> None:
-        oid = self._wayland_ids.pop(handle, None)
-        if oid is not None and self._client is not None:
-            self._client.unwatch(oid)
-            if not self._wayland_ids:
+        w = self._wayland.pop(handle, None)
+        if w is not None and self._client is not None:
+            self._client.unwatch(w[3])
+            if not self._wayland:
+                if self._keeper is not None:
+                    self._keeper.cancel()
+                    self._keeper = None
                 await self._client.close()
                 self._client = None
         self._polls.pop(handle, None)
@@ -303,7 +339,7 @@ class IdleMonitor:
             await asyncio.sleep(every)
 
     async def close(self) -> None:
-        for handle in list(self._wayland_ids) + list(self._polls):
+        for handle in list(self._wayland) + list(self._polls):
             await self.unwatch(handle)
 
 
@@ -593,7 +629,8 @@ class Inhibitor:
     @staticmethod
     def command(what: Literal["sleep", "screen"], reason: str) -> list[str]:
         if sys.platform == "darwin":
-            return ["caffeinate", "-di" if what == "screen" else "-i"]
+            # -w: stops by itself when BlueNode exits, even if it crashes
+            return ["caffeinate", "-di" if what == "screen" else "-i", "-w", str(os.getpid())]
         if sys.platform.startswith("linux"):
             whats = "sleep:idle" if what == "screen" else "sleep"
             return ["systemd-inhibit", f"--what={whats}", "--who=BlueNode", f"--why={reason or 'BlueNode flow'}", "--mode=block", "sleep", "infinity"]
@@ -649,16 +686,20 @@ async def open_target(target: str, wait: float = 3.0) -> None:
     """Open a URL, file or folder with its default application (failures within `wait` s are errors)."""
     cmd = open_command(target)
     try:
-        proc = await asyncio.create_subprocess_exec(
-            *cmd, stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.PIPE,
-            start_new_session=True,
-        )  # fmt: skip
+        # stderr goes to a file, not a pipe: the application it starts may inherit it and write a lot
+        # long after we stopped reading (a full pipe would block it)
+        with tempfile.TemporaryFile() as errfile:
+            proc = await asyncio.create_subprocess_exec(
+                *cmd, stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.DEVNULL, stderr=errfile,
+                start_new_session=True,
+            )  # fmt: skip
+            try:
+                await asyncio.wait_for(proc.wait(), wait)
+            except TimeoutError:
+                return  # still starting the application: fine
+            if proc.returncode:
+                errfile.seek(0)
+                err = errfile.read(4000).decode(errors="replace").strip()
+                raise DesktopError(f"cannot open {target!r}: {err or f'{cmd[0]} exited with {proc.returncode}'}")
     except FileNotFoundError as e:
         raise DesktopError(f"{cmd[0]} is not installed") from e
-    try:
-        await asyncio.wait_for(proc.wait(), wait)
-    except TimeoutError:
-        return  # still starting the application: fine
-    if proc.returncode:
-        err = (await proc.stderr.read()).decode(errors="replace").strip() if proc.stderr else ""
-        raise DesktopError(f"cannot open {target!r}: {err or f'{cmd[0]} exited with {proc.returncode}'}")
