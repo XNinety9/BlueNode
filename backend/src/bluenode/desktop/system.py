@@ -324,6 +324,8 @@ class Bus:
             return
         with contextlib.suppress(Exception):
             await wait()
+        if self._watcher is asyncio.current_task():
+            self._watcher = None  # so that get() starts a watcher for the new connection
         while not self._closed and self.listeners:
             try:
                 await self.get()
