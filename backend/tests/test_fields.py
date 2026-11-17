@@ -1,10 +1,12 @@
 """Field rules of node configs: check=, regex=, hint=, and the shared vectors the browser also runs."""
 
+import asyncio
 import json
 from enum import Enum
 from pathlib import Path
 from typing import Any, Literal
 
+import httpx
 import pytest
 from pydantic import ValidationError, create_model, field_validator
 
@@ -12,6 +14,12 @@ from bluenode import fields
 from bluenode.fields import Field, FieldRuleError, portability_problem, validate_config
 from bluenode.node import Field as NodeField
 from bluenode.node import Node
+from bluenode.project import Project
+from bluenode.registry import default_registry
+from bluenode.runtime import DeployResult, Runtime
+from bluenode.servers import migrate_defs
+from bluenode.studio.service import Studio
+from bluenode.subflows import sync_types
 
 VECTORS: list[dict[str, Any]] = json.loads(
     (Path(__file__).parent / "fixtures" / "field_checks.json").read_text(encoding="utf-8")
@@ -254,3 +262,37 @@ def test_validator_crash_is_a_field_error() -> None:
     errors = validate_config(_probe(Config), {"host": "x"})
     assert len(errors) == 1
     assert errors == [{"field": "", "message": "KeyError: 'boom'"}]
+
+
+EXAMPLE_PROJECT = Path(__file__).resolve().parents[2] / "examples" / "home"
+
+
+def test_example_project_has_no_config_errors(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The example project loads and deploys as the server does, with no config error (guards the adoptions)."""
+    # the garden flow's inject fires once at start: its weather request must not reach the network
+    real_client = httpx.AsyncClient
+
+    def offline(*args: Any, **kwargs: Any) -> httpx.AsyncClient:
+        kwargs["transport"] = httpx.MockTransport(lambda request: httpx.Response(200, json={}))
+        return real_client(*args, **kwargs)
+
+    monkeypatch.setattr(httpx, "AsyncClient", offline)
+
+    async def deploy() -> DeployResult:
+        registry = default_registry()
+        runtime = Runtime(registry)
+        project = Project(EXAMPLE_PROJECT, registry)
+        studio = Studio(EXAMPLE_PROJECT, registry, runtime.bus)
+        studio.load_all()  # project nodes exist before the flows that use them start
+        subflows = project.load_subflows()
+        flows = project.load_flows()
+        migrate_defs(flows, subflows)
+        sync_types(registry, subflows)
+        try:
+            return await runtime.deploy(flows, subflows)
+        finally:
+            await runtime.stop()
+
+    res = asyncio.run(deploy())
+    assert res.started > 0
+    assert res.field_errors == {}

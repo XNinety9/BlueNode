@@ -12,7 +12,8 @@ integration test.
 1. **Metadata & schema**: `describe()` returns the expected type, category, inputs/outputs;
    the JSON schema has every field with a title and a default; `Config()` with defaults is valid.
 2. **Config validation**: invalid values are rejected (out-of-bounds numbers, unknown enum values,
-   wrong types). Edge values at the bounds are accepted.
+   wrong types). Edge values at the bounds are accepted. `check=`/`regex=` rules: one valid value, one
+   invalid value and `""` per rule.
 3. **Happy path, every mode**: one test per enum value / mode / option that changes behaviour.
 4. **Input edge cases**: missing `payload`, `None`, empty string, wrong type (str vs number, bytes,
    nested dict/list), unicode.
