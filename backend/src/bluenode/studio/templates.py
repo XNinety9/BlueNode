@@ -11,9 +11,7 @@ TEMPLATES: list[dict[str, str]] = [
         "label": "Transform",
         "description": "Changes each message and passes it on — the most common kind of node.",
         "code": '''\
-from pydantic import Field
-
-from bluenode.node import Node
+from bluenode.node import Field, Node
 
 
 class {cls}(Node):
@@ -29,6 +27,7 @@ class {cls}(Node):
 
     ### Configuration
     - **Factor** — the multiplier (default `2`).
+    - **Label** — a name of letters, digits and `_`, not starting with a digit (default `x`).
 
     ### Details
     A payload that is not a number raises an error, which a Catch node can handle.
@@ -42,6 +41,7 @@ class {cls}(Node):
     # Every field becomes a form field in the editor. Give each one a default.
     class Config(Node.Config):
         factor: float = Field(default=2.0, title="Factor")
+        label: str = Field(default="x", title="Label", check="identifier", hint="Used as the output key")
 
     async def on_message(self, msg, send):
         value = msg.get("payload")

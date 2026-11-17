@@ -284,6 +284,71 @@ def test_config_field_without_default_is_an_error() -> None:
     assert "port" not in problem["message"]
 
 
+def test_unknown_check_reported_with_line() -> None:
+    code = src(
+        '''
+        from bluenode.node import Field, Node
+
+        class Odd(Node):
+            type = "odd"
+            label = "Odd"
+
+            class Config(Node.Config):
+                name: str = Field("", check="nope")
+        '''
+    )
+    report = describe(code, "odd.py")
+    assert report["ok"] is False
+    [problem] = report["problems"]
+    assert problem["kind"] == "error"
+    assert problem["line"] == line_of(code, "check=")
+    assert "lowercase" in problem["message"]
+
+
+def test_non_portable_regex_reported() -> None:
+    code = src(
+        '''
+        from bluenode.node import Field, Node
+
+        class Odd(Node):
+            type = "odd"
+            label = "Odd"
+
+            class Config(Node.Config):
+                name: str = Field("", regex=r"(?P<a>x)")
+        '''
+    )
+    report = describe(code, "odd.py")
+    assert report["ok"] is False
+    [problem] = report["problems"]
+    assert problem["line"] == line_of(code, "regex=")
+    assert "named groups" in problem["message"]
+
+
+def test_default_breaking_rule_reported() -> None:
+    report = describe(
+        src(
+            '''
+            from bluenode.node import Field, Node
+
+            class Odd(Node):
+                """Odd."""
+
+                type = "odd"
+                label = "Odd"
+
+                class Config(Node.Config):
+                    name: str = Field("ABC", check="lowercase")
+            '''
+        ),
+        "odd.py",
+    )
+    assert report["ok"] is False
+    [problem] = report["problems"]
+    assert problem["kind"] == "error"
+    assert problem["message"] == "Odd.Config: default of 'name' breaks its own rule — lowercase letters only"
+
+
 def test_exception_in_the_describe_hook_is_reported_with_its_line() -> None:
     code = src(
         '''
@@ -503,6 +568,32 @@ async def test_invalid_config_is_reported_as_config_problems_without_running() -
     [problem] = report["problems"]
     assert problem["kind"] == "config"
     assert problem["message"].startswith("config.factor:")
+
+
+async def test_run_reports_every_config_error() -> None:
+    code = src(
+        '''
+        from bluenode.node import Field, Node
+
+        class Scaled(Node):
+            type = "scaled"
+            label = "Scaled"
+
+            class Config(Node.Config):
+                factor: float = Field(default=2.0, gt=0)
+                name: str = Field("", check="lowercase")
+
+            async def on_message(self, msg, send):
+                await send(msg)
+        '''
+    )
+    report = await run_node(code, [{"input": {"payload": 1}}], config={"factor": "abc", "name": "ABC"})
+    assert report["ok"] is False
+    assert "events" not in report
+    assert sorted((p["kind"], p["message"]) for p in report["problems"]) == [
+        ("config", "config.factor: must be a number"),
+        ("config", "config.name: lowercase letters only"),
+    ]
 
 
 async def test_on_start_failure_stops_the_run_before_any_step() -> None:
