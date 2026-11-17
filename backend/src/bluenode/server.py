@@ -340,7 +340,11 @@ def create_app(project_dir: Path, ui_dir: Path | None = None, registry: Registry
     @app.exception_handler(RequestValidationError)
     async def validation_error(request: Request, exc: RequestValidationError) -> JSONResponse:
         # FastAPI echoes the invalid input back; it may hold NaN, bytes… → make it JSON-safe
-        return JSONResponse(status_code=422, content={"detail": jsonable(exc.errors())})
+        try:
+            detail = jsonable(exc.errors())
+        except ValueError:  # the rejected input is nested too deeply to be echoed in full
+            detail = sanitize(exc.errors())
+        return JSONResponse(status_code=422, content={"detail": detail})
     app.state.runtime = runtime
     app.state.project = project
     app.state.studio = studio
