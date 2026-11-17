@@ -865,9 +865,27 @@ async def test_transform_template_multiplies_and_rejects_non_numbers() -> None:
         config={"factor": 10},
     )
     assert outputs(report["events"]) == [(0, 30.0)]
+    [out] = [e for e in report["events"] if e["kind"] == "output"]
+    assert out["msg"]["topic"] == "result"  # the default topic, set on every output
     [err] = [e for e in report["events"] if e["kind"] == "error"]
     assert err["message"] == "ValueError: payload must be a number, got 'abc'"
     assert err["step"] == 1
+
+
+async def test_transform_template_sets_the_configured_topic() -> None:
+    code = templates.render("transform", "my_test_node")
+    report = await run_node(code, [{"input": {"payload": 3}}], type_="my-test-node", config={"topic": "temp-1"})
+    [out] = [e for e in report["events"] if e["kind"] == "output"]
+    assert out["msg"]["topic"] == "temp-1"
+
+
+async def test_transform_template_rejects_a_topic_that_is_not_a_slug() -> None:
+    code = templates.render("transform", "my_test_node")
+    report = await run_node(code, [{"input": {"payload": 3}}], type_="my-test-node", config={"topic": "Not A Slug"})
+    assert report["ok"] is False
+    [problem] = report["problems"]
+    assert problem["kind"] == "config"
+    assert problem["message"] == "config.topic: lowercase letters, digits and dashes (my-name-2)"
 
 
 async def test_router_template_splits_on_the_threshold_boundary() -> None:

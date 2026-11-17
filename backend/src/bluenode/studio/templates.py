@@ -24,10 +24,11 @@ class {cls}(Node):
 
     ### Outputs
     - `payload` — the number multiplied by **Factor**.
+    - `topic` — set to **Topic** on every message.
 
     ### Configuration
     - **Factor** — the multiplier (default `2`).
-    - **Label** — a name of letters, digits and `_`, not starting with a digit (default `x`).
+    - **Topic** — the `topic` of every output message (default `result`).
 
     ### Details
     A payload that is not a number raises an error, which a Catch node can handle.
@@ -41,13 +42,14 @@ class {cls}(Node):
     # Every field becomes a form field in the editor. Give each one a default.
     class Config(Node.Config):
         factor: float = Field(default=2.0, title="Factor")
-        label: str = Field(default="x", title="Label", check="identifier", hint="Used as the output key")
+        topic: str = Field(default="result", title="Topic", check="slug", hint="Set as msg.topic on every message")
 
     async def on_message(self, msg, send):
         value = msg.get("payload")
         if not isinstance(value, int | float):
             raise ValueError(f"payload must be a number, got {{value!r}}")
         msg["payload"] = value * self.config.factor
+        msg["topic"] = self.config.topic
         await send(msg)
 ''',
     },
