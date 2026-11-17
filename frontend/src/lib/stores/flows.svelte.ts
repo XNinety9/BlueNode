@@ -12,7 +12,7 @@ import {
 import { Boxes } from '@lucide/svelte';
 import type { Component } from 'svelte';
 import { dashboard } from './dashboard.svelte';
-import { editorConfigErrors } from './configerrors';
+import { changedConfigIds, editorConfigErrors, withoutEntries } from './configerrors';
 import { fieldtexts, fill } from '../editor/fieldtexts';
 import {
   edgeId,
@@ -571,9 +571,14 @@ class FlowStore {
 
   private restore(s: Snapshot) {
     this.lastEdit = { key: '', at: 0 }; // the next keystroke starts a new undo step
+    const changed = changedConfigIds(this.active.nodes, s.nodes);
     this.active.nodes = s.nodes;
     this.active.edges = s.edges;
     if (this.selectedId && !s.nodes.some((n) => n.id === this.selectedId)) this.selectedId = null;
+    // a live error is for the config it was checked with: a node whose config the history changed loses it
+    // (the selected one is checked again, below); deploy-sourced errors stay until the next deploy
+    if (changed.length) this.liveErrors = withoutEntries(this.liveErrors, changed);
+    if (this.selectedId && changed.includes(this.selectedId)) this.validateSelected();
     this.structureDirty = true;
     this.historyRev++;
   }

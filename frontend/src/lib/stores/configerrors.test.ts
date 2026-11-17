@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { editorConfigErrors } from './configerrors';
+import { changedConfigIds, editorConfigErrors, withoutEntries } from './configerrors';
 
 describe('editorConfigErrors', () => {
   it('a top-level node keeps its id and has no instances', () => {
@@ -34,5 +34,38 @@ describe('editorConfigErrors', () => {
 
   it('no deploy errors, no entries', () => {
     expect(editorConfigErrors({})).toEqual({});
+  });
+});
+
+describe('changedConfigIds', () => {
+  const node = (id: string, config: Record<string, unknown>, x = 0) => ({
+    id,
+    position: { x, y: 0 },
+    data: { config },
+  });
+
+  it('a node whose config differs, and only that one', () => {
+    const before = [node('a', { url: '/x' }), node('b', { url: '/y' })];
+    const after = [node('a', { url: '/x' }), node('b', { url: '/z' })];
+    expect(changedConfigIds(before, after)).toEqual(['b']);
+  });
+
+  it('a node added or removed counts as changed; a moved node does not', () => {
+    const before = [node('a', { k: 1 }, 0), node('gone', { k: 2 })];
+    const after = [node('a', { k: 1 }, 99), node('new', { k: 3 })];
+    expect(changedConfigIds(before, after).sort()).toEqual(['gone', 'new']);
+  });
+
+  it('compares the JSON text, as the check does: a reordered config counts as changed (harmless, just conservative)', () => {
+    expect(changedConfigIds([node('a', { x: 1, y: 2 })], [node('a', { y: 2, x: 1 })])).toEqual(['a']);
+    expect(changedConfigIds([node('a', { x: 1 })], [node('a', { x: 1 })])).toEqual([]);
+  });
+});
+
+describe('withoutEntries', () => {
+  it('drops the given ids and leaves the input alone', () => {
+    const errors = { a: [{ field: 'x', message: 'bad' }], b: [{ field: '', message: 'worse' }] };
+    expect(withoutEntries(errors, ['a', 'missing'])).toEqual({ b: [{ field: '', message: 'worse' }] });
+    expect(Object.keys(errors)).toEqual(['a', 'b']);
   });
 });

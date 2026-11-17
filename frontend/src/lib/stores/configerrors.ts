@@ -26,3 +26,21 @@ export function editorConfigErrors(deployed: Record<string, FieldError[]>): Reco
   }
   return out;
 }
+
+/** The ids of the nodes whose config differs between two node lists: changed, added or removed. */
+export function changedConfigIds(
+  before: { id: string; data: { config: unknown } }[],
+  after: { id: string; data: { config: unknown } }[],
+): string[] {
+  const configs = (nodes: typeof before) => new Map(nodes.map((n) => [n.id, JSON.stringify(n.data.config)]));
+  const a = configs(before);
+  const b = configs(after);
+  return [...new Set([...a.keys(), ...b.keys()])].filter((id) => a.get(id) !== b.get(id));
+}
+
+/** `errors` without the entries of `ids` (a copy: `errors` is not changed). */
+export function withoutEntries(errors: Record<string, FieldError[]>, ids: string[]): Record<string, FieldError[]> {
+  const out = { ...errors };
+  for (const id of ids) delete out[id];
+  return out;
+}
