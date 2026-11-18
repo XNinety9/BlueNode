@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { changedConfigIds, editorConfigErrors, withoutEntries } from './configerrors';
+import { changedConfigIds, editorConfigErrors, mergeConfigErrors, withoutEntries } from './configerrors';
 
 describe('editorConfigErrors', () => {
   it('a top-level node keeps its id and has no instances', () => {
@@ -69,3 +69,54 @@ describe('withoutEntries', () => {
     expect(Object.keys(errors)).toEqual(['a', 'b']);
   });
 });
+
+describe('mergeConfigErrors', () => {
+  const deployed = [{ field: 'url', message: 'deploy says no' }];
+  const live = [{ field: 'url', message: 'live says no' }];
+
+  it('no live check yet: the deploy errors stand', () => {
+    expect(mergeConfigErrors(deployed, undefined, { url: '/x' })).toEqual(deployed);
+  });
+
+  it('a live check replaces the deploy errors of a plain field', () => {
+    expect(mergeConfigErrors(deployed, [], { url: '/x' })).toEqual([]);
+    expect(mergeConfigErrors(deployed, live, { url: '/x' })).toEqual(live);
+  });
+
+  it('keeps a deploy error on a field whose value is a placeholder: the check skips it', () => {
+    expect(mergeConfigErrors(deployed, [], { url: '${WS_URL}' })).toEqual(deployed);
+  });
+
+  it('a field that is not a string with ${ in it is not a placeholder', () => {
+    expect(mergeConfigErrors([{ field: 'port', message: 'bad' }], [], { port: 1 })).toEqual([]);
+    expect(mergeConfigErrors([{ field: 'port', message: 'bad' }], [], { port: ['${x}'] })).toEqual([]);
+  });
+
+  it('keeps a model-level error (field "") when any top-level string holds a placeholder', () => {
+    const model = [{ field: '', message: 'client URL must start with ws://' }];
+    expect(mergeConfigErrors(model, [], { mode: 'client', url: '${WS_URL}' })).toEqual(model);
+    expect(mergeConfigErrors(model, [], { mode: 'client', url: 'nope' })).toEqual([]);
+  });
+
+  it('keeps a subflow inner node error (it carries instances) even when the value has no placeholder', () => {
+    const inner = [{ field: 'url', message: 'deploy says no', instances: ['sensorA'] }];
+    expect(mergeConfigErrors(inner, [], { url: '/x' })).toEqual(inner);
+  });
+
+  it('a kept deploy error and the same live error are listed once, with the instances', () => {
+    const inner = [{ field: 'url', message: 'bad', instances: ['sensorA'] }];
+    const same = [{ field: 'url', message: 'bad' }];
+    expect(mergeConfigErrors(inner, same, { url: '/x' })).toEqual(inner);
+  });
+
+  it('live errors and kept deploy errors are both shown', () => {
+    const kept = [{ field: 'url', message: 'deploy only', instances: ['a'] }];
+    const fresh = [{ field: 'name', message: 'live' }];
+    expect(mergeConfigErrors(kept, fresh, { url: '/x', name: '' })).toEqual([...kept, ...fresh]);
+  });
+
+  it('a field the config does not have is not a placeholder', () => {
+    expect(mergeConfigErrors([{ field: 'url', message: 'x' }], [], {})).toEqual([]);
+  });
+});
+

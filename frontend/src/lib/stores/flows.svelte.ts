@@ -12,7 +12,7 @@ import {
 import { Boxes } from '@lucide/svelte';
 import type { Component } from 'svelte';
 import { dashboard } from './dashboard.svelte';
-import { changedConfigIds, editorConfigErrors, withoutEntries } from './configerrors';
+import { changedConfigIds, editorConfigErrors, mergeConfigErrors, withoutEntries } from './configerrors';
 import { fieldtexts, fill } from '../editor/fieldtexts';
 import {
   edgeId,
@@ -217,7 +217,16 @@ class FlowStore {
   /** subflows open as tabs in the editor */
   openSubflows = $state<string[]>([]);
   activeId = $state('');
-  selectedId = $state<string | null>(null);
+  private selection = $state<string | null>(null);
+  get selectedId(): string | null {
+    return this.selection;
+  }
+  /** Selecting a node checks its config, as an edit does (after the typing pauses). */
+  set selectedId(id: string | null) {
+    if (id === this.selection) return;
+    this.selection = id;
+    this.validateSelected();
+  }
   /** Node ids modified since the last deploy (shown with a dot, like Node-RED). */
   changed = new SvelteSet<string>();
   /** structural edits (wires, nodes added/removed, tabs, subflows) count up; a deploy records the one it sent */
@@ -257,16 +266,25 @@ class FlowStore {
     this.structureDirty = false;
   }
 
-  /** Config errors per editor node id: the last deploy's, overridden by the live check of each node. */
+  /** Config errors per editor node id: the last deploy's, merged with the live check of each node (mergeConfigErrors). */
   private deployErrors = $state<Record<string, FieldError[]>>({});
   private liveErrors = $state<Record<string, FieldError[]>>({});
-  configErrors = $derived({ ...this.deployErrors, ...this.liveErrors });
+  configErrors = $derived.by(() => {
+    const out: Record<string, FieldError[]> = {};
+    for (const id of new Set([...Object.keys(this.deployErrors), ...Object.keys(this.liveErrors)])) {
+      out[id] = mergeConfigErrors(this.deployErrors[id], this.liveErrors[id], this.findNode(id)?.data.config ?? {});
+    }
+    return out;
+  });
   private checkTimer: ReturnType<typeof setTimeout> | undefined;
   private checkAbort: AbortController | undefined;
 
   /** Send every tab to the runtime. Returns the runtime's report. */
   async deploy(): Promise<DeployReport> {
     this.deploying = true;
+    // a live check on its way answers for a config this deploy supersedes: it must not hide the deploy's errors
+    clearTimeout(this.checkTimer);
+    this.checkAbort?.abort();
     try {
       const payload = { tabs: this.tabs.map(toApi), subflows: this.subflows.map(subflowToApi) };
       const sentStructure = this.structureRev;

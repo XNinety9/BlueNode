@@ -8,6 +8,36 @@
  */
 import type { FieldError } from '../catalog.svelte';
 
+/** A string with a `${…}` placeholder: the browser and the validate endpoint skip it, the deploy checks it expanded. */
+const hasPlaceholder = (value: unknown) => typeof value === 'string' && value.includes('${');
+
+/**
+ * Whether a deploy error outlives a live check of its node. The check cannot see what a deploy checks:
+ * a subflow inner node's error (it carries `instances`), an error on a field holding `${…}`, and a
+ * model-level error (field "") when any top-level string of the config holds `${…}`.
+ */
+function keepsDeployError(error: FieldError, config: Record<string, unknown>): boolean {
+  if (error.instances?.length) return true;
+  if (error.field === '') return Object.values(config).some(hasPlaceholder);
+  return hasPlaceholder(config[error.field]);
+}
+
+/**
+ * The errors one node shows: its live check replaces its deploy errors, except those `keepsDeployError`.
+ * Without a live check the deploy errors stand.
+ */
+export function mergeConfigErrors(
+  deployed: FieldError[] = [],
+  live: FieldError[] | undefined,
+  config: Record<string, unknown>,
+): FieldError[] {
+  if (live === undefined) return deployed;
+  const kept = deployed.filter((e) => keepsDeployError(e, config));
+  const fresh = live.filter((l) => !kept.some((k) => k.field === l.field && k.message === l.message));
+  return [...kept, ...fresh];
+}
+
+
 export function editorConfigErrors(deployed: Record<string, FieldError[]>): Record<string, FieldError[]> {
   const out: Record<string, FieldError[]> = {};
   for (const [deployedId, errors] of Object.entries(deployed)) {
