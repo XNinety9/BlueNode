@@ -17,12 +17,14 @@ import pytest
 from jinja2 import TemplateSyntaxError
 from pydantic import ValidationError
 
+from bluenode.fields import validate_config
 from bluenode.nodes.dashboard import (
     NODES,
     UiButton,
     UiChart,
     UiFlow,
     UiGauge,
+    UiLight,
     UiNotification,
     UiSlider,
     UiSwitch,
@@ -33,7 +35,7 @@ from bluenode.runtime import FlowDef, NodeDef, Runtime
 from bluenode.testing import NodeHarness
 
 REG = default_registry()
-ALL_WIDGETS = [UiButton, UiSwitch, UiSlider, UiText, UiGauge, UiChart, UiNotification, UiFlow]
+ALL_WIDGETS = [UiButton, UiSwitch, UiSlider, UiText, UiLight, UiGauge, UiChart, UiNotification, UiFlow]
 
 
 # ----------------------------------------------------------------- helpers
@@ -95,6 +97,7 @@ async def rt():
         (UiSwitch, "ui-switch", "switch", 1, 1),
         (UiSlider, "ui-slider", "slider", 1, 1),
         (UiText, "ui-text", "text", 1, 0),
+        (UiLight, "ui-light", "light", 1, 0),
         (UiGauge, "ui-gauge", "gauge", 1, 0),
         (UiChart, "ui-chart", "chart", 1, 0),
         (UiNotification, "ui-notification", "notification", 1, 0),
@@ -903,3 +906,177 @@ async def test_flow_view_deploys_next_to_the_flow_it_shows() -> None:
     )
     assert res.errors == {} and res.started == 1
     await runtime.stop()
+
+
+# ------------------------------------------------------------------ Light (ui-light)
+# A status light: the state of a message becomes a colored dot and a label.
+
+
+@pytest.mark.parametrize(
+    ("value", "color", "status"),
+    [
+        ("ok", "#22c55e", "green"),
+        ("on", "#22c55e", "green"),
+        (1, "#22c55e", "green"),
+        (True, "#22c55e", "green"),
+        ("ko", "#ef4444", "red"),
+        ("off", "#ef4444", "red"),
+        (0, "#ef4444", "red"),
+        (False, "#ef4444", "red"),
+    ],
+)
+async def test_light_ok_and_ko_values(value, color, status) -> None:
+    h = NodeHarness(UiLight)
+    await h.start()
+    await h.input({"payload": value})
+    assert h.rt.widget_values[h.node.id] == {"color": color, "label": "Status"}
+    assert h.status == {"color": status, "text": "Status"}
+
+
+async def test_light_float_one_is_ok_and_float_zero_is_ko() -> None:
+    h = NodeHarness(UiLight)
+    await h.start()
+    await h.input({"payload": 1.0})
+    assert h.rt.widget_values[h.node.id]["color"] == "#22c55e"
+    await h.input({"payload": 0.0})
+    assert h.rt.widget_values[h.node.id]["color"] == "#ef4444"
+
+
+@pytest.mark.parametrize("value", [2, -1, 0.5, float("nan"), "1", "yes", [1], {"a": 1}])
+async def test_light_rejects_other_numbers_and_types(value) -> None:
+    h = NodeHarness(UiLight)
+    await h.start()
+    with pytest.raises(ValueError):
+        await h.input({"payload": value})
+
+
+@pytest.mark.parametrize(
+    ("payload", "color"),
+    [("orange", "orange"), ("#abc", "#abc"), ("#00ff00", "#00ff00")],
+)
+async def test_light_css_colors_pass_through(payload, color) -> None:
+    h = NodeHarness(UiLight)
+    await h.start()
+    await h.input({"payload": payload})
+    assert h.rt.widget_values[h.node.id] == {"color": color, "label": "Status"}
+
+
+@pytest.mark.parametrize("payload", ["#12345", "#gggggg", "rebeccapurple"])
+async def test_light_rejects_bad_css_colors(payload) -> None:
+    h = NodeHarness(UiLight)
+    await h.start()
+    with pytest.raises(ValueError):
+        await h.input({"payload": payload})
+
+
+@pytest.mark.parametrize(
+    ("payload", "color"),
+    [("ORANGE", "orange"), ("#ABC", "#abc"), ("Ok", "#22c55e"), ("KO", "#ef4444")],
+)
+async def test_light_is_case_insensitive(payload, color) -> None:
+    h = NodeHarness(UiLight)
+    await h.start()
+    await h.input({"payload": payload})
+    assert h.rt.widget_values[h.node.id]["color"] == color
+
+
+@pytest.mark.parametrize("msg", [{"payload": None}, {}])
+async def test_light_null_or_missing_is_off(msg) -> None:
+    h = NodeHarness(UiLight)
+    await h.start()
+    await h.input(msg)
+    assert h.rt.widget_values[h.node.id] == {"color": None, "label": "Status"}
+    assert h.status == {"color": "grey", "text": "Status"}
+
+
+async def test_light_message_label_overrides_the_label_for_that_message() -> None:
+    h = NodeHarness(UiLight)
+    await h.start()
+    await h.input({"payload": "orange", "label": "Défaut non critique"})
+    assert h.rt.widget_values[h.node.id] == {"color": "orange", "label": "Défaut non critique"}
+    assert h.status == {"color": "yellow", "text": "Défaut non critique"}
+    await h.input({"payload": "ok"})
+    assert h.rt.widget_values[h.node.id] == {"color": "#22c55e", "label": "Status"}
+
+
+@pytest.mark.parametrize("label", ["", 5, None])
+async def test_light_empty_or_non_text_message_label_is_ignored(label) -> None:
+    h = NodeHarness(UiLight)
+    await h.start()
+    await h.input({"payload": "ok", "label": label})
+    assert h.rt.widget_values[h.node.id]["label"] == "Status"
+
+
+async def test_light_invalid_value_keeps_the_previous_state() -> None:
+    h = NodeHarness(UiLight)
+    await h.start()
+    await h.input({"payload": "ok"})
+    with pytest.raises(ValueError) as exc:
+        await h.input({"payload": "banana"})
+    assert "'banana'" in str(exc.value)
+    assert "ko/off" in str(exc.value)  # the message lists the accepted forms
+    assert h.rt.widget_values[h.node.id] == {"color": "#22c55e", "label": "Status"}
+    assert h.status == {"color": "red", "text": "invalid value"}
+
+
+async def test_light_reads_a_dotted_property() -> None:
+    h = NodeHarness(UiLight, {"property": "result.state"})
+    await h.start()
+    await h.input({"payload": "ok", "result": {"state": "ko"}})
+    assert h.rt.widget_values[h.node.id]["color"] == "#ef4444"
+    await h.input({"result": 3})
+    assert h.rt.widget_values[h.node.id]["color"] is None
+    await h.input({})
+    assert h.rt.widget_values[h.node.id]["color"] is None
+
+
+@pytest.mark.parametrize(
+    ("payload", "status"),
+    [
+        ("ok", "green"),
+        ("ko", "red"),
+        ("orange", "yellow"),
+        ("navy", "blue"),
+        ("gray", "grey"),
+        ("#ff0000", "red"),
+        ("#00ff00", "green"),
+        ("olive", "yellow"),
+        ("teal", "blue"),
+        ("purple", "red"),
+        ("silver", "grey"),
+        ("black", "grey"),
+    ],
+)
+async def test_light_status_color_buckets(payload, status) -> None:
+    h = NodeHarness(UiLight)
+    await h.start()
+    await h.input({"payload": payload})
+    assert h.status == {"color": status, "text": "Status"}
+
+
+async def test_light_uses_the_configured_ok_color() -> None:
+    h = NodeHarness(UiLight, {"ok_color": "#0000ff"})
+    await h.start()
+    await h.input({"payload": "on"})
+    assert h.rt.widget_values[h.node.id] == {"color": "#0000ff", "label": "Status"}
+
+
+@pytest.mark.parametrize("field", ["ok_color", "ko_color"])
+@pytest.mark.parametrize("bad", ["blue", "#fff", "#gggggg"])
+def test_light_colors_must_be_six_digit_hex(field, bad) -> None:
+    errors = validate_config(UiLight, {field: bad})
+    assert [(e["field"], e["message"]) for e in errors] == [(field, "#rrggbb")]
+
+
+def test_light_property_must_be_a_dotted_name() -> None:
+    assert validate_config(UiLight, {"property": "result.ok"}) == []
+    errors = validate_config(UiLight, {"property": "1x"})
+    assert [e["field"] for e in errors] == ["property"]
+
+
+async def test_light_is_fed_by_an_inject_node(rt: Runtime) -> None:
+    await rt.deploy(flow(nd("inj", "inject", [["l"]], payload='"ko"'), nd("l", "ui-light", label="Door")))
+    rt.inject("inj")
+    await until(lambda: "l" in rt.widget_values)
+    assert rt.widget_values["l"] == {"color": "#ef4444", "label": "Door"}
+    assert rt.statuses["l"] == {"color": "red", "text": "Door"}
