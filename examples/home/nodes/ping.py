@@ -23,7 +23,8 @@ class Ping(Node):
     - **Timeout (s)** — how long to wait for the answer.
 
     ### Details
-    `msg.host` is the pinged host, on both outputs. An unknown host name raises an error
+    `msg.host` is the pinged host and `msg.ok` is `true` (alive) or `false` (dead), on both
+    outputs: wire both to a **Light** whose **Property** is `ok`. An unknown host name raises an error
     (a Catch node can handle it). No root needed: it uses Linux's unprivileged ICMP sockets.
     """
 
@@ -53,6 +54,7 @@ class Ping(Node):
         except TimeoutError:
             self.status("red", f"{host}: no answer")
             msg["payload"] = host
+            msg["ok"] = False
             await send(msg, 1)
             return
         except OSError as exc:  # unknown host, network unreachable…
@@ -60,6 +62,7 @@ class Ping(Node):
             raise
         self.status("green", f"{host}: {ms} ms")
         msg["payload"] = ms
+        msg["ok"] = True
         await send(msg, 0)
 
     async def ping(self, host, seq):
