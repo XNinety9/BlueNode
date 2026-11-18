@@ -1,11 +1,12 @@
 <script lang="ts">
   import { live } from '../../stores/live.svelte';
+  import { lightColor } from './lightColor';
 
   // Value sent by the ui-light node: { color: CSS color | null (off), label }
   let { nodeId, config }: { nodeId: string; config: Record<string, unknown> } = $props();
 
   const value = $derived(live.values.get(nodeId) as { color?: string | null; label?: string } | undefined);
-  const color = $derived(typeof value?.color === 'string' && value.color ? value.color : null);
+  const color = $derived(lightColor(value?.color));
   const on = $derived(color !== null);
   const text = $derived(value?.label || String(config.label || 'Status'));
   // a new value (not a repeated one) restarts the pulse
@@ -33,7 +34,7 @@
     flex-direction: column;
     align-items: center;
     justify-content: center;
-    gap: clamp(4px, 6cqmin, 10px);
+    gap: var(--space-2);
     padding: 0 var(--space-3);
     container-type: size;
   }
@@ -44,6 +45,7 @@
     height: clamp(16px, 42cqmin, 96px);
     border-radius: 50%;
     background: var(--dot);
+    border: 1px solid var(--border-strong);
     animation: pulse 600ms var(--ease);
   }
 
