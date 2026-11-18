@@ -74,6 +74,7 @@ def test_unknown_check_lists_names() -> None:
         r"\Ax",
         r"x\Z",
         r"\s",
+        r"\S+",
         r"[\s]",
         r"(?i)x",
         r"(?-i:x)",

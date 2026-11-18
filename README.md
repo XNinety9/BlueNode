@@ -240,8 +240,8 @@ class Config(Node.Config):
 The shortcuts are `lowercase`, `uppercase`, `letters`, `digits`, `alphanumeric`, `slug`, `identifier`,
 `ipv4`, `hostname` and `required`. The empty string passes every shortcut and regex except `required`;
 the numeric and length bounds (`ge`, `min_length`…) still apply. A regex must be portable, so that
-Python and the browser agree: no named groups, lookbehind, back-references, inline flags, `\s`, `\A`
-or `\Z`.
+Python and the browser agree: no named groups, lookbehind, back-references, inline flags, `\s`, `\S`,
+`\A` or `\Z`.
 
 ## Layout
 
