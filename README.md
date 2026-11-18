@@ -135,10 +135,14 @@ editor only lets you wire a server of the right kind, and one per port.
 
 ## Dashboard
 
-Dashboard nodes (Button, Switch, Slider, Text, Gauge, Chart…) each own a widget; place them on a page
+Dashboard nodes (Button, Switch, Slider, Text, Light, Gauge, Chart…) each own a widget; place them on a page
 in edit mode. The **Flow view** widget shows a flow tab, live, in a cell: statuses, messages pulsing
 on the wires. Tapping an Inject node injects, a Button presses it, a Switch toggles it; tapping
 another node shows its status and last message.
+
+**Light** is a status light: `true`, `ok`, `on` or `1` shows the OK color, `false`, `ko`, `off` or `0`
+the KO color, and any CSS color is shown as is; `msg.label` overrides its text, and **Property** picks
+which message property is read (e.g. `ok`).
 
 **Kiosk mode** — for a wall or rack screen: `http://<host>:1890/#/dashboard?page=<Page>&kiosk` shows
 that page full screen, without the app bar or toolbar, its rows stretched to fill the screen height
