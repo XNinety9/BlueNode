@@ -55,8 +55,12 @@ cd frontend && npm run dev   # http://localhost:5173 — API calls are proxied t
 
 ### Tests
 
-CI (GitHub Actions) runs both on every push, builds the multi-arch Docker image (amd64 + arm64,
-pushed to `ghcr.io` from `main` and `v*` tags) and runs a deep fuzzing campaign every night.
+Branches follow git flow: work happens on `feature/*` branches off `develop`, and `main` only moves
+on releases (tagged `vX.Y.Z`).
+
+CI (GitHub Actions) runs both on every push to `main` and `develop` and on pull requests, builds the
+multi-arch Docker image (amd64 + arm64; pushed to `ghcr.io` only from `main` and `v*` tags) and runs a
+deep fuzzing campaign every night.
 
 ```bash
 cd backend && uv run pytest        # runtime + every node (see backend/tests/README.md)
