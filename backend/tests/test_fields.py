@@ -1,25 +1,25 @@
 """Field rules of node configs: check=, regex=, hint=, and the shared vectors the browser also runs."""
 
-import asyncio
 import json
+import shutil
 from enum import Enum
 from pathlib import Path
 from typing import Any, Literal
 
-import httpx
 import pytest
 from pydantic import ValidationError, create_model, field_validator
 
 from bluenode import fields
-from bluenode.fields import Field, FieldRuleError, portability_problem, validate_config
+from bluenode.events import EventBus
+from bluenode.fields import Field, FieldError, FieldRuleError, portability_problem, validate_config
 from bluenode.node import Field as NodeField
 from bluenode.node import Node
 from bluenode.project import Project
 from bluenode.registry import default_registry
-from bluenode.runtime import DeployResult, Runtime
+from bluenode.runtime import expand_env
 from bluenode.servers import migrate_defs
 from bluenode.studio.service import Studio
-from bluenode.subflows import sync_types
+from bluenode.subflows import expand, sync_types
 
 VECTORS: list[dict[str, Any]] = json.loads(
     (Path(__file__).parent / "fixtures" / "field_checks.json").read_text(encoding="utf-8")
@@ -293,32 +293,43 @@ def test_validator_crash_is_a_field_error() -> None:
 EXAMPLE_PROJECT = Path(__file__).resolve().parents[2] / "examples" / "home"
 
 
+def _config_errors(root: Path) -> dict[str, list[FieldError]]:
+    """Config errors of every node the deploy of the project at `root` would start. Nothing is started."""
+    registry = default_registry()
+    project = Project(root, registry)
+    Studio(root, registry, EventBus()).load_all()  # project nodes exist before the flows that use them
+    subflows = project.load_subflows()
+    flows = project.load_flows()
+    migrate_defs(flows, subflows)
+    sync_types(registry, subflows)
+    expansion = expand(flows, subflows, registry)  # subflow instances become their concrete nodes, as deploy does
+    assert expansion.errors == {}
+    found: dict[str, list[FieldError]] = {}
+    for flow in expansion.flows:
+        for d in flow.nodes:
+            cls = registry.get(d.type)
+            assert cls is not None, f"{d.id}: unknown node type {d.type!r}"
+            if errors := validate_config(cls, expand_env(d.config, d.env)):
+                found[d.id] = errors
+    return found
+
+
 def test_example_project_has_no_config_errors(monkeypatch: pytest.MonkeyPatch) -> None:
-    """The example project loads and deploys as the server does, with no config error (guards the adoptions)."""
-    # the garden flow's inject fires once at start: its weather request must not reach the network
-    real_client = httpx.AsyncClient
+    """Every node of the example project has a valid config once expanded (guards the adoptions)."""
+    monkeypatch.delenv("MQTT_BROKER", raising=False)  # the broker address default is the one checked
+    assert _config_errors(EXAMPLE_PROJECT) == {}
 
-    def offline(*args: Any, **kwargs: Any) -> httpx.AsyncClient:
-        kwargs["transport"] = httpx.MockTransport(lambda request: httpx.Response(200, json={}))
-        return real_client(*args, **kwargs)
 
-    monkeypatch.setattr(httpx, "AsyncClient", offline)
-
-    async def deploy() -> DeployResult:
-        registry = default_registry()
-        runtime = Runtime(registry)
-        project = Project(EXAMPLE_PROJECT, registry)
-        studio = Studio(EXAMPLE_PROJECT, registry, runtime.bus)
-        studio.load_all()  # project nodes exist before the flows that use them start
-        subflows = project.load_subflows()
-        flows = project.load_flows()
-        migrate_defs(flows, subflows)
-        sync_types(registry, subflows)
-        try:
-            return await runtime.deploy(flows, subflows)
-        finally:
-            await runtime.stop()
-
-    res = asyncio.run(deploy())
-    assert res.started > 0
-    assert res.field_errors == {}
+def test_a_broken_example_config_is_reported(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The same check fails on a copy of the example with one rule broken, so the guard above can fail."""
+    monkeypatch.delenv("MQTT_BROKER", raising=False)
+    project = tmp_path / "home"
+    shutil.copytree(EXAMPLE_PROJECT, project)
+    living = project / "flows" / "living.yaml"
+    text = living.read_text(encoding="utf-8")
+    broken = text.replace("${MQTT_BROKER:-localhost:1883}", "localhost:notaport")
+    assert broken != text
+    living.write_text(broken, encoding="utf-8")
+    errors = _config_errors(project)
+    assert list(errors) == ["broker"]
+    assert [e["field"] for e in errors["broker"]] == ["address"]
