@@ -462,3 +462,11 @@ def test_validate_endpoint(tmp_path: Path) -> None:
         # placeholders are not checked here: deploy checks them once expanded
         assert client.post("/api/node-types/http-in/validate", json={"config": {"url": "${X}"}}).json() == {"errors": []}
         assert client.post("/api/node-types/http-in/validate", json={"config": {"method": "${M}"}}).json() == {"errors": []}
+
+
+def test_validate_endpoint_waits_for_a_model_level_placeholder(tmp_path: Path) -> None:
+    with TestClient(create_app(tmp_path)) as client:
+        url = "/api/node-types/websocket/validate"
+        assert client.post(url, json={"config": {"mode": "client", "url": "${WS_URL}"}}).json() == {"errors": []}
+        [error] = client.post(url, json={"config": {"mode": "client", "url": "http://x"}}).json()["errors"]
+        assert error == {"field": "", "message": "client URL must start with ws:// or wss://"}

@@ -325,11 +325,17 @@ def _readable(error: dict[str, Any]) -> str:
     return str(error["msg"])
 
 
+def _has_placeholder(value: Any) -> bool:
+    return isinstance(value, str) and "${" in value
+
+
 def validate_config(cls: type[Node], config: dict[str, Any], *, skip_placeholders: bool = False) -> list[FieldError]:
     """Every problem with `config` for the node class `cls`, in pydantic's order.
 
     skip_placeholders: drop the errors of a field whose value is a str containing `${`, since its
-    value is only known once expanded (deploy checks the expanded value).
+    value is only known once expanded (deploy checks the expanded value). An error for the node as
+    a whole (model validator, field "") is dropped too when any top-level str value has `${`, since
+    it may depend on that value.
     A validator raising something other than a ValueError gives one error for the node as a whole.
     """
     from .node import NODE_FAILURES  # node.py imports Field from this module
@@ -338,10 +344,10 @@ def validate_config(cls: type[Node], config: dict[str, Any], *, skip_placeholder
         cls.Config.model_validate(config)
     except ValidationError as exc:
         errors: list[FieldError] = []
+        any_placeholder = skip_placeholders and any(_has_placeholder(v) for v in config.values())
         for error in exc.errors():
             loc = error["loc"]
-            value = config.get(loc[0]) if loc else None
-            if skip_placeholders and isinstance(value, str) and "${" in value:
+            if skip_placeholders and (_has_placeholder(config.get(loc[0])) if loc else any_placeholder):
                 continue
             errors.append(FieldError(field=".".join(str(part) for part in loc), message=_readable(error)))
         return errors

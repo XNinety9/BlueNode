@@ -250,6 +250,26 @@ def test_placeholders_skipped_only_when_asked() -> None:
     assert [e["field"] for e in validate_config(node, {"host": "${H}", "n": "x"}, skip_placeholders=True)] == ["n"]
 
 
+def test_model_level_error_waits_for_the_placeholder() -> None:
+    # the websocket client URL is only known once ${WS_URL} is expanded: no error while editing
+    from bluenode.nodes.websocket import WebSocketNode
+
+    config = {"mode": "client", "url": "${WS_URL}"}
+    assert validate_config(WebSocketNode, config, skip_placeholders=True) == []
+    assert validate_config(WebSocketNode, config) == [
+        {"field": "", "message": "client URL must start with ws:// or wss://"}
+    ]
+
+
+def test_model_level_error_kept_without_a_placeholder() -> None:
+    from bluenode.nodes.websocket import WebSocketNode
+
+    config = {"mode": "client", "url": "http://plain"}
+    assert validate_config(WebSocketNode, config, skip_placeholders=True) == [
+        {"field": "", "message": "client URL must start with ws:// or wss://"}
+    ]
+
+
 def test_validator_crash_is_a_field_error() -> None:
     class Config(Node.Config):
         host: str = ""
