@@ -1,6 +1,6 @@
 <script lang="ts">
   import { live } from '../../stores/live.svelte';
-  import { lightColor } from './lightColor';
+  import { bodyText, lightColor } from './lightColor';
 
   // Value sent by the ui-light node: { color: CSS color | null (off), label }
   let { nodeId, config }: { nodeId: string; config: Record<string, unknown> } = $props();
@@ -8,7 +8,10 @@
   const value = $derived(live.values.get(nodeId) as { color?: string | null; label?: string } | undefined);
   const color = $derived(lightColor(value?.color));
   const on = $derived(color !== null);
-  const text = $derived(value?.label || String(config.label || 'Status'));
+  // the label of the value (undefined before any value arrived) and the Label setting, which the card header shows
+  const valueLabel = $derived(value ? (value.label ?? '') : undefined);
+  const configLabel = $derived(typeof config.label === 'string' ? config.label : undefined);
+  const body = $derived(bodyText(valueLabel, configLabel));
   // a new value (not a repeated one) restarts the pulse
   const pulseKey = $derived(JSON.stringify(value ?? null));
 </script>
@@ -22,7 +25,9 @@
       aria-hidden="true"
     ></span>
   {/key}
-  <span class="light-text" title={text}>{text}</span>
+  {#if body !== null}
+    <span class="light-text" title={body}>{body}</span>
+  {/if}
 </div>
 
 <style>

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { lightColor } from './lightColor';
+import { bodyText, lightColor } from './lightColor';
 
 describe('lightColor', () => {
   it.each([
@@ -25,5 +25,27 @@ describe('lightColor', () => {
     [42],
   ])('rejects %j as off (null)', (input) => {
     expect(lightColor(input)).toBeNull();
+  });
+});
+
+describe('bodyText', () => {
+  // (valueLabel, configLabel) -> text under the dot, null when nothing is shown there.
+  // The card header shows configLabel, so the same text is never shown twice.
+  it.each([
+    // no value yet: the Label setting, "Status" when it is missing
+    ['no value, label "Door"', undefined, 'Door', null],
+    ['no value, label "Status"', undefined, 'Status', null],
+    ['no value, no label setting', undefined, undefined, 'Status'],
+    ['no value, empty label setting', undefined, '', null],
+    // a value: its label, as sent (an empty one is not replaced by the setting)
+    ['value label equals the header', 'Status', 'Status', null],
+    ['msg.label overrides the header', 'Door', 'Status', 'Door'],
+    ['msg.label with no label setting', 'Door', undefined, 'Door'],
+    ['msg.label with an empty label setting', 'Door', '', 'Door'],
+    ['empty value label is shown as nothing', '', 'Status', null],
+    ['empty value label, empty label setting', '', '', null],
+    ['empty value label, no label setting', '', undefined, null],
+  ])('%s', (_name, valueLabel, configLabel, expected) => {
+    expect(bodyText(valueLabel, configLabel)).toBe(expected);
   });
 });
