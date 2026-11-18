@@ -5,7 +5,6 @@
     BackgroundVariant,
     MiniMap,
     Panel,
-    useSvelteFlow,
     type NodeTypes,
     type EdgeTypes,
     type Node,
@@ -14,6 +13,8 @@
   import { live } from '../stores/live.svelte';
   import type { ClipboardData } from '../stores/flows.svelte';
   import BlueNode from './BlueNode.svelte';
+  import CanvasApi, { type FlowApi } from './CanvasApi.svelte';
+  import { nodeCornerAt } from './dropposition';
   import PulseEdge from './PulseEdge.svelte';
   import ServiceEdge from './ServiceEdge.svelte';
   import { flows } from '../stores/flows.svelte';
@@ -53,7 +54,22 @@
   const nodeTypes: NodeTypes = { bn: BlueNode as NodeTypes[string] };
   const edgeTypes: EdgeTypes = { pulse: PulseEdge, service: ServiceEdge };
 
-  const { screenToFlowPosition, fitView, zoomIn, zoomOut, setCenter, getViewport } = useSvelteFlow();
+  // The helpers of the <SvelteFlow> on screen, handed over by <CanvasApi> from inside it (see there
+  // why they can't be taken here). The canvas is re-created on each tab change: the new instance
+  // registers before the old one leaves, so only the registered one may unregister.
+  let flowApi: FlowApi | null = null;
+  const registerFlow = (api: FlowApi) => (flowApi = api);
+  const unregisterFlow = (api: FlowApi) => {
+    if (flowApi === api) flowApi = null;
+  };
+  const GRID = 10;
+  /** A screen point (mouse, viewport center) in flow units, unsnapped. */
+  const toFlow = (p: { x: number; y: number }) => flowApi?.screenToFlowPosition(p, { snapToGrid: false }) ?? null;
+  const fitView: FlowApi['fitView'] = (o) => flowApi?.fitView(o) ?? Promise.resolve(false);
+  const zoomIn: FlowApi['zoomIn'] = (o) => flowApi?.zoomIn(o) ?? Promise.resolve(false);
+  const zoomOut: FlowApi['zoomOut'] = (o) => flowApi?.zoomOut(o) ?? Promise.resolve(false);
+  const setCenter: FlowApi['setCenter'] = (x, y, o) => flowApi?.setCenter(x, y, o) ?? Promise.resolve(false);
+  const currentZoom = () => flowApi?.getViewport().zoom ?? 1;
   let wrapper: HTMLDivElement;
   let showMinimap = $state(true);
   let dragOver = $state(false);
@@ -127,7 +143,7 @@
       data = { ...data, nodes: data.nodes.filter((n) => !ids.has(n.id)) };
       live.toast('A subflow cannot contain itself: its instance was not pasted', 'warning', 4);
     }
-    const at = pointer ? screenToFlowPosition(pointer) : undefined;
+    const at = (pointer && toFlow(pointer)) || undefined;
     flows.paste(data, at);
   }
 
@@ -138,8 +154,9 @@
       return;
     }
     const r = wrapper.getBoundingClientRect();
-    const p = screenToFlowPosition({ x: r.left + r.width / 2 - 85, y: r.top + r.height / 2 - 24 });
-    flows.addNode(type, p, config);
+    const center = toFlow({ x: r.left + r.width / 2, y: r.top + r.height / 2 });
+    if (!center) return;
+    flows.addNode(type, nodeCornerAt(center, GRID), config);
     onselect();
   };
   canvas.fitView = () => fitView({ padding: 0.2, maxZoom: 1.2, duration: 400 });
@@ -160,7 +177,7 @@
     tab.nodes = tab.nodes.map((n) => ({ ...n, selected: n.id === id }));
     setTimeout(() => {
       const n = tab.nodes.find((x) => x.id === id);
-      if (n) setCenter(n.position.x + 90, n.position.y + 24, { zoom: Math.max(getViewport().zoom, 1.1), duration: 500 });
+      if (n) setCenter(n.position.x + 90, n.position.y + 24, { zoom: Math.max(currentZoom(), 1.1), duration: 500 });
     }, 60);
     onselect();
   };
@@ -190,7 +207,10 @@
       live.toast(`A subflow cannot contain itself`, 'warning', 3);
       return;
     }
-    const p = screenToFlowPosition({ x: e.clientX - 85, y: e.clientY - 24 });
+    // the node's center lands under the mouse, whatever the zoom
+    const center = toFlow({ x: e.clientX, y: e.clientY });
+    if (!center) return;
+    const p = nodeCornerAt(center, GRID);
     let config: Record<string, unknown> | undefined;
     try {
       config = JSON.parse(e.dataTransfer?.getData('application/bluenode-config') || 'null') ?? undefined;
@@ -298,7 +318,7 @@
         fitView
         fitViewOptions={{ padding: 0.25, maxZoom: 1 }}
         initialViewport={{ x: 80, y: 80, zoom: 1 }}
-        snapGrid={[10, 10]}
+        snapGrid={[GRID, GRID]}
         minZoom={0.2}
         maxZoom={2.5}
         deleteKey={['Backspace', 'Delete']}
@@ -332,6 +352,7 @@
           if (nodes.length) onselect();
         }}
       >
+        <CanvasApi register={registerFlow} unregister={unregisterFlow} />
         <Background variant={BackgroundVariant.Dots} gap={22} size={1.6} />
         {#if showMinimap}
           <MiniMap
