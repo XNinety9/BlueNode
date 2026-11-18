@@ -22,7 +22,7 @@
       aria-hidden="true"
     ></span>
   {/key}
-  <span class="label" title={text}>{text}</span>
+  <span class="light-text" title={text}>{text}</span>
 </div>
 
 <style>
@@ -55,13 +55,16 @@
       0 0 18px 4px color-mix(in srgb, var(--dot) 45%, transparent);
   }
 
-  .label {
-    display: block;
+  /* not `.label`: app.css has a global .label (uppercase captions) */
+  .light-text {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
     max-width: 100%;
     min-width: 0;
     overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+    overflow-wrap: anywhere;
     text-align: center;
     font-size: clamp(12px, 11cqi, 20px);
     font-weight: 600;
