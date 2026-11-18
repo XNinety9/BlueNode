@@ -56,7 +56,7 @@ class Live {
   /** edgeId -> timestamp of the last message that travelled on it */
   pulses = new SvelteMap<string, number>();
   /** edgeId -> last message (shown on hover) */
-  lastMsg = new Map<string, Msg>();
+  lastMsg = new SvelteMap<string, Msg>(); // reactive: an open peek follows the new messages
   status = new SvelteMap<string, NodeStatus>();
   /** nodeId -> current widget value (shared by every dashboard client) */
   values = new SvelteMap<string, unknown>();
@@ -124,6 +124,9 @@ class Live {
         this.history.set(ev.node, h.slice(-ev.keep));
         break;
       }
+      case 'deployed':
+        flows.deployedElsewhere(ev.rev);
+        break;
       case 'catalog':
         // a node was saved/removed in the Node Studio
         loadCatalog().catch(() => {});

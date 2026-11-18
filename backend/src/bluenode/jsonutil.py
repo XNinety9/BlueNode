@@ -43,5 +43,13 @@ def jsonable(value: Any, _depth: int = 0) -> Any:
 
 
 def dumps(value: Any) -> str:
-    """JSON text that any JSON parser accepts."""
-    return json.dumps(jsonable(value), ensure_ascii=False, allow_nan=False)
+    """JSON text that any JSON parser accepts, and that always encodes as UTF-8."""
+    data = jsonable(value)
+    text = json.dumps(data, ensure_ascii=False, allow_nan=False)
+    if not text.isascii():
+        try:
+            text.encode("utf-8")
+        except UnicodeEncodeError:
+            # a lone surrogate (JSON accepts "\ud800"): keep it as an escape rather than fail on write
+            text = json.dumps(data, ensure_ascii=True, allow_nan=False)
+    return text

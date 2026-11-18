@@ -1241,3 +1241,507 @@ def test_watch_without_path_watches_the_project(files):
     [n] = tab_of(r, "Test")["nodes"]
     assert n["config"]["path"] == "."
     valid(n)
+
+
+# ---- review regressions
+
+
+def of_type(result: dict[str, Any], type_: str) -> list[dict[str, Any]]:
+    return [n for t in result["tabs"] + result["subflows"] for n in t["nodes"] if n["type"] == type_]
+
+
+def jinja_compiles(text: str) -> bool:
+    import jinja2
+
+    try:
+        jinja2.Environment(autoescape=False, undefined=jinja2.ChainableUndefined).from_string(text)
+    except jinja2.TemplateSyntaxError:
+        return False
+    return True
+
+
+def render(text: str, msg: dict[str, Any]) -> str:
+    import jinja2
+
+    return jinja2.Environment(autoescape=False, undefined=jinja2.ChainableUndefined).from_string(text).render(msg)
+
+
+def prologue() -> dict[str, Any]:
+    """The helper functions of generated Python code (_get, _set, _delete…), as a namespace."""
+    import operator
+
+    from bluenode.importers.nodered import _FN_PROLOGUE
+
+    ns: dict[str, Any] = {"operator": operator}
+    exec(_FN_PROLOGUE, ns)  # noqa: S102 - the code under test
+    return ns
+
+
+# 1. array indexes in paths
+
+
+@pytest.mark.parametrize("path", ["payload[0]", "payload.0"])
+def test_change_on_a_list_item_runs_as_python_and_keeps_the_list(path):
+    conv = one(N("change", rules=[{"t": "set", "p": path, "pt": "msg", "to": "9", "tot": "num"}]))
+    assert conv["type"] == "function"  # BlueNode's own Change node cannot address list items
+    assert call(conv, {"payload": [1, 2, 3]}) == {"payload": [9, 2, 3]}
+
+
+def test_change_on_a_list_item_of_a_nested_path():
+    conv = one(N("change", rules=[{"t": "set", "p": "payload.list[2].x", "pt": "msg", "to": "5", "tot": "num"}]))
+    msg = call(conv, {"payload": {"list": [{"x": 1}, {"x": 2}, {"x": 3}]}})
+    assert msg["payload"] == {"list": [{"x": 1}, {"x": 2}, {"x": 5}]}
+
+
+def test_switch_on_a_list_item_runs_as_python():
+    conv = one(N("switch", property="payload[0]", propertyType="msg", rules=[{"t": "gt", "v": "5", "vt": "num"}, {"t": "else"}], checkall="true", wires=[[], []]))
+    assert conv["type"] == "function"
+    assert call(conv, {"payload": [9]})[0] is not None
+    assert call(conv, {"payload": [1]})[1] == {"payload": [1]}
+
+
+def test_helpers_read_list_items_and_miss_as_none():
+    ns = prologue()
+    data = {"a": [10, 20, 30]}
+    assert ns["_get"](data, "a.1") == 20
+    assert ns["_get"](data, "a.3") is None
+    assert ns["_get"](data, "a.-1") is None
+    assert ns["_get"](data, "a.x") is None
+
+
+def test_helpers_set_list_items_replace_append_or_refuse_and_never_make_a_dict():
+    ns = prologue()
+    data = {"a": [1, 2]}
+    ns["_set"](data, "a.0", 9)
+    assert data == {"a": [9, 2]}
+    ns["_set"](data, "a.2", 7)  # index == length: appended
+    assert data == {"a": [9, 2, 7]}
+    with pytest.raises(IndexError):
+        ns["_set"](data, "a.5", 1)
+    with pytest.raises(IndexError):
+        ns["_set"](data, "a.-1", 1)
+    with pytest.raises(TypeError):  # a text key on a list
+        ns["_set"](data, "a.x", 1)
+    assert data == {"a": [9, 2, 7]}
+
+
+def test_helpers_set_through_a_list_keep_the_list():
+    ns = prologue()
+    data = {"a": [{"x": 1}]}
+    ns["_set"](data, "a.0.x", 2)
+    assert data == {"a": [{"x": 2}]}
+    ns["_set"](data, "a.1.y", 3)
+    assert data == {"a": [{"x": 2}, {"y": 3}]}
+
+
+def test_helpers_delete_a_list_item_and_ignore_a_missing_one():
+    ns = prologue()
+    data = {"a": [1, 2, 3]}
+    ns["_delete"](data, "a.1")
+    assert data == {"a": [1, 3]}
+    ns["_delete"](data, "a.9")
+    assert data == {"a": [1, 3]}
+
+
+def test_numeric_keys_of_an_object_stay_keys():
+    ns = prologue()
+    data: dict[str, Any] = {}
+    ns["_set"](data, "a.0", 1)
+    assert data == {"a": {"0": 1}}
+    assert ns["_get"](data, "a.0") == 1
+
+
+# 2. gauge and slider bounds: 0 is a real value
+
+
+@pytest.mark.parametrize(
+    "lo, hi, expected",
+    [(-20, 0, (-20.0, 0.0)), (0, 0, (0.0, 0.0)), ("0", "5", (0.0, 5.0)), ("", "", (0.0, 100.0)), ("abc", "x", (0.0, 100.0))],
+)
+def test_ui_gauge_bounds_keep_zero_and_negative_values(lo, hi, expected):
+    cfg = one(N("ui_gauge", group="g1", title="T", label="", min=lo, max=hi), *DASHBOARD)["config"]
+    assert (cfg["min"], cfg["max"]) == expected
+
+
+@pytest.mark.parametrize(
+    "lo, hi, expected",
+    [(0, 0, (0.0, 0.0)), ("-5", "0", (-5.0, 0.0)), ("", "", (0.0, 100.0))],
+)
+def test_ui_slider_bounds_keep_zero_and_negative_values(lo, hi, expected):
+    cfg = one(N("ui_slider", group="g1", label="x", min=lo, max=hi, step=""), *DASHBOARD)["config"]
+    assert (cfg["min"], cfg["max"]) == expected
+    assert cfg["step"] == 1.0
+
+
+# 3. ui_text: dotted paths
+
+
+def test_ui_text_dotted_path_renders_the_nested_value():
+    text = one(N("ui_text", group="g1", label="S", format="{{msg.payload.temp}} C"), *DASHBOARD)["config"]["format"]
+    assert render(text, {"payload": {"temp": 21}}) == "21 C"
+
+
+# 4. ui_text: triple braces and mustache sections
+
+
+def test_ui_text_triple_braces_compile_and_render_unescaped():
+    text = one(N("ui_text", group="g1", label="S", format="{{{msg.payload}}} x"), *DASHBOARD)["config"]["format"]
+    assert jinja_compiles(text)
+    assert render(text, {"payload": "<b>"}) == "<b> x"
+
+
+@pytest.mark.parametrize("fmt", ["{{#msg.payload}}yes{{/msg.payload}}", "{{^msg.payload}}no{{/msg.payload}}", "{{> partial}}"])
+def test_ui_text_sections_and_partials_are_removed_with_a_warning(fmt):
+    r = convert_nodes(*DASHBOARD, N("ui_text", group="g1", label="S", format=fmt))
+    [node] = of_type(r, "ui-text")
+    assert jinja_compiles(node["config"]["format"])
+    assert any("section" in w for w in warnings(r))
+
+
+def test_template_mustache_section_compiles():
+    r = convert_nodes(N("template", template="{{#payload}}x{{/payload}}", syntax="mustache", output="str"))
+    [node] = of_type(r, "template")
+    assert jinja_compiles(node["config"]["template"])
+
+
+# 5. ui_button payload types, and the topic it cannot keep
+
+
+@pytest.mark.parametrize(
+    "ptype, payload, expected",
+    [("num", "5", 5), ("bool", "true", True), ("json", '{"cmd": "on"}', {"cmd": "on"}), ("str", "42", "42"), ("str", "timestamp", "timestamp")],
+)
+def test_ui_button_payload_types_like_inject(ptype, payload, expected):
+    from bluenode.nodes.common import parse_value
+
+    cfg = one(N("ui_button", group="g1", label="Go", payload=payload, payloadType=ptype, topic=""), *DASHBOARD)["config"]
+    assert parse_value(cfg["payload"]) == expected
+
+
+def test_ui_button_date_payload_sends_the_timestamp():
+    from bluenode.nodes.common import parse_value
+
+    cfg = one(N("ui_button", group="g1", label="Now", payload="", payloadType="date", topic=""), *DASHBOARD)["config"]
+    assert isinstance(parse_value(cfg["payload"]), int)
+
+
+def test_ui_button_topic_is_reported_as_not_kept():
+    r = convert_nodes(*DASHBOARD, N("ui_button", group="g1", label="Go", payload="x", payloadType="str", topic="cmd/1"))
+    assert any("topic" in w for w in warnings(r))
+
+
+# 6. http in: route parameters
+
+
+def test_http_in_route_parameters_are_reported():
+    r = convert_nodes(N("http in", method="get", url="/user/:id"))
+    assert any("route parameter" in w for w in warnings(r))
+
+
+def test_http_in_plain_url_has_no_route_warning():
+    r = convert_nodes(N("http in", method="get", url="/user/list"))
+    assert not any("route parameter" in w for w in warnings(r))
+
+
+# 7. file nodes: filename from msg, empty filename
+
+
+def test_file_in_filename_from_msg_is_not_the_literal_name():
+    r = convert_nodes(N("file in", filename="filename", filenameType="msg", format="utf8"))
+    [node] = of_type(r, "file-in")
+    assert node["config"]["path"] != "filename"
+    assert not warnings(r)  # FileIn reads msg.filename itself
+
+
+def test_file_out_filename_from_msg_is_reported_and_not_the_literal_name():
+    r = convert_nodes(N("file", filename="filename", filenameType="msg", appendNewline=True, overwriteFile="false"))
+    [node] = of_type(r, "file-out")
+    assert node["config"]["path"] != "filename"
+    assert any("msg" in w for w in warnings(r))
+
+
+def test_file_in_filename_from_another_property_is_reported():
+    r = convert_nodes(N("file in", filename="msg.path", filenameType="msg", format="utf8"))
+    assert any("msg.path" in w for w in warnings(r))
+
+
+@pytest.mark.parametrize("node_type", ["file", "file in"])
+def test_empty_file_name_is_reported(node_type):
+    r = convert_nodes(N(node_type, filename="", filenameType="str", appendNewline=True, overwriteFile="false", format="utf8"))
+    [node] = of_type(r, "file-out" if node_type == "file" else "file-in")
+    assert node["config"]["path"]
+    assert any("no file name" in w for w in warnings(r))
+
+
+# 8. change with a regex: JavaScript replacement patterns
+
+
+def test_change_regex_replacement_group_becomes_a_python_group():
+    conv = one(N("change", rules=[{"t": "change", "p": "payload", "pt": "msg", "from": "(\\d+)", "fromt": "re", "to": "[$1]", "tot": "str"}]))
+    assert call(conv, {"payload": "a12"})["payload"] == "a[12]"
+
+
+def test_change_regex_replacement_whole_match_and_dollar_sign():
+    conv = one(N("change", rules=[{"t": "change", "p": "payload", "pt": "msg", "from": "(\\d+)", "fromt": "re", "to": "<$&>$$", "tot": "str"}]))
+    assert call(conv, {"payload": "a12"})["payload"] == "a<12>$"
+
+
+def test_change_regex_replacement_backslash_is_literal():
+    conv = one(N("change", rules=[{"t": "change", "p": "payload", "pt": "msg", "from": "(\\d+)", "fromt": "re", "to": "\\$1", "tot": "str"}]))
+    assert call(conv, {"payload": "a12"})["payload"] == "a\\12"
+
+
+def test_change_regex_replacement_of_a_missing_group_stays_literal():
+    conv = one(N("change", rules=[{"t": "change", "p": "payload", "pt": "msg", "from": "(\\d+)", "fromt": "re", "to": "[$2]", "tot": "str"}]))
+    assert call(conv, {"payload": "a12"})["payload"] == "a[$2]"
+
+
+# 9. link and junction fan-out: each node expanded once
+
+
+def test_link_fan_out_loop_converts_quickly():
+    import time
+
+    nodes = [
+        TAB,
+        {"id": "src", "type": "inject", "z": "t1", "wires": [["ina"]]},
+        {"id": "ina", "type": "link in", "z": "t1", "wires": [["outa", "outb"]]},
+        {"id": "outa", "type": "link out", "z": "t1", "mode": "link", "links": ["ina", "inb"]},
+        {"id": "outb", "type": "link out", "z": "t1", "mode": "link", "links": ["ina"]},
+        {"id": "inb", "type": "link in", "z": "t1", "wires": [["dbg"]]},
+        {"id": "dbg", "type": "debug", "z": "t1"},
+    ]
+    started = time.perf_counter()
+    r = convert(nodes)
+    assert time.perf_counter() - started < 2
+    assert targets(tab_of(r, "Test"), "src") == ["dbg"]
+
+
+def test_junction_diamond_of_40_layers_converts_quickly():
+    import time
+
+    layers = 40
+    nodes: list[dict[str, Any]] = [TAB]
+    for k in range(layers):
+        for side in "ab":
+            nxt = [f"j{k + 1}{s}" for s in "ab"] if k + 1 < layers else ["dbg"]
+            nodes.append({"id": f"j{k}{side}", "type": "junction", "z": "t1", "wires": [nxt]})
+    nodes += [{"id": "dbg", "type": "debug", "z": "t1"}, {"id": "src", "type": "inject", "z": "t1", "wires": [["j0a", "j0b"]]}]
+    started = time.perf_counter()
+    r = convert(nodes)
+    assert time.perf_counter() - started < 2
+    assert targets(tab_of(r, "Test"), "src") == ["dbg"]
+
+
+# 10. long junction chains are not cut
+
+
+def test_junction_chain_of_3000_still_connects_inject_to_debug():
+    nodes: list[dict[str, Any]] = [TAB, {"id": "src", "type": "inject", "z": "t1", "wires": [["j0"]]}, {"id": "dbg", "type": "debug", "z": "t1"}]
+    for k in range(3000):
+        nodes.append({"id": f"j{k}", "type": "junction", "z": "t1", "wires": [[f"j{k + 1}" if k < 2999 else "dbg"]]})
+    r = convert(nodes)
+    assert targets(tab_of(r, "Test"), "src") == ["dbg"]
+
+
+# 11. settings BlueNode cannot keep are reported
+
+
+def test_inject_once_delay_other_than_the_default_is_reported():
+    r = convert_nodes(N("inject", payloadType="str", payload="x", topic="", repeat="", once=True, onceDelay=5))
+    assert any("onceDelay" in w for w in warnings(r))
+
+
+@pytest.mark.parametrize("delay", [0.1, "0.1"])
+def test_inject_default_once_delay_is_silent(delay):
+    r = convert_nodes(N("inject", payloadType="str", payload="x", topic="", repeat="", once=True, onceDelay=delay))
+    assert not any("onceDelay" in w for w in warnings(r))
+
+
+@pytest.mark.parametrize("repeat", ["0.05", "0.01"])
+def test_inject_repeat_below_the_minimum_is_reported(repeat):
+    r = convert_nodes(N("inject", payloadType="date", payload="", topic="", repeat=repeat, once=False))
+    [node] = of_type(r, "inject")
+    assert node["config"]["interval"] == 0.1
+    assert any(repeat in w for w in warnings(r))
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [
+        {"chartType": "pie"},
+        {"chartType": "horizontalBar"},
+        {"chartType": "line", "removeOlder": 60, "removeOlderUnit": "60"},
+        {"chartType": "line", "removeOlderPoints": "50"},
+    ],
+)
+def test_ui_chart_settings_the_chart_cannot_keep_are_reported(fields):
+    r = convert_nodes(*DASHBOARD, N("ui_chart", group="g1", label="L", **fields))
+    assert warnings(r)
+
+
+def test_ui_chart_node_red_defaults_are_silent():
+    r = convert_nodes(*DASHBOARD, N("ui_chart", group="g1", label="L", chartType="line", removeOlder=1, removeOlderPoints="", removeOlderUnit="3600"))
+    assert not warnings(r)
+
+
+def test_http_request_headers_are_reported():
+    r = convert_nodes(N("http request", method="GET", url="https://x", ret="txt", headers={"X-Key": "1"}))
+    assert any("headers" in w for w in warnings(r))
+
+
+def test_http_response_headers_are_reported():
+    r = convert_nodes(N("http response", statusCode="", headers={"X-Key": "1"}))
+    assert any("headers" in w for w in warnings(r))
+
+
+def test_json_node_pretty_is_reported():
+    r = convert_nodes(N("json", property="payload", action="", pretty=True))
+    assert any("pretty" in w for w in warnings(r))
+
+
+def test_mqtt_in_base64_is_reported():
+    r = convert_nodes(N("mqtt in", broker="b0", topic="a", qos="0", datatype="base64"), MQTT_BROKER)
+    assert any("base64" in w for w in warnings(r))
+
+
+# 12. inject: the text "timestamp" stays text
+
+
+async def test_inject_text_timestamp_stays_text():
+    r = convert_nodes(N("inject", "in1", payloadType="str", payload="timestamp", topic="", repeat="", once=False))
+    [inj] = of_type(r, "inject")
+    nodes = [NodeDef(inj["id"], "inject", "f1", inj["config"], wires=[["dbg"]]), NodeDef("dbg", "debug", "f1", {"output": "msg"})]
+    rt = Runtime(default_registry())
+    deployment = await rt.deploy([FlowDef("f1", "Flow", nodes)])
+    assert not deployment.errors
+    assert rt.inject(inj["id"])
+    await asyncio.sleep(0.05)
+    assert [m["payload"] for m in received(rt, "dbg")] == ["timestamp"]
+    await rt.stop()
+
+
+# 13. non-finite JSON values in generated code
+
+
+@pytest.mark.parametrize("value", ["NaN", "Infinity", "-Infinity", "[NaN, 1]", '{"a": Infinity}'])
+def test_json_non_finite_rule_value_compiles_and_runs(value):
+    conv = one(N("switch", property="payload", propertyType="msg", rules=[{"t": "eq", "v": value, "vt": "json"}, {"t": "else"}], checkall="true", wires=[[], []]))
+    assert call(conv, {"payload": 1})[1] == {"payload": 1}
+
+
+# 14. values BlueNode rejects are fixed with a warning
+
+
+@pytest.mark.parametrize("status", ["600", "99", "0", "abc"])
+def test_http_response_status_out_of_range_becomes_200_with_a_warning(status):
+    r = convert_nodes(N("http response", statusCode=status, headers={}))
+    [node] = of_type(r, "http-response")
+    assert node["config"]["status"] == 200
+    assert warnings(r)
+
+
+@pytest.mark.parametrize("gap, expected", [("-1", 1.0), ("NaN", 0.5), ("abc", 0.5)])
+def test_rbe_invalid_gap_is_fixed_with_a_warning(gap, expected):
+    r = convert_nodes(N("rbe", func="deadband", gap=gap, start="", inout="out", property="payload"))
+    [node] = of_type(r, "filter")
+    assert node["config"]["band"] == expected
+    assert warnings(r)
+
+
+@pytest.mark.parametrize("display", ["0", "-1", "abc", 0])
+def test_ui_toast_display_time_out_of_range_uses_the_default_with_a_warning(display):
+    r = convert_nodes(*DASHBOARD, N("ui_toast", position="top right", displayTime=display))
+    [node] = of_type(r, "ui-notification")
+    assert node["config"]["duration"] == 3
+    assert warnings(r)
+
+
+def test_exec_command_longer_than_the_limit_becomes_a_placeholder():
+    r = convert_nodes(N("exec", command="echo " + "a" * 10001, addpay=False, append="", useSpawn="false", timer=""))
+    assert len(of_type(r, "function")) == 1
+    assert warnings(r)
+
+
+def test_unknown_node_with_more_outputs_than_bluenode_allows_drops_the_extra_wires_with_a_warning():
+    wires = [[f"x{i}"] for i in range(12)]
+    nodes = [TAB, {"id": "n1", "type": "weird-node", "z": "t1", "wires": wires}]
+    nodes += [{"id": f"x{i}", "type": "debug", "z": "t1"} for i in range(12)]
+    r = convert(nodes)
+    tab = tab_of(r, "Test")
+    [node] = [n for n in tab["nodes"] if n["id"] == "n1"]
+    assert node["config"]["outputs"] == 10
+    assert max(e["output"] for e in tab["edges"] if e["source"] == "n1") == 9
+    assert any("dropped" in w for w in warnings(r))
+
+
+HOSTILE = [
+    N("http response", statusCode="600", headers={"x": 1}),
+    N("rbe", func="deadband", gap="-2", start="", inout="out", property="payload"),
+    N("ui_toast", displayTime="0"),
+    N("exec", command="echo " + "a" * 12000, addpay=False, append="", useSpawn="false", timer=""),
+    N("ui_gauge", group="g1", title="", label="", min="", max="x"),
+    N("ui_slider", group="g1", label="", min=0, max=0, step=0),
+    N("inject", payload="timestamp", payloadType="str", topic="", repeat="0.01", once=True, onceDelay=5),
+    N("file", filename="filename", filenameType="msg", appendNewline=True, overwriteFile="false"),
+    N("file in", filename="", filenameType="flow", format="utf8"),
+    N("change", rules=[{"t": "change", "p": "payload[0]", "pt": "msg", "from": "(", "fromt": "re", "to": "$1$&$$$<x>", "tot": "str"}]),
+    N("switch", property="payload[0]", propertyType="msg", rules=[{"t": "eq", "v": "NaN", "vt": "json"}, {"t": "else"}], checkall="true", wires=[[], []]),
+    N("ui_text", group="g1", label="S", format="{{{msg.payload.x}}} {{#y}}{{/y}} {{> p}}"),
+    N("ui_button", group="g1", label="Go", payload="NaN", payloadType="num", topic="t"),
+    N("http request", method="GET", url="https://x", ret="obj", headers={"a": "b"}),
+    N("json", property="payload", action="", pretty=True),
+    N("ui_chart", group="g1", label="L", chartType="pie", removeOlderPoints="5"),
+    N("template", template="{{#a}}{{{b}}}{{/a}}", syntax="mustache", output="json"),
+    N("trigger", op1="1", op1type="num", op2="x", op2type="json", duration="0", units="s"),
+    N("delay", pauseType="rate", rate="0", nbRateUnits="0", rateUnits="second"),
+    N("range", minin="1", maxin="1", minout="1", maxout="1", action="scale", round=True),
+    N("mqtt out", broker="b0", topic="x", qos="9", retain="x"),
+    N("ui_switch", group="g1", label="L", onvalue="NaN", onvalueType="num", offvalue="x", offvalueType="json"),
+    N("unknown-thing", "u1", wires=[[f"x{i}"] for i in range(12)]),
+]
+
+
+@pytest.mark.parametrize("node", HOSTILE)
+def test_every_converted_node_of_hostile_settings_passes_its_config_schema(node):
+    targets_debug = [{"id": f"x{i}", "type": "debug", "z": "t1"} for i in range(12)]
+    r = convert_nodes(*DASHBOARD, MQTT_BROKER, node, *targets_debug)
+    checked = 0
+    for t in r["tabs"] + r["subflows"]:
+        for n in t["nodes"]:
+            valid(n)
+            checked += 1
+    assert checked >= 1
+
+
+# 15. many tabs: members grouped once
+
+
+def test_four_thousand_tabs_of_ten_nodes_convert_in_time():
+    import time
+
+    nodes: list[dict[str, Any]] = []
+    for t in range(4000):
+        nodes.append({"id": f"t{t}", "type": "tab", "label": f"T{t}"})
+        nodes += [{"id": f"t{t}n{i}", "type": "debug", "z": f"t{t}", "x": i, "y": t} for i in range(10)]
+    started = time.perf_counter()
+    r = convert(nodes)
+    assert time.perf_counter() - started < 2
+    assert len(r["tabs"]) == 4000
+
+
+@pytest.mark.parametrize("node_type, fields", [("mqtt in", {"topic": "a", "datatype": "utf8"}), ("mqtt out", {"topic": "a", "retain": ""})])
+def test_mqtt_qos_outside_0_to_2_is_clamped_with_a_warning(node_type, fields):
+    r = convert_nodes(N(node_type, broker="b0", qos="9", **fields), MQTT_BROKER)
+    [node] = of_type(r, "mqtt-in" if node_type == "mqtt in" else "mqtt-out")
+    assert node["config"]["qos"] == 2
+    assert warnings(r)
+
+
+def test_switch_with_an_invalid_regex_never_matches_and_is_reported():
+    conv = one(N("switch", property="payload", propertyType="msg", rules=[{"t": "regex", "v": "(", "vt": "str"}, {"t": "else"}], checkall="true", wires=[[], []]))
+    assert conv["type"] == "function"
+    assert call(conv, {"payload": "("})[0] is None
+    assert call(conv, {"payload": "("})[1] == {"payload": "("}
+    r = convert_nodes(N("switch", property="payload", propertyType="msg", rules=[{"t": "regex", "v": "(", "vt": "str"}], checkall="true", wires=[[]]))
+    assert any("invalid regular expression" in w for w in warnings(r))

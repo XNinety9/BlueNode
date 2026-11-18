@@ -24,9 +24,9 @@ class Watch(Node):
     """Sends a message when a file is created, changed or deleted in a folder.
 
     ### Outputs
-    - **Output** — one message per change: `payload` is the full path of the file, `event` is
-      `created`, `modified` or `deleted`, `filename` its name and `topic` its path relative to the
-      watched folder.
+    - **Output** — one message per change: `payload` and `filename` are the full path of the file
+      (so a File in node wired after it reads that file), `file` is its name, `event` is `created`,
+      `modified` or `deleted`, and `topic` its path relative to the watched folder.
 
     ### Configuration
     - **Path** — the folder (or single file) to watch. A relative path is relative to the project
@@ -105,7 +105,7 @@ class Watch(Node):
                     if not self._wanted(path, event):
                         continue
                     topic = str(path.relative_to(base)) if path.is_relative_to(base) else path.name
-                    await self.send(self.new_message(str(path), topic, event=event, filename=path.name))
+                    await self.send(self.new_message(str(path), topic, event=event, filename=str(path), file=path.name))
         except (OSError, RuntimeError) as e:
             self.status("red", str(e)[:80])
             raise

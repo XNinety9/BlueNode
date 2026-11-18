@@ -27,6 +27,7 @@ from typing import Any
 from pydantic import ValidationError
 
 from ..events import sanitize
+from ..fields import validate_config
 from ..node import Node
 from ..testing import NodeHarness
 
@@ -88,10 +89,18 @@ def check_class(cls: type[Node]) -> list[dict[str, Any]]:
     if not cls.label:
         out.append(problem(f"{cls.__name__}: no `label` — the palette will show the type", kind="warning"))
     try:
-        cls.Config()
+        defaults = cls.Config()
     except ValidationError as exc:
         missing = ", ".join(".".join(map(str, e["loc"])) for e in exc.errors())
         out.append(problem(f"{cls.__name__}.Config: every field needs a default ({missing})"))
+    else:
+        # pydantic does not validate defaults: a default that breaks its own rule is checked here
+        for error in validate_config(cls, defaults.model_dump()):
+            out.append(
+                problem(
+                    f"{cls.__name__}.Config: default of '{error['field']}' breaks its own rule — {error['message']}"
+                )
+            )
     return out
 
 
@@ -150,15 +159,17 @@ async def run(req: dict[str, Any]) -> dict[str, Any]:
     if cls is None:
         return {"ok": False, "problems": [problem(f"node type {wanted!r} not found in the file")]}
 
-    try:
-        h = NodeHarness(cls, req.get("config") or {}, node_id="studio")
-    except ValidationError as exc:
+    config = req.get("config") or {}
+    config_errors = validate_config(cls, config)
+    if config_errors:
         return {
             "ok": False,
             "problems": [
-                problem(f"config.{'.'.join(map(str, e['loc']))}: {e['msg']}", kind="config") for e in exc.errors()
+                problem(f"config{'.' + e['field'] if e['field'] else ''}: {e['message']}", kind="config")
+                for e in config_errors
             ],
         }
+    h = NodeHarness(cls, config, node_id="studio")
 
     t0 = time.perf_counter()
     events: list[dict[str, Any]] = []
@@ -170,7 +181,7 @@ async def run(req: dict[str, Any]) -> dict[str, Any]:
         events.append({"t": ms(t0), "kind": "output", "output": output, "msg": sanitize(msg)})
 
     def set_status(node_id: str, status: dict[str, str] | None) -> None:
-        events.append({"t": ms(t0), "kind": "status", "status": status})
+        events.append({"t": ms(t0), "kind": "status", "status": sanitize(status)})
 
     def report_error(node: Node, exc: Exception, msg: dict[str, Any] | None) -> None:
         events.append(error_event(exc, filename, t0))
@@ -180,10 +191,10 @@ async def run(req: dict[str, Any]) -> dict[str, Any]:
         events.append({"t": ms(t0), "kind": "widget", "value": sanitize(value)})
 
     def append_widget_point(node_id: str, value: float, keep: int = 50) -> None:
-        events.append({"t": ms(t0), "kind": "point", "value": value})
+        events.append({"t": ms(t0), "kind": "point", "value": sanitize(value)})
 
     def toast(text: str, level: str = "info", duration: float | None = None) -> None:
-        events.append({"t": ms(t0), "kind": "toast", "text": text, "level": level})
+        events.append({"t": ms(t0), "kind": "toast", "text": sanitize(text), "level": sanitize(level)})
 
     rt.route, rt.set_status, rt.report_error = route, set_status, report_error  # type: ignore[method-assign]
     rt.set_widget_value, rt.toast = set_widget_value, toast  # type: ignore[method-assign]
@@ -262,7 +273,11 @@ def main() -> None:
             report = asyncio.run(run(req))
     finally:
         sys.stdout = sys.__stdout__
-    out.write(json.dumps(report, default=str))
+    try:
+        text = json.dumps(report, default=str, allow_nan=False)
+    except ValueError:  # NaN, an integer too large to print…: the report must stay readable JSON
+        text = json.dumps(sanitize(report), allow_nan=False)
+    out.write(text)
     out.flush()
 
 

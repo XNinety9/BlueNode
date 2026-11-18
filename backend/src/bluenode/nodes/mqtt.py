@@ -10,10 +10,10 @@ from collections.abc import Callable
 from typing import Any, Literal
 
 import aiomqtt
-from pydantic import Field, field_validator
+from pydantic import field_validator
 
 from ..jsonutil import dumps
-from ..node import Msg, Node, SendFn, Server
+from ..node import Field, Msg, Node, SendFn, Server
 
 log = logging.getLogger("bluenode.mqtt")
 
@@ -25,14 +25,32 @@ Listener = Callable[[aiomqtt.Message], None]
 StatusFn = Callable[[bool, str], None]
 
 
-def check_broker(value: str) -> str:
-    """'host:port' (port optional, 1-65535)."""
-    host, sep, port = value.strip().rpartition(":") if ":" in value else (value.strip(), "", "")
+def split_address(value: str) -> tuple[str, int | None]:
+    """'host', 'host:port' or '[ipv6]:port' → (host, port or None). Raises ValueError with a clear message."""
+    text = value.strip()
+    if text.startswith("["):
+        host, sep, rest = text[1:].partition("]")
+        if not sep or not host or (rest and not rest.startswith(":")):
+            raise ValueError("an IPv6 broker is written [address]:port, e.g. [::1]:1883")
+        port = rest[1:]
+    elif text.count(":") > 1:
+        raise ValueError("an IPv6 broker is written [address]:port, e.g. [::1]:1883")
+    else:
+        host, _, port = text.partition(":")
+        if ":" in text and not port:
+            raise ValueError("invalid broker port '' (expected 1-65535)")
     if not host:
         raise ValueError("broker must look like host:port")
-    if sep:
+    if port:
         if not port.isdigit() or not 1 <= int(port) <= 65535:
             raise ValueError(f"invalid broker port {port!r} (expected 1-65535)")
+        return host, int(port)
+    return host, None
+
+
+def check_broker(value: str) -> str:
+    """'host:port' (port optional, 1-65535); IPv6 as '[address]:port'."""
+    split_address(value)
     return value.strip()
 
 
@@ -48,10 +66,10 @@ class BrokerConnection:
         tls: bool = False,
         keepalive: int = 60,
     ) -> None:
-        host, _, port = address.partition(":")
+        host, port = split_address(address)
         self.address = address
-        self.host = host or "localhost"
-        self.port = int(port or 1883)
+        self.host = host
+        self.port = port or 1883
         self.client_options: dict[str, Any] = {
             "identifier": client_id or None,
             "username": username or None,
@@ -148,7 +166,7 @@ class MqttBroker(Server):
 
     ### Configuration
     - **Address** — the broker as `host:port`; the port is optional (1883, or 8883 with TLS usually).
-      Default `localhost:1883`. `${VAR}` reads an environment variable, e.g. `${MQTT_BROKER:-localhost:1883}`.
+      Default `localhost:1883`. Required. `${VAR}` reads an environment variable, e.g. `${MQTT_BROKER:-localhost:1883}`.
     - **Client ID** — the client identifier given to the broker. Empty (default): a random one.
     - **Username** — for brokers that require a login. Empty by default.
     - **Password** — kept out of the flow files, in the project's `secrets.yaml` (not shared through git).
@@ -170,7 +188,13 @@ class MqttBroker(Server):
     provides = "mqtt"
 
     class Config(Node.Config):
-        address: str = Field(default="localhost:1883", title="Address", json_schema_extra={"examples": BROKERS})
+        address: str = Field(
+            default="localhost:1883",
+            title="Address",
+            check="required",
+            hint="host:port, e.g. mosquitto.local:1883 or [::1]:1883",
+            json_schema_extra={"examples": BROKERS},
+        )
         client_id: str = Field(default="", title="Client ID", max_length=200)
         username: str = Field(default="", title="Username", max_length=200)
         password: str = Field(default="", title="Password", max_length=1000, json_schema_extra={"format": "password"})
@@ -261,7 +285,12 @@ class MqttIn(_MqttNode):
     outputs = 1
 
     class Config(Node.Config):
-        topic: str = Field(default="home/+/temperature", title="Topic", min_length=1)
+        topic: str = Field(
+            default="home/+/temperature",
+            title="Topic",
+            min_length=1,
+            hint="Filter: + for one level, # for the rest, e.g. home/+/temperature",
+        )
         qos: Literal[0, 1, 2] = Field(default=0, title="QoS")
         output: Literal["auto", "string", "json", "bytes"] = Field(default="auto", title="Output")
 
@@ -317,7 +346,8 @@ class MqttOut(_MqttNode):
     - `topic` — used when **Topic** is empty.
 
     ### Configuration
-    - **Topic** — the topic to publish to. When it is set, it is used instead of `msg.topic`.
+    - **Topic** — the topic to publish to. When it is set, it is used instead of `msg.topic`. Empty by
+      default; no `+` or `#`, since wildcards only work in subscriptions.
     - **QoS** — quality of service: `0` (default), `1` or `2`.
     - **Retain** — ask the broker to keep the message for future subscribers. Off by default.
 
@@ -340,7 +370,11 @@ class MqttOut(_MqttNode):
     outputs = 0
 
     class Config(Node.Config):
-        topic: str = Field(default="", title="Topic")
+        topic: str = Field(
+            default="",
+            title="Topic",
+            hint="No + or # (wildcards are for subscriptions). Empty: the topic of msg.topic",
+        )
         qos: Literal[0, 1, 2] = Field(default=0, title="QoS")
         retain: bool = Field(default=False, title="Retain")
 

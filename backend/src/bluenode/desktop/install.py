@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import logging
 import os
-import shlex
 import shutil
 import sys
 from pathlib import Path
@@ -33,6 +32,25 @@ def launch_command() -> list[str]:
     return [sys.executable, "-m", "bluenode.desktop"]
 
 
+_RESERVED = set(' \t\n"\'\\><~|&;$*?#()`')
+
+
+def exec_line(command: list[str]) -> str:
+    """The Exec value of a .desktop file (freedesktop.org spec: not shell quoting).
+
+    Arguments with reserved characters go in double quotes with `"`, `` ` ``, `$` and `\\` escaped;
+    then backslashes are doubled again (string-value escaping) and `%` becomes `%%` (field codes).
+    """
+    parts = []
+    for arg in command:
+        if arg and not _RESERVED & set(arg):
+            parts.append(arg)
+        else:
+            quoted = "".join("\\" + c if c in '"`$\\' else c for c in arg)
+            parts.append(f'"{quoted}"')
+    return " ".join(parts).replace("\\", "\\\\").replace("%", "%%")
+
+
 def desktop_entry(command: list[str], icon: str) -> str:
     return "\n".join(
         [
@@ -41,7 +59,7 @@ def desktop_entry(command: list[str], icon: str) -> str:
             "Name=BlueNode",
             "GenericName=Flow-based automation",
             "Comment=Visual flows for IoT and automation, in Python",
-            f"Exec={shlex.join(command)}",
+            f"Exec={exec_line(command)}",
             f"Icon={icon}",
             "Terminal=false",
             "Categories=Development;Utility;",

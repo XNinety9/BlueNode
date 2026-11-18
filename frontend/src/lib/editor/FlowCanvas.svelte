@@ -111,6 +111,16 @@
     }
     if (!data) return;
     e.preventDefault();
+    // a subflow cannot contain itself: its instances are left out of a paste into it
+    const refused = data.nodes.filter((n) => {
+      const sf = flows.subflowOfType(n.type);
+      return sf && !flows.canPlace(sf.id);
+    });
+    if (refused.length) {
+      const ids = new Set(refused.map((n) => n.id));
+      data = { ...data, nodes: data.nodes.filter((n) => !ids.has(n.id)) };
+      live.toast('A subflow cannot contain itself: its instance was not pasted', 'warning', 4);
+    }
     const at = pointer ? screenToFlowPosition(pointer) : undefined;
     flows.paste(data, at);
   }
@@ -150,8 +160,17 @@
   };
 
   canvas.groupSelection = () => {
+    // service wires cannot cross a subflow's boundary: say which ones grouping cuts
+    const picked = new Set(flows.active.nodes.filter((n) => n.selected).map((n) => n.id));
+    const cut = flows.active.edges.filter((e) => e.type === 'service' && picked.has(e.source) !== picked.has(e.target)).length;
     const sf = flows.selectionToSubflow();
-    if (sf) live.toast(`Created subflow “${sf.label}” — double-click the new node to edit it`, 'success', 4);
+    if (sf && cut)
+      live.toast(
+        `Created subflow “${sf.label}” — ${cut} service wire${cut > 1 ? 's' : ''} to a server outside the selection removed: put the server in the subflow, or a shortcut to it`,
+        'warning',
+        8,
+      );
+    else if (sf) live.toast(`Created subflow “${sf.label}” — double-click the new node to edit it`, 'success', 4);
     else live.toast('Select the nodes to group first', 'info', 2);
   };
 

@@ -1,5 +1,7 @@
 <script lang="ts">
   import { Workflow, LayoutDashboard, Moon, Sun, Search, Rocket, Check, Code2 } from '@lucide/svelte';
+  import { untrack } from 'svelte';
+  import { ApiError } from './lib/api';
   import { ui } from './lib/stores/ui.svelte';
   import { flows } from './lib/stores/flows.svelte';
   import { live } from './lib/stores/live.svelte';
@@ -11,6 +13,8 @@
   import Toasts from './lib/Toasts.svelte';
   import { preloadMonaco } from './lib/editor/monaco';
   import { api } from './lib/api';
+  import { fieldtexts, fill } from './lib/editor/fieldtexts';
+  import { onlyConfigFailures } from './lib/stores/configerrors';
 
   $effect(() => {
     document.documentElement.dataset.theme = ui.theme;
@@ -27,10 +31,15 @@
     try {
       const res = await flows.deploy();
       const errors = Object.entries(res.errors);
+      const configNodes = Object.keys(res.field_errors).length;
       if (errors.length) {
         const [id, err] = errors[0];
         const name = flows.findNode(id)?.data.config.name || id;
-        live.toast(`Deployed with ${errors.length} error(s) — ${name}: ${err}`, 'warning');
+        // "config errors" only when every failed node failed on its config: another failure is named as such
+        const head = onlyConfigFailures(res.errors, res.field_errors)
+          ? fill(fieldtexts['deploy.config_errors'], { n: configNodes })
+          : fill(fieldtexts['deploy.errors'], { n: errors.length });
+        live.toast(`${head} — ${name}: ${err}`, 'warning');
       } else {
         const n = res.started;
         live.toast(n ? `Deployed — ${n} node${n > 1 ? 's' : ''} (re)started` : 'Deployed — wiring updated', 'success');
@@ -38,9 +47,18 @@
       deployed = true;
       setTimeout(() => (deployed = false), 1600);
     } catch (e) {
-      live.toast(`Deploy failed: ${e instanceof Error ? e.message : e}`, 'error');
+      if (e instanceof ApiError && e.status === 409) {
+        flows.outOfDate = true;
+        live.toast('Not deployed: the flows were deployed from another window meanwhile. Reload the page to get them (your changes here would overwrite theirs).', 'error', 12);
+      } else live.toast(`Deploy failed: ${e instanceof Error ? e.message : e}`, 'error');
     }
   }
+
+  // another editor deployed: say it once, while there is still time to avoid a conflict
+  $effect(() => {
+    if (flows.outOfDate)
+      untrack(() => live.toast('The flows were deployed from another window. Reload to get them before deploying from here.', 'warning', 10));
+  });
 
   function onkeydown(e: KeyboardEvent) {
     if (e.key === 'Escape' && ui.kiosk && !ui.paletteOpen) {

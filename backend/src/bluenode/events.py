@@ -19,12 +19,16 @@ MAX_STR = 4000
 MAX_BYTES_PREVIEW = 512
 MAX_DEPTH = 8
 MAX_ITEMS = 200
+MAX_INT = 2**53  # integers JavaScript represents exactly
 
 
 def sanitize(value: Any, depth: int = 0) -> Any:
     """Make any message value JSON-serializable and reasonably small."""
-    if value is None or isinstance(value, bool | int):
+    if value is None or isinstance(value, bool):
         return value
+    if isinstance(value, int):
+        # beyond what JSON consumers hold exactly (and Python refuses to print very large ints)
+        return value if -MAX_INT <= value <= MAX_INT else _big_int(value)
     if isinstance(value, float):
         # NaN/Infinity are not JSON: the browser would drop the whole event frame
         return value if math.isfinite(value) else repr(value).replace("inf", "Infinity").replace("nan", "NaN")
@@ -41,7 +45,7 @@ def sanitize(value: Any, depth: int = 0) -> Any:
             if i >= MAX_ITEMS:
                 out["…"] = f"{len(value) - MAX_ITEMS} more keys"
                 break
-            out[str(k)] = sanitize(v, depth + 1)
+            out[_key(k)] = sanitize(v, depth + 1)
         return out
     if isinstance(value, list | tuple | set | frozenset):
         items = list(value)
@@ -49,7 +53,27 @@ def sanitize(value: Any, depth: int = 0) -> Any:
         if len(items) > MAX_ITEMS:
             out_list.append(f"… {len(items) - MAX_ITEMS} more items")
         return out_list
-    return repr(value)
+    return _repr(value)
+
+
+def _big_int(value: int) -> str:
+    digits = value.bit_length() * 30103 // 100000 + 1  # ≈ number of decimal digits
+    if digits > 400:
+        return f"<integer of about {digits} digits>"
+    return str(value)
+
+
+def _repr(value: Any) -> str:
+    try:
+        text = repr(value)
+    except Exception:  # noqa: BLE001 - a broken __repr__ must not take the event stream down
+        text = f"<{type(value).__name__}>"
+    return text if len(text) <= MAX_STR else text[:MAX_STR] + "…"
+
+
+def _key(key: Any) -> str:
+    text = key if isinstance(key, str) else _repr(key) if not isinstance(key, int | float | bool) else str(key)
+    return text if len(text) <= 200 else text[:200] + "…"
 
 
 class EventBus:

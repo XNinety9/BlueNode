@@ -28,7 +28,9 @@ import uuid
 from collections.abc import Awaitable, Callable, Coroutine
 from typing import TYPE_CHECKING, Any, ClassVar, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict
+
+from bluenode.fields import Field, check_rule_fields
 
 if TYPE_CHECKING:
     from .runtime import Runtime
@@ -149,6 +151,11 @@ class Node:
     class Config(BaseModel):
         model_config = ConfigDict(extra="ignore")
         name: str = Field(default="", title="Name")
+
+        @classmethod
+        def __pydantic_init_subclass__(cls, **kwargs: Any) -> None:
+            super().__pydantic_init_subclass__(**kwargs)
+            check_rule_fields(cls)  # check=/regex= on a non-str field: refused when the class is defined
 
     # ---- lifecycle ----
 

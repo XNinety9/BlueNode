@@ -3,6 +3,7 @@
 import pytest
 
 from bluenode.desktop.nodes import NODES as DESKTOP_NODES
+from bluenode.fields import validate_config
 from bluenode.node import Node
 from bluenode.registry import default_registry
 
@@ -19,3 +20,8 @@ def test_node_does_not_shadow_base_internals(cls: type[Node]) -> None:
             break
         clash = PRIVATE & set(vars(klass))
         assert not clash, f"{cls.type}: {klass.__name__} redefines Node internals {sorted(clash)} (e.g. _start, _run, _stop)"
+
+
+@pytest.mark.parametrize("cls", CLASSES, ids=[c.type for c in CLASSES])
+def test_builtin_defaults_respect_rules(cls: type[Node]) -> None:
+    assert validate_config(cls, cls.Config().model_dump()) == []

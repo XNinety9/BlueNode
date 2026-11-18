@@ -63,6 +63,18 @@ _Dumper.add_representer(
 )
 
 
+def write_file(path: Path, text: str, mode: int | None = None) -> None:
+    """Write a file atomically: readers (and a power cut) see the old content or the new, never half of it."""
+    tmp = path.with_name(f".{path.name}.tmp")
+    with open(tmp, "w", encoding="utf-8") as f:
+        f.write(text)
+        f.flush()
+        os.fsync(f.fileno())
+    if mode is not None:
+        os.chmod(tmp, mode)
+    os.replace(tmp, path)
+
+
 def _dump(data: Any) -> str:
     return yaml.dump(data, Dumper=_Dumper, sort_keys=False, allow_unicode=True, width=100)
 
@@ -119,8 +131,11 @@ class Project:
     @staticmethod
     def _resolve(value: Any, base: Path) -> Any:
         if isinstance(value, dict) and set(value) == {FILE_REF}:
-            f = base / value[FILE_REF]
-            return f.read_text() if f.exists() else ""
+            f = (base / str(value[FILE_REF])).resolve()
+            if not f.is_relative_to(base.resolve()):
+                log.warning("ignored a code file outside the project: %s", value[FILE_REF])
+                return ""
+            return f.read_text() if f.is_file() else ""
         return value
 
     def save_flows(self, flows: list[FlowDef], subflows: list[SubflowDef] | None = None) -> None:
@@ -134,7 +149,7 @@ class Project:
                 safe_id(flow.id)
                 nodes = self._dump_nodes(flow.id, flow.nodes, self.flows_dir, keep)
                 path = self.flows_dir / f"{flow.id}.yaml"
-                path.write_text(_dump({"id": flow.id, "label": flow.label, "nodes": nodes}))
+                write_file(path, _dump({"id": flow.id, "label": flow.label, "nodes": nodes}))
                 keep.add(path)
             self._prune(self.flows_dir, keep)
             if subflows is not None:
@@ -149,7 +164,7 @@ class Project:
 
         settings = self._settings()
         settings["flows"] = [f.id for f in flows]
-        (self.root / "bluenode.yaml").write_text(_dump(settings))
+        write_file(self.root / "bluenode.yaml", _dump(settings))
 
     def _dump_nodes(self, graph_id: str, defs: list[NodeDef], base: Path, keep: set[Path]) -> list[dict[str, Any]]:
         nodes = []
@@ -170,7 +185,7 @@ class Project:
                     target = base / rel
                     target.parent.mkdir(parents=True, exist_ok=True)
                     if not target.exists() or target.read_text() != value:
-                        target.write_text(value)
+                        write_file(target, value)
                     keep.add(target)
                     config[key] = {FILE_REF: rel}
                 else:
@@ -196,6 +211,8 @@ class Project:
         for p in list(base.glob("*.yaml")) + list(base.glob("*/*.py")):
             if p not in keep:
                 p.unlink()
+        for p in list(base.glob(".*.tmp")) + list(base.glob("*/.*.tmp")):
+            p.unlink(missing_ok=True)  # left by a save interrupted before its rename
         for d in base.iterdir():
             if d.is_dir() and not any(d.iterdir()):
                 d.rmdir()
@@ -252,7 +269,7 @@ class Project:
             ]
             data["nodes"] = self._dump_nodes(sf.id, sf.nodes, self.subflows_dir, keep)
             path = self.subflows_dir / f"{sf.id}.yaml"
-            path.write_text(_dump(data))
+            write_file(path, _dump(data))
             keep.add(path)
         self._prune(self.subflows_dir, keep)
 
@@ -313,15 +330,14 @@ class Project:
             return
         if merged == current and f.exists():
             return
-        f.write_text("# Passwords of server nodes, kept out of the flow files. Do not share or commit.\n" + _dump(merged))
-        os.chmod(f, 0o600)
+        write_file(f, "# Passwords of server nodes, kept out of the flow files. Do not share or commit.\n" + _dump(merged), 0o600)
         self._ignore_in_git(SECRETS_FILE)
 
     def _ignore_in_git(self, name: str) -> None:
         gitignore = self.root / ".gitignore"
         lines = gitignore.read_text().splitlines() if gitignore.exists() else []
         if name not in (line.strip() for line in lines):
-            gitignore.write_text("\n".join([*lines, name]) + "\n")
+            write_file(gitignore, "\n".join([*lines, name]) + "\n")
 
     def _is_code(self, type_: str, key: str) -> bool:
         cls = self.registry.get(type_)
@@ -339,6 +355,4 @@ class Project:
 
     def save_dashboard(self, data: dict[str, Any]) -> None:
         self.root.mkdir(parents=True, exist_ok=True)
-        (self.root / "dashboard.yaml").write_text(
-            _dump({"pages": data.get("pages", []), "layouts": data.get("layouts", {})})
-        )
+        write_file(self.root / "dashboard.yaml", _dump({"pages": data.get("pages", []), "layouts": data.get("layouts", {})}))

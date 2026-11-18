@@ -509,8 +509,9 @@ async def test_timeout_stops_the_command_with_sigterm(harness):
     h = harness({"command": "sleep 30", "append_payload": False, "timeout": 0.2})
     await h.input({"topic": "slow"})
     await finished(h)
-    # the output of a timed-out command is not sent: only its exit code
+    # what it printed before the timeout (nothing here) is still sent, then its exit code
     assert h.sent == [
+        (0, {"topic": "slow", "payload": ""}),
         (2, {"topic": "slow", "payload": -signal.SIGTERM, "signal": "SIGTERM", "timeout": True}),
     ]
     assert h.status == {"color": "red", "text": "timeout"}
@@ -615,3 +616,34 @@ async def test_large_output_in_stream_mode_is_split_without_losing_short_lines(h
 
 # ----------------------------------------------------------- 11. help
 # Enforced for every built-in node by tests/test_help.py (the docstring format).
+
+
+# --- review regressions ----------------------------------------------------------------
+
+
+async def test_output_printed_before_a_timeout_is_not_lost(harness):
+    h = harness({"command": "echo early; sleep 30", "shell": True, "append_payload": False, "timeout": 0.4})
+    await h.input({})
+    await finished(h)
+    assert (0, {"payload": "early\n"}) in h.sent
+    assert h.sent[-1][1]["timeout"] is True
+
+
+async def test_exit_code_does_not_wait_for_a_background_child_holding_the_pipes(harness):
+    h = harness({"command": "echo started; sleep 5 &", "shell": True, "append_payload": False})
+    loop = asyncio.get_running_loop()
+    start = loop.time()
+    await h.input({})
+    await finished(h)
+    assert loop.time() - start < 3  # not the 5 s the background child lives
+    assert (0, {"payload": "started\n"}) in h.sent
+    assert h.sent[-1][0] == 2 and h.sent[-1][1]["payload"] == 0
+
+
+async def test_the_three_outputs_do_not_share_nested_objects(harness):
+    h = harness({"command": "echo out; echo err >&2", "shell": True, "append_payload": False})
+    await h.input({"data": {"k": 1}})
+    await finished(h)
+    datas = [m["data"] for _, m in h.sent]
+    assert len(datas) == 3 and all(d == {"k": 1} for d in datas)
+    assert len({id(d) for d in datas}) == 3  # a node mutating one branch does not change the others

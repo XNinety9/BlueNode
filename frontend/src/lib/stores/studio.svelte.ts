@@ -136,6 +136,8 @@ class StudioStore {
   }
 
   async open(name: string) {
+    // never lose work: the file being edited is saved first (saving always writes, even with errors)
+    if (this.current && this.current !== name && this.dirty && !(await this.save())) return;
     const data = await api.get<{ code: string; cases: TestCase[] }>(`/api/studio/nodes/${name}`);
     this.current = name;
     this.code = this.saved = data.code;
@@ -173,10 +175,13 @@ class StudioStore {
 
   async validate() {
     if (!this.current) return;
+    const name = this.current;
     this.validating = true;
     try {
-      this.report = await api.post<Report>(`/api/studio/nodes/${this.current}/validate`, { code: this.code });
-      if (this.report.nodes.length) this.lastNodes = this.report.nodes;
+      const report = await api.post<Report>(`/api/studio/nodes/${name}/validate`, { code: this.code });
+      if (this.current !== name) return; // another file was opened meanwhile
+      this.report = report;
+      if (report.nodes.length) this.lastNodes = report.nodes;
       this.syncConfig();
     } finally {
       this.validating = false;
@@ -193,20 +198,27 @@ class StudioStore {
     this.config = next;
   }
 
-  async save() {
-    if (!this.current || this.saving) return;
+  /** Save the current file; false if it could not be saved. */
+  async save(): Promise<boolean> {
+    if (!this.current) return false;
+    if (this.saving) return !this.dirty;
+    const name = this.current;
+    const code = this.code; // what is sent: text typed during the request stays unsaved
     this.saving = true;
     try {
-      const report = await api.put<Report>(`/api/studio/nodes/${this.current}`, { code: this.code });
-      this.saved = this.code;
+      const report = await api.put<Report>(`/api/studio/nodes/${name}`, { code });
+      if (this.current !== name) return true; // saved; another file is open now
+      this.saved = code;
       this.report = report;
       if (report.nodes.length) this.lastNodes = report.nodes;
       this.syncConfig();
       await this.refresh();
       if (report.ok) live.toast(`Saved — “${this.node?.label ?? this.current}” is in the palette`, 'success', 2.5);
       else live.toast('Saved, but the node has errors: it is not available in the palette', 'warning');
+      return true;
     } catch (e) {
       live.toast(`Save failed: ${e instanceof Error ? e.message : e}`, 'error');
+      return false;
     } finally {
       this.saving = false;
     }

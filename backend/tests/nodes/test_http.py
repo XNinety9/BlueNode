@@ -1034,3 +1034,15 @@ async def test_http_request_sends_booleans_as_json() -> None:
     await h.input({"payload": True})
     await h.stop()
     assert seen == {"body": b"true", "type": "application/json"}
+
+
+# ------------------------------------------------ review regressions
+
+
+async def test_an_invalid_url_updates_the_status_and_raises():
+    h = NodeHarness(HttpRequest, {"url": "http://[::1"})
+    await h.start()
+    with pytest.raises(httpx.InvalidURL):
+        await h.input({"payload": None})
+    assert h.status == {"color": "red", "text": "InvalidURL"}  # not stuck on "requesting…"
+    await h.stop()

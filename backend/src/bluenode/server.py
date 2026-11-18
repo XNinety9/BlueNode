@@ -6,6 +6,7 @@ import asyncio
 import json
 import logging
 import math
+import os
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Annotated, Any, Literal
@@ -25,6 +26,7 @@ from pydantic import (
 
 from . import __version__
 from .events import sanitize
+from .fields import FieldError, validate_config
 from .importers.nodered import convert as convert_node_red
 from .jsonutil import jsonable
 from .project import ID_PATTERN, Project
@@ -108,6 +110,7 @@ class ApiSubflow(ApiTab):
 class ApiFlows(BaseModel):
     tabs: list[ApiTab] = Field(max_length=500)
     subflows: list[ApiSubflow] = Field(default_factory=list, max_length=500)
+    rev: int | None = None  # in GET: the deploy these flows come from (ignored in PUT: see `base`)
 
     @model_validator(mode="after")
     def _unique_ids(self) -> ApiFlows:
@@ -139,21 +142,42 @@ class DashboardData(BaseModel):
     layouts: dict[Annotated[str, Field(max_length=60)], list[Placement]] = Field(default_factory=dict)
 
 
+def event_json(event: Any) -> str:
+    """An event as JSON text, whatever it holds.
+
+    Events are sanitized where they are produced, but one value JSON cannot write (an object in a
+    status, NaN…) must not close the socket — every reconnection would fail on the same snapshot.
+    """
+    try:
+        return json.dumps(event, allow_nan=False)
+    except (TypeError, ValueError, RecursionError):
+        pass
+    try:  # objects as their repr, everything else untouched
+        return json.dumps(event, allow_nan=False, default=lambda o: sanitize(o))
+    except (TypeError, ValueError, RecursionError):
+        return json.dumps(sanitize(event), allow_nan=False)  # last resort: may truncate
+
+
+MAX_JSON_DEPTH = 100
+
+
 def finite_json(value: Any, _depth: int = 0) -> Any:
     """Reject NaN/Infinity (Python's parser accepts them, but they are not JSON)."""
     if isinstance(value, float) and not math.isfinite(value):
         raise ValueError("NaN and Infinity are not valid JSON values")
-    if _depth < 100:
-        if isinstance(value, dict):
-            for v in value.values():
-                finite_json(v, _depth + 1)
-        elif isinstance(value, list):
-            for v in value:
-                finite_json(v, _depth + 1)
+    if isinstance(value, dict | list):
+        if _depth >= MAX_JSON_DEPTH:  # past it, nothing would be checked: refuse instead
+            raise ValueError(f"value nested more than {MAX_JSON_DEPTH} levels deep")
+        for v in value.values() if isinstance(value, dict) else value:
+            finite_json(v, _depth + 1)
     return value
 
 
 FiniteJson = Annotated[Any, AfterValidator(finite_json)]
+
+
+class ConfigCheck(BaseModel):
+    config: dict[str, FiniteJson] = Field(default_factory=dict)
 
 
 class WidgetInput(BaseModel):
@@ -256,6 +280,41 @@ def api_to_subflows(data: ApiFlows, registry: Registry) -> list[SubflowDef]:
     ]
 
 
+# ------------------------------------------------------------- same origin
+# The API has no login: any page the user visits could otherwise talk to a BlueNode on
+# localhost (a WebSocket is not bound by the browser's same-origin policy, and a plain
+# POST needs no preflight). Requests carrying an Origin must come from BlueNode's own page.
+
+LOOPBACK = {"localhost", "127.0.0.1", "::1"}
+
+
+def _host_only(netloc: str) -> str:
+    host = netloc.rsplit("@", 1)[-1]
+    if host.startswith("["):  # [::1]:1890
+        return host[1:].split("]", 1)[0]
+    return host.rsplit(":", 1)[0] if ":" in host else host
+
+
+def same_origin(headers: Any) -> bool:
+    """True when the request does not come from another website.
+
+    No Origin header (curl, scripts, same-origin GET) → allowed. Otherwise the Origin must be the
+    host the request was sent to, a loopback page talking to a loopback BlueNode (the UI dev
+    server), or listed in BLUENODE_ALLOWED_ORIGINS (comma-separated, for reverse proxies).
+    """
+    origin = headers.get("origin")
+    if not origin:
+        return True
+    netloc = origin.split("://", 1)[-1].split("/", 1)[0].lower()
+    host = (headers.get("host") or "").lower()
+    if netloc == host:
+        return True
+    if _host_only(netloc) in LOOPBACK and _host_only(host) in LOOPBACK:
+        return True
+    allowed = {o.strip().lower().rstrip("/") for o in os.environ.get("BLUENODE_ALLOWED_ORIGINS", "").split(",") if o.strip()}
+    return origin.lower().rstrip("/") in allowed
+
+
 # ----------------------------------------------------------------- the app
 
 
@@ -286,7 +345,11 @@ def create_app(project_dir: Path, ui_dir: Path | None = None, registry: Registry
     @app.exception_handler(RequestValidationError)
     async def validation_error(request: Request, exc: RequestValidationError) -> JSONResponse:
         # FastAPI echoes the invalid input back; it may hold NaN, bytes… → make it JSON-safe
-        return JSONResponse(status_code=422, content={"detail": jsonable(exc.errors())})
+        try:
+            detail = jsonable(exc.errors())
+        except ValueError:  # the rejected input is nested too deeply to be echoed in full
+            detail = sanitize(exc.errors())
+        return JSONResponse(status_code=422, content={"detail": detail})
     app.state.runtime = runtime
     app.state.project = project
     app.state.studio = studio
@@ -297,6 +360,8 @@ def create_app(project_dir: Path, ui_dir: Path | None = None, registry: Registry
     async def http_in_nodes(request: Request, call_next):  # noqa: ANN001, ANN202
         table = runtime.services.get("http")
         path = request.url.path
+        if path.startswith("/api/") and not same_origin(request.headers):
+            return JSONResponse({"detail": "cross-site request refused"}, 403)
         node = table.match(request.method, path) if table and not path.startswith("/api/") else None
         if node is None:
             return await call_next(request)
@@ -336,26 +401,48 @@ def create_app(project_dir: Path, ui_dir: Path | None = None, registry: Registry
     async def node_types() -> list[dict[str, Any]]:
         return registry.describe()
 
+    @app.post("/api/node-types/{type}/validate")
+    async def validate_node_config(type: str, body: ConfigCheck) -> dict[str, list[FieldError]]:
+        cls = registry.get(type)
+        if cls is None:
+            raise HTTPException(404, f"unknown node type {type!r}")
+        return {"errors": validate_config(cls, body.config, skip_placeholders=True)}
+
     @app.get("/api/flows")
     async def get_flows() -> ApiFlows:
-        return flows_to_api(runtime.flows, runtime.subflows)
+        data = flows_to_api(runtime.flows, runtime.subflows)
+        data.rev = runtime.rev
+        return data
+
+    deploying = asyncio.Lock()  # two editors deploying at once: what runs and what is saved must match
 
     @app.put("/api/flows")
-    async def deploy(data: ApiFlows) -> dict[str, Any]:
-        subflows = api_to_subflows(data, registry)
-        # instance node types follow their subflow (palette, outputs, parameter form)
-        if sync_types(registry, subflows):
-            runtime.bus.emit({"t": "catalog"})
-        flows = api_to_flows(data, registry)
-        res = await runtime.deploy(flows, subflows)
-        await asyncio.to_thread(project.save_flows, flows, subflows)
-        return {"rev": runtime.rev, "started": res.started, "stopped": res.stopped, "errors": res.errors}
+    async def deploy(data: ApiFlows, base: int | None = None) -> dict[str, Any]:
+        """Deploy. `base`: the deploy the editor started from — refused (409) if another editor deployed since."""
+        async with deploying:
+            if base is not None and base != runtime.rev:
+                raise HTTPException(409, f"the flows were deployed from another editor (rev {runtime.rev}, yours {base})")
+            subflows = api_to_subflows(data, registry)
+            # instance node types follow their subflow (palette, outputs, parameter form)
+            if sync_types(registry, subflows):
+                runtime.bus.emit({"t": "catalog"})
+            flows = api_to_flows(data, registry)
+            res = await runtime.deploy(flows, subflows)
+            await asyncio.to_thread(project.save_flows, flows, subflows)
+            return {
+                "rev": runtime.rev,
+                "started": res.started,
+                "stopped": res.stopped,
+                "errors": res.errors,
+                "field_errors": res.field_errors,
+            }
 
     @app.post("/api/import/node-red")
     async def import_node_red(body: NodeRedImport) -> dict[str, Any]:
         """Convert a Node-RED export; the editor adds the result to the project (nothing is deployed)."""
         try:
-            result = convert_node_red(body.flows, set(body.taken))
+            # in a thread: a big export takes a while, and the runtime must keep running meanwhile
+            result = await asyncio.to_thread(convert_node_red, body.flows, set(body.taken))
             # what we return must be deployable as is
             ApiFlows.model_validate({"tabs": result["tabs"], "subflows": result["subflows"]})
         except ValueError as exc:
@@ -387,17 +474,20 @@ def create_app(project_dir: Path, ui_dir: Path | None = None, registry: Registry
 
     @app.websocket("/api/ws")
     async def ws(socket: WebSocket) -> None:
+        if not same_origin(socket.headers):
+            await socket.close(code=4403)
+            return
         await socket.accept()
         queue = runtime.bus.subscribe()
         try:
-            await socket.send_json(runtime.snapshot())
+            await socket.send_text(event_json(runtime.snapshot()))
             while True:
                 event = await queue.get()
                 batch = [event]
                 # coalesce bursts into one frame
                 while not queue.empty() and len(batch) < 200:
                     batch.append(queue.get_nowait())
-                await socket.send_json({"t": "batch", "events": batch})
+                await socket.send_text(event_json({"t": "batch", "events": batch}))
         except (WebSocketDisconnect, RuntimeError):
             pass
         finally:

@@ -255,6 +255,18 @@ class FakeBus:
         self.answers = answers or {}
         self.bus = SimpleNamespace(unique_name=":1.42", connected=True)
         self.on_call: Any = None
+        self.on_reconnect: list[Any] = []
+
+    def add_listener(self, listener: Any) -> None:
+        if listener not in self.listeners:
+            self.listeners.append(listener)
+
+    async def owner(self, name: str) -> str | None:
+        return name
+
+    def from_service(self, msg: Any, name: str) -> bool:
+        sender = getattr(msg, "sender", None)
+        return sender is None or sender == name
 
     async def get(self) -> Any:
         return self.bus
@@ -666,19 +678,34 @@ async def test_clipboard_watch_shared_between_listeners(tmp_path: Path) -> None:
 
 
 async def test_clipboard_event_watch(tmp_path: Path) -> None:
-    fifo_dir = tmp_path / "events"
-    fifo_dir.mkdir()
-    lines = "".join(base64.b64encode(t.encode()).decode() + "\n" for t in ["start", "start", "new ✓", "", "new ✓"])
+    store = tmp_path / "clip"
+    store.write_text("start")
+    ticks = tmp_path / "ticks"
+    ticks.write_text("")
+    # the watcher prints a line per change (like `wl-paste --watch … echo`); the content is read apart
     script = tmp_path / "watch.sh"
-    script.write_text(f"printf '{lines}'; sleep 10\n")
-    c = Clipboard(["sh", "-c", "printf start"], ["true"], watch_cmd=["sh", str(script)])
+    script.write_text(f'tail -n +1 -f "{ticks}"\n')
+    c = Clipboard(["sh", "-c", f'cat "{store}"'], ["true"], watch_cmd=["sh", str(script)])
     got: list[str] = []
     c.watch(got.append)
-    await wait_for(lambda: len(got) >= 3)
-    assert got == ["new ✓", "", "new ✓"]  # "start" is the initial content; repeats of it are ignored
+    await asyncio.sleep(0.2)
+
+    def change(text: str) -> None:
+        store.write_text(text)
+        with ticks.open("a") as f:
+            f.write("x\n")
+
+    change("new ✓")
+    await wait_for(lambda: got == ["new ✓"])
+    change("new ✓")  # same text again: not a change
+    await asyncio.sleep(0.2)
+    change("")
+    await wait_for(lambda: len(got) == 2)
+    change("x" * 200_000)  # longer than a pipe line can be: still reported
+    await wait_for(lambda: len(got) == 3)
+    assert got[1] == "" and len(got[2]) == 200_000
     await c.close()
     assert c._task is None
-
 
 async def test_clipboard_watch_with_unreadable_clipboard(tmp_path: Path) -> None:
     store = tmp_path / "clip"
@@ -753,7 +780,7 @@ def test_desktop_entry_refreshed_when_command_changes(tmp_path: Path, monkeypatc
     assert entry and "Exec=/old/bluenode-desktop" in entry.read_text() and "Icon=bluenode" in entry.read_text()
     monkeypatch.setattr(install, "launch_command", lambda: ["/new path/BlueNode"])
     entry = install.install_desktop_entry(None, base=tmp_path)
-    assert entry and "Exec='/new path/BlueNode'" in entry.read_text()
+    assert entry and 'Exec="/new path/BlueNode"' in entry.read_text()
 
 
 def test_desktop_entry_only_on_linux(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
