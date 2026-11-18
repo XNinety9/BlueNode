@@ -1074,6 +1074,12 @@ def test_light_property_must_be_a_dotted_name() -> None:
     assert [e["field"] for e in errors] == ["property"]
 
 
+@pytest.mark.parametrize("field", ["property", "ok_color", "ko_color"])
+def test_light_required_fields_reject_empty(field) -> None:
+    errors = validate_config(UiLight, {field: ""})
+    assert [(e["field"], e["message"]) for e in errors] == [(field, "required")]
+
+
 async def test_light_is_fed_by_an_inject_node(rt: Runtime) -> None:
     await rt.deploy(flow(nd("inj", "inject", [["l"]], payload='"ko"'), nd("l", "ui-light", label="Door")))
     rt.inject("inj")

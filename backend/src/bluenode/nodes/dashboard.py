@@ -335,7 +335,7 @@ class UiLight(Node):
 
     ### Configuration
     - **Dashboard page** — the dashboard page where the light appears. Default `Home`.
-    - **Label** — text shown next to the dot. Default `Status`. A non-empty `msg.label` replaces it for that message.
+    - **Label** — text shown below the dot. Default `Status`. A non-empty `msg.label` replaces it for that message.
     - **Property** — the message property that holds the state, e.g. `result.ok` for `msg.result.ok`. Default `payload`.
     - **OK color** — color of the dot for an OK state. Default `#22c55e`.
     - **KO color** — color of the dot for a KO state. Default `#ef4444`.
@@ -360,12 +360,14 @@ class UiLight(Node):
         property: str = Field(
             default="payload",
             title="Property",
+            check="required",
             regex=r"[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)*",
             hint="A message property, e.g. payload or result.ok",
         )
         ok_color: str = Field(
             default="#22c55e",
             title="OK color",
+            check="required",
             regex=_HEX6,
             hint="#rrggbb",
             json_schema_extra={"format": "color"},
@@ -373,6 +375,7 @@ class UiLight(Node):
         ko_color: str = Field(
             default="#ef4444",
             title="KO color",
+            check="required",
             regex=_HEX6,
             hint="#rrggbb",
             json_schema_extra={"format": "color"},
