@@ -10,6 +10,7 @@
   import GaugeWidget from './widgets/GaugeWidget.svelte';
   import ChartWidget from './widgets/ChartWidget.svelte';
   import FlowWidget from './widgets/FlowWidget.svelte';
+  import LightWidget from './widgets/LightWidget.svelte';
 
   type WidgetProps = { nodeId: string; config: Record<string, unknown> };
   const widgets: Record<string, Component<WidgetProps>> = {
@@ -20,6 +21,7 @@
     'ui-gauge': GaugeWidget,
     'ui-chart': ChartWidget,
     'ui-flow': FlowWidget,
+    'ui-light': LightWidget,
   };
 
   let {
