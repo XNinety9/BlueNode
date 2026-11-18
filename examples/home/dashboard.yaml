@@ -34,6 +34,11 @@ layouts:
     y: 3
     w: 4
     h: 2
+  - id: ui-flow-mwkg82y80
+    x: 0
+    y: 5
+    w: 12
+    h: 4
   Garden:
   - id: g-txt
     x: 0

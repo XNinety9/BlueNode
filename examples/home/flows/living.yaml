@@ -97,8 +97,8 @@ nodes:
   wires: []
 - id: sw-l
   type: ui-switch
-  x: 0
-  y: 380
+  x: 260
+  y: 360
   config:
     name: Ceiling light
     group: Living room
@@ -168,4 +168,12 @@ nodes:
   config:
     name: MQTT broker
     address: ${MQTT_BROKER:-localhost:1883}
+  wires: []
+- id: ui-flow-mwkg82y80
+  type: ui-flow
+  x: 0
+  y: -260
+  config:
+    group: Living room
+    interactive: false
   wires: []
