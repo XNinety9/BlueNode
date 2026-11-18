@@ -26,6 +26,7 @@ from pydantic import (
 
 from . import __version__
 from .events import sanitize
+from .fields import FieldError, validate_config
 from .importers.nodered import convert as convert_node_red
 from .jsonutil import jsonable
 from .project import ID_PATTERN, Project
@@ -173,6 +174,10 @@ def finite_json(value: Any, _depth: int = 0) -> Any:
 
 
 FiniteJson = Annotated[Any, AfterValidator(finite_json)]
+
+
+class ConfigCheck(BaseModel):
+    config: dict[str, FiniteJson] = Field(default_factory=dict)
 
 
 class WidgetInput(BaseModel):
@@ -396,6 +401,13 @@ def create_app(project_dir: Path, ui_dir: Path | None = None, registry: Registry
     async def node_types() -> list[dict[str, Any]]:
         return registry.describe()
 
+    @app.post("/api/node-types/{type}/validate")
+    async def validate_node_config(type: str, body: ConfigCheck) -> dict[str, list[FieldError]]:
+        cls = registry.get(type)
+        if cls is None:
+            raise HTTPException(404, f"unknown node type {type!r}")
+        return {"errors": validate_config(cls, body.config, skip_placeholders=True)}
+
     @app.get("/api/flows")
     async def get_flows() -> ApiFlows:
         data = flows_to_api(runtime.flows, runtime.subflows)
@@ -417,7 +429,13 @@ def create_app(project_dir: Path, ui_dir: Path | None = None, registry: Registry
             flows = api_to_flows(data, registry)
             res = await runtime.deploy(flows, subflows)
             await asyncio.to_thread(project.save_flows, flows, subflows)
-            return {"rev": runtime.rev, "started": res.started, "stopped": res.stopped, "errors": res.errors}
+            return {
+                "rev": runtime.rev,
+                "started": res.started,
+                "stopped": res.stopped,
+                "errors": res.errors,
+                "field_errors": res.field_errors,
+            }
 
     @app.post("/api/import/node-red")
     async def import_node_red(body: NodeRedImport) -> dict[str, Any]:

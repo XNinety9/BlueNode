@@ -221,6 +221,28 @@ Package it with an entry point and `pip install` it — the runtime discovers it
 my_nodes = "my_nodes"   # a module exposing NODES = [Multiply]
 ```
 
+**Field rules.** A `str` field can say what it accepts. `check=` takes a shortcut name or a list of
+them, `regex=` a regular expression the whole value must match, and `hint=` the help shown under the
+field (with `regex=`, also the error message when it fails). The runtime checks them at deploy, the
+editor while you type, and `${VAR}` values once expanded. `check=` and `regex=` need a plain `str`
+field, not `str | None`.
+
+```python
+from bluenode.node import Field, Node
+
+class Config(Node.Config):
+    name: str = Field("main", title="Name", check="lowercase", min_length=3, max_length=20)
+    port: int = Field(1883, title="Port", ge=1, le=65535)
+    code: str = Field("AB-123", title="Code", regex=r"[A-Z]{2}-\d{3}",
+                      hint="Two capitals, a dash, three digits (AB-123)")
+```
+
+The shortcuts are `lowercase`, `uppercase`, `letters`, `digits`, `alphanumeric`, `slug`, `identifier`,
+`ipv4`, `hostname` and `required`. The empty string passes every shortcut and regex except `required`;
+the numeric and length bounds (`ge`, `min_length`…) still apply. A regex must be portable, so that
+Python and the browser agree: no named groups, lookbehind, back-references, inline flags, `\s`, `\S`,
+`\A` or `\Z`.
+
 ## Layout
 
 | Path | Content |

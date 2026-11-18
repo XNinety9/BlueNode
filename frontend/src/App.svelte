@@ -13,6 +13,8 @@
   import Toasts from './lib/Toasts.svelte';
   import { preloadMonaco } from './lib/editor/monaco';
   import { api } from './lib/api';
+  import { fieldtexts, fill } from './lib/editor/fieldtexts';
+  import { onlyConfigFailures } from './lib/stores/configerrors';
 
   $effect(() => {
     document.documentElement.dataset.theme = ui.theme;
@@ -29,10 +31,15 @@
     try {
       const res = await flows.deploy();
       const errors = Object.entries(res.errors);
+      const configNodes = Object.keys(res.field_errors).length;
       if (errors.length) {
         const [id, err] = errors[0];
         const name = flows.findNode(id)?.data.config.name || id;
-        live.toast(`Deployed with ${errors.length} error(s) — ${name}: ${err}`, 'warning');
+        // "config errors" only when every failed node failed on its config: another failure is named as such
+        const head = onlyConfigFailures(res.errors, res.field_errors)
+          ? fill(fieldtexts['deploy.config_errors'], { n: configNodes })
+          : fill(fieldtexts['deploy.errors'], { n: errors.length });
+        live.toast(`${head} — ${name}: ${err}`, 'warning');
       } else {
         const n = res.started;
         live.toast(n ? `Deployed — ${n} node${n > 1 ? 's' : ''} (re)started` : 'Deployed — wiring updated', 'success');

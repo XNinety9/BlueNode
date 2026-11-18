@@ -27,6 +27,7 @@ from typing import Any
 from pydantic import ValidationError
 
 from ..events import sanitize
+from ..fields import validate_config
 from ..node import Node
 from ..testing import NodeHarness
 
@@ -88,10 +89,18 @@ def check_class(cls: type[Node]) -> list[dict[str, Any]]:
     if not cls.label:
         out.append(problem(f"{cls.__name__}: no `label` — the palette will show the type", kind="warning"))
     try:
-        cls.Config()
+        defaults = cls.Config()
     except ValidationError as exc:
         missing = ", ".join(".".join(map(str, e["loc"])) for e in exc.errors())
         out.append(problem(f"{cls.__name__}.Config: every field needs a default ({missing})"))
+    else:
+        # pydantic does not validate defaults: a default that breaks its own rule is checked here
+        for error in validate_config(cls, defaults.model_dump()):
+            out.append(
+                problem(
+                    f"{cls.__name__}.Config: default of '{error['field']}' breaks its own rule — {error['message']}"
+                )
+            )
     return out
 
 
@@ -150,15 +159,17 @@ async def run(req: dict[str, Any]) -> dict[str, Any]:
     if cls is None:
         return {"ok": False, "problems": [problem(f"node type {wanted!r} not found in the file")]}
 
-    try:
-        h = NodeHarness(cls, req.get("config") or {}, node_id="studio")
-    except ValidationError as exc:
+    config = req.get("config") or {}
+    config_errors = validate_config(cls, config)
+    if config_errors:
         return {
             "ok": False,
             "problems": [
-                problem(f"config.{'.'.join(map(str, e['loc']))}: {e['msg']}", kind="config") for e in exc.errors()
+                problem(f"config{'.' + e['field'] if e['field'] else ''}: {e['message']}", kind="config")
+                for e in config_errors
             ],
         }
+    h = NodeHarness(cls, config, node_id="studio")
 
     t0 = time.perf_counter()
     events: list[dict[str, Any]] = []

@@ -25,6 +25,7 @@ import aiomqtt
 import pytest
 from pydantic import ValidationError
 
+from bluenode.fields import validate_config
 from bluenode.nodes import mqtt as mqtt_mod
 from bluenode.nodes.mqtt import (
     BACKLOG,
@@ -422,6 +423,29 @@ def test_retain_must_be_a_boolean() -> None:
 def test_empty_subscription_topic_is_rejected() -> None:
     with pytest.raises(ValidationError):
         MqttIn.Config(topic="")
+
+
+def test_empty_broker_address_is_required() -> None:
+    # "" was refused before too (no host); the field rule gives the editor the same answer, in words
+    assert validate_config(MqttBroker, {"address": ""}) == [{"field": "address", "message": "required"}]
+
+
+@pytest.mark.parametrize("value", ["${MQTT_BROKER}", "mosquitto.local", "[::1]:1883"])
+def test_broker_address_rule_accepts_placeholders_and_ipv6(value: str) -> None:
+    assert MqttBroker.Config(address=value).address == value
+
+
+def test_publish_topic_empty_means_msg_topic() -> None:
+    assert MqttOut.Config().topic == ""
+    assert MqttOut.Config(topic="").topic == ""
+
+
+def test_topic_hints_reach_the_schema() -> None:
+    props_in = MqttIn.Config.model_json_schema()["properties"]["topic"]
+    props_out = MqttOut.Config.model_json_schema()["properties"]["topic"]
+    assert props_in["x-hint"] == "Filter: + for one level, # for the rest, e.g. home/+/temperature"
+    assert props_out["x-hint"] == "No + or # (wildcards are for subscriptions). Empty: the topic of msg.topic"
+    assert "x-check" not in props_in and "x-check" not in props_out  # hints only: no rule to refuse a value
 
 
 @pytest.mark.parametrize("cls", [MqttIn, MqttOut])

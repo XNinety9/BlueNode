@@ -7,6 +7,7 @@ from bluenode.project import Project
 from bluenode.registry import default_registry
 from bluenode.runtime import FlowDef, NodeDef, Runtime, expand_env
 from bluenode.server import create_app
+from bluenode.subflows import SubflowDef, sync_types
 
 REG = default_registry()
 
@@ -121,6 +122,54 @@ async def test_invalid_config_and_unknown_type_are_reported() -> None:
     assert set(res.errors) == {"a", "b"}
     assert rt.statuses["a"]["color"] == "red"
     await rt.stop()
+
+
+async def test_deploy_reports_all_config_errors() -> None:
+    rt = Runtime(REG)
+    res = await rt.deploy(flow(nd("b", "inject", repeat="bogus", interval=-5)))
+    assert len(res.field_errors["b"]) == 2
+    assert [e["field"] for e in res.field_errors["b"]] == ["repeat", "interval"]
+    assert res.errors["b"].startswith("repeat: ") and res.errors["b"].endswith("(+1 more)")
+    assert rt.statuses["b"] == {"color": "red", "text": f"invalid config — {res.errors['b']}"}
+    await rt.stop()
+
+
+async def test_deploy_field_errors_inside_subflow() -> None:
+    sf = SubflowDef("sf", "Sf", nodes=[NodeDef(id="n", type="inject", flow_id="sf", config={"interval": -5})])
+    reg = default_registry()
+    sync_types(reg, [sf])
+    rt = Runtime(reg)
+    instance = NodeDef(id="i1", type="subflow:sf", flow_id="f1")
+    res = await rt.deploy(flow(instance), [sf])
+    assert [e["field"] for e in res.field_errors["i1~n"]] == ["interval"]
+    assert "i1" not in res.field_errors
+    await rt.stop()
+
+
+def test_valid_nodes_still_start_and_project_saved(tmp_path: Path) -> None:
+    app = create_app(tmp_path, registry=REG)
+    with TestClient(app) as client:
+        tabs = {
+            "tabs": [
+                {
+                    "id": "api",
+                    "label": "API",
+                    "nodes": [
+                        {"id": "bad", "type": "inject", "config": {"repeat": "bogus", "interval": -5}},
+                        {"id": "in", "type": "http-in", "config": {"method": "GET", "url": "/hello"}},
+                        {"id": "tpl", "type": "template", "config": {"template": "Hello {{ payload.name }}"}},
+                        {"id": "out", "type": "http-response", "config": {}},
+                    ],
+                    "edges": [{"source": "in", "target": "tpl"}, {"source": "tpl", "target": "out"}],
+                }
+            ]
+        }
+        body = client.put("/api/flows", json=tabs).json()
+        assert set(body["errors"]) == {"bad"}
+        assert {e["field"] for e in body["field_errors"]["bad"]} == {"repeat", "interval"}
+        assert body["started"] == 3
+        assert client.get("/hello", params={"name": "Ada"}).text == "Hello Ada"
+        assert (tmp_path / "flows" / "api.yaml").exists()
 
 
 async def test_desktop_node_on_a_server_says_desktop_only() -> None:

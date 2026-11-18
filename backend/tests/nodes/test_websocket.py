@@ -42,6 +42,7 @@ from starlette.websockets import WebSocketDisconnect
 from websockets.asyncio.server import ServerConnection, serve
 from websockets.exceptions import ConnectionClosed
 
+from bluenode.fields import validate_config
 from bluenode.nodes import websocket as ws_mod
 from bluenode.nodes.websocket import WebSocketNode, WsTable, decode, encode, ws_table
 from bluenode.registry import default_registry
@@ -368,10 +369,22 @@ def test_client_accepts_ws_and_wss_urls(url):
     assert WebSocketNode.Config.model_validate({"mode": "client", "url": url}).url == url
 
 
-@pytest.mark.parametrize("url", ["http://localhost:8080", "https://example.com", "localhost:8080", "/ws/data", "tcp://x:1", ""])
+@pytest.mark.parametrize("url", ["http://localhost:8080", "https://example.com", "localhost:8080", "/ws/data", "tcp://x:1"])
 def test_client_rejects_other_schemes_and_plain_paths(url):
     with pytest.raises(ValidationError, match="ws:// or wss://"):
         WebSocketNode.Config.model_validate({"mode": "client", "url": url})
+
+
+@pytest.mark.parametrize("mode", ["client", "server"])
+def test_empty_url_is_required_in_both_modes(mode):
+    # "" was refused before too; the field rule names it "required" (in the editor as well)
+    assert validate_config(WebSocketNode, {"mode": mode, "url": ""}) == [{"field": "url", "message": "required"}]
+
+
+def test_url_is_required_in_the_schema_with_its_hint():
+    prop = WebSocketNode.Config.model_json_schema()["properties"]["url"]
+    assert prop["x-check"] == ["required"]
+    assert prop["x-hint"] == "Client: ws:// or wss:// address. Server: a path such as /ws/data."
 
 
 @pytest.mark.parametrize("path", ["/ws/data", "ws/data", "/ws/data/", "/a", "/apix", "/api-docs"])
@@ -380,7 +393,7 @@ def test_server_accepts_ordinary_paths(path):
     assert WebSocketNode.Config.model_validate({"mode": "server", "url": path}).url == path
 
 
-@pytest.mark.parametrize("path", ["/", "", "   ", "/api", "api", "/api/", "/api/ws", "/api/data/x", " /api/ws "])
+@pytest.mark.parametrize("path", ["/", "   ", "/api", "api", "/api/", "/api/ws", "/api/data/x", " /api/ws "])
 def test_server_rejects_root_and_the_reserved_api_namespace(path):
     with pytest.raises(ValidationError, match="reserved for BlueNode"):
         WebSocketNode.Config.model_validate({"mode": "server", "url": path})

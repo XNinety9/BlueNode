@@ -1,0 +1,802 @@
+[
+  {
+    "kwargs": {
+      "check": "lowercase"
+    },
+    "schema": {
+      "type": "string",
+      "pattern": "^(?:[a-z]+)?$",
+      "x-check": [
+        "lowercase"
+      ],
+      "x-hint": "lowercase letters only"
+    },
+    "value": "abc",
+    "ok": true
+  },
+  {
+    "kwargs": {
+      "check": "lowercase"
+    },
+    "schema": {
+      "type": "string",
+      "pattern": "^(?:[a-z]+)?$",
+      "x-check": [
+        "lowercase"
+      ],
+      "x-hint": "lowercase letters only"
+    },
+    "value": "abC",
+    "ok": false
+  },
+  {
+    "kwargs": {
+      "check": "lowercase"
+    },
+    "schema": {
+      "type": "string",
+      "pattern": "^(?:[a-z]+)?$",
+      "x-check": [
+        "lowercase"
+      ],
+      "x-hint": "lowercase letters only"
+    },
+    "value": "",
+    "ok": true
+  },
+  {
+    "kwargs": {
+      "check": "lowercase"
+    },
+    "schema": {
+      "type": "string",
+      "pattern": "^(?:[a-z]+)?$",
+      "x-check": [
+        "lowercase"
+      ],
+      "x-hint": "lowercase letters only"
+    },
+    "value": "abc\n",
+    "ok": false
+  },
+  {
+    "kwargs": {
+      "check": "lowercase"
+    },
+    "schema": {
+      "type": "string",
+      "pattern": "^(?:[a-z]+)?$",
+      "x-check": [
+        "lowercase"
+      ],
+      "x-hint": "lowercase letters only"
+    },
+    "value": "é",
+    "ok": false
+  },
+  {
+    "kwargs": {
+      "check": "lowercase"
+    },
+    "schema": {
+      "type": "string",
+      "pattern": "^(?:[a-z]+)?$",
+      "x-check": [
+        "lowercase"
+      ],
+      "x-hint": "lowercase letters only"
+    },
+    "value": "ａｂｃ",
+    "ok": false
+  },
+  {
+    "kwargs": {
+      "check": "uppercase"
+    },
+    "schema": {
+      "type": "string",
+      "pattern": "^(?:[A-Z]+)?$",
+      "x-check": [
+        "uppercase"
+      ],
+      "x-hint": "capital letters only"
+    },
+    "value": "ABC",
+    "ok": true
+  },
+  {
+    "kwargs": {
+      "check": "uppercase"
+    },
+    "schema": {
+      "type": "string",
+      "pattern": "^(?:[A-Z]+)?$",
+      "x-check": [
+        "uppercase"
+      ],
+      "x-hint": "capital letters only"
+    },
+    "value": "AbC",
+    "ok": false
+  },
+  {
+    "kwargs": {
+      "check": "uppercase"
+    },
+    "schema": {
+      "type": "string",
+      "pattern": "^(?:[A-Z]+)?$",
+      "x-check": [
+        "uppercase"
+      ],
+      "x-hint": "capital letters only"
+    },
+    "value": "",
+    "ok": true
+  },
+  {
+    "kwargs": {
+      "check": "letters"
+    },
+    "schema": {
+      "type": "string",
+      "pattern": "^(?:[A-Za-z]+)?$",
+      "x-check": [
+        "letters"
+      ],
+      "x-hint": "letters only"
+    },
+    "value": "aB",
+    "ok": true
+  },
+  {
+    "kwargs": {
+      "check": "letters"
+    },
+    "schema": {
+      "type": "string",
+      "pattern": "^(?:[A-Za-z]+)?$",
+      "x-check": [
+        "letters"
+      ],
+      "x-hint": "letters only"
+    },
+    "value": "a1",
+    "ok": false
+  },
+  {
+    "kwargs": {
+      "check": "letters"
+    },
+    "schema": {
+      "type": "string",
+      "pattern": "^(?:[A-Za-z]+)?$",
+      "x-check": [
+        "letters"
+      ],
+      "x-hint": "letters only"
+    },
+    "value": "",
+    "ok": true
+  },
+  {
+    "kwargs": {
+      "check": "digits"
+    },
+    "schema": {
+      "type": "string",
+      "pattern": "^(?:[0-9]+)?$",
+      "x-check": [
+        "digits"
+      ],
+      "x-hint": "digits only"
+    },
+    "value": "123",
+    "ok": true
+  },
+  {
+    "kwargs": {
+      "check": "digits"
+    },
+    "schema": {
+      "type": "string",
+      "pattern": "^(?:[0-9]+)?$",
+      "x-check": [
+        "digits"
+      ],
+      "x-hint": "digits only"
+    },
+    "value": "12a",
+    "ok": false
+  },
+  {
+    "kwargs": {
+      "check": "digits"
+    },
+    "schema": {
+      "type": "string",
+      "pattern": "^(?:[0-9]+)?$",
+      "x-check": [
+        "digits"
+      ],
+      "x-hint": "digits only"
+    },
+    "value": "",
+    "ok": true
+  },
+  {
+    "kwargs": {
+      "check": "alphanumeric"
+    },
+    "schema": {
+      "type": "string",
+      "pattern": "^(?:[A-Za-z0-9]+)?$",
+      "x-check": [
+        "alphanumeric"
+      ],
+      "x-hint": "letters and digits only"
+    },
+    "value": "a1B2",
+    "ok": true
+  },
+  {
+    "kwargs": {
+      "check": "alphanumeric"
+    },
+    "schema": {
+      "type": "string",
+      "pattern": "^(?:[A-Za-z0-9]+)?$",
+      "x-check": [
+        "alphanumeric"
+      ],
+      "x-hint": "letters and digits only"
+    },
+    "value": "a-1",
+    "ok": false
+  },
+  {
+    "kwargs": {
+      "check": "alphanumeric"
+    },
+    "schema": {
+      "type": "string",
+      "pattern": "^(?:[A-Za-z0-9]+)?$",
+      "x-check": [
+        "alphanumeric"
+      ],
+      "x-hint": "letters and digits only"
+    },
+    "value": "",
+    "ok": true
+  },
+  {
+    "kwargs": {
+      "check": "slug"
+    },
+    "schema": {
+      "type": "string",
+      "pattern": "^(?:[a-z0-9]+(?:-[a-z0-9]+)*)?$",
+      "x-check": [
+        "slug"
+      ],
+      "x-hint": "lowercase letters, digits and dashes (my-name-2)"
+    },
+    "value": "my-name-2",
+    "ok": true
+  },
+  {
+    "kwargs": {
+      "check": "slug"
+    },
+    "schema": {
+      "type": "string",
+      "pattern": "^(?:[a-z0-9]+(?:-[a-z0-9]+)*)?$",
+      "x-check": [
+        "slug"
+      ],
+      "x-hint": "lowercase letters, digits and dashes (my-name-2)"
+    },
+    "value": "My-name",
+    "ok": false
+  },
+  {
+    "kwargs": {
+      "check": "slug"
+    },
+    "schema": {
+      "type": "string",
+      "pattern": "^(?:[a-z0-9]+(?:-[a-z0-9]+)*)?$",
+      "x-check": [
+        "slug"
+      ],
+      "x-hint": "lowercase letters, digits and dashes (my-name-2)"
+    },
+    "value": "a--b",
+    "ok": false
+  },
+  {
+    "kwargs": {
+      "check": "slug"
+    },
+    "schema": {
+      "type": "string",
+      "pattern": "^(?:[a-z0-9]+(?:-[a-z0-9]+)*)?$",
+      "x-check": [
+        "slug"
+      ],
+      "x-hint": "lowercase letters, digits and dashes (my-name-2)"
+    },
+    "value": "-a",
+    "ok": false
+  },
+  {
+    "kwargs": {
+      "check": "slug"
+    },
+    "schema": {
+      "type": "string",
+      "pattern": "^(?:[a-z0-9]+(?:-[a-z0-9]+)*)?$",
+      "x-check": [
+        "slug"
+      ],
+      "x-hint": "lowercase letters, digits and dashes (my-name-2)"
+    },
+    "value": "",
+    "ok": true
+  },
+  {
+    "kwargs": {
+      "check": "identifier"
+    },
+    "schema": {
+      "type": "string",
+      "pattern": "^(?:[A-Za-z_][A-Za-z0-9_]*)?$",
+      "x-check": [
+        "identifier"
+      ],
+      "x-hint": "a name: letters, digits, _ — not starting with a digit"
+    },
+    "value": "_x1",
+    "ok": true
+  },
+  {
+    "kwargs": {
+      "check": "identifier"
+    },
+    "schema": {
+      "type": "string",
+      "pattern": "^(?:[A-Za-z_][A-Za-z0-9_]*)?$",
+      "x-check": [
+        "identifier"
+      ],
+      "x-hint": "a name: letters, digits, _ — not starting with a digit"
+    },
+    "value": "1x",
+    "ok": false
+  },
+  {
+    "kwargs": {
+      "check": "identifier"
+    },
+    "schema": {
+      "type": "string",
+      "pattern": "^(?:[A-Za-z_][A-Za-z0-9_]*)?$",
+      "x-check": [
+        "identifier"
+      ],
+      "x-hint": "a name: letters, digits, _ — not starting with a digit"
+    },
+    "value": "",
+    "ok": true
+  },
+  {
+    "kwargs": {
+      "check": "ipv4"
+    },
+    "schema": {
+      "type": "string",
+      "pattern": "^(?:(?:25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])(?:\\.(?:25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])){3})?$",
+      "x-check": [
+        "ipv4"
+      ],
+      "x-hint": "an IPv4 address (192.168.1.10)"
+    },
+    "value": "192.168.1.10",
+    "ok": true
+  },
+  {
+    "kwargs": {
+      "check": "ipv4"
+    },
+    "schema": {
+      "type": "string",
+      "pattern": "^(?:(?:25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])(?:\\.(?:25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])){3})?$",
+      "x-check": [
+        "ipv4"
+      ],
+      "x-hint": "an IPv4 address (192.168.1.10)"
+    },
+    "value": "256.1.1.1",
+    "ok": false
+  },
+  {
+    "kwargs": {
+      "check": "ipv4"
+    },
+    "schema": {
+      "type": "string",
+      "pattern": "^(?:(?:25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])(?:\\.(?:25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])){3})?$",
+      "x-check": [
+        "ipv4"
+      ],
+      "x-hint": "an IPv4 address (192.168.1.10)"
+    },
+    "value": "1.2.3",
+    "ok": false
+  },
+  {
+    "kwargs": {
+      "check": "ipv4"
+    },
+    "schema": {
+      "type": "string",
+      "pattern": "^(?:(?:25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])(?:\\.(?:25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])){3})?$",
+      "x-check": [
+        "ipv4"
+      ],
+      "x-hint": "an IPv4 address (192.168.1.10)"
+    },
+    "value": "",
+    "ok": true
+  },
+  {
+    "kwargs": {
+      "check": "hostname"
+    },
+    "schema": {
+      "type": "string",
+      "pattern": "^(?:(?!.{254})(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*|(?:25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])(?:\\.(?:25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])){3}))?$",
+      "x-check": [
+        "hostname"
+      ],
+      "x-hint": "a host name or IPv4 address"
+    },
+    "value": "router-1.local",
+    "ok": true
+  },
+  {
+    "kwargs": {
+      "check": "hostname"
+    },
+    "schema": {
+      "type": "string",
+      "pattern": "^(?:(?!.{254})(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*|(?:25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])(?:\\.(?:25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])){3}))?$",
+      "x-check": [
+        "hostname"
+      ],
+      "x-hint": "a host name or IPv4 address"
+    },
+    "value": "192.168.1.10",
+    "ok": true
+  },
+  {
+    "kwargs": {
+      "check": "hostname"
+    },
+    "schema": {
+      "type": "string",
+      "pattern": "^(?:(?!.{254})(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*|(?:25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])(?:\\.(?:25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])){3}))?$",
+      "x-check": [
+        "hostname"
+      ],
+      "x-hint": "a host name or IPv4 address"
+    },
+    "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "ok": false
+  },
+  {
+    "kwargs": {
+      "check": "hostname"
+    },
+    "schema": {
+      "type": "string",
+      "pattern": "^(?:(?!.{254})(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*|(?:25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])(?:\\.(?:25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])){3}))?$",
+      "x-check": [
+        "hostname"
+      ],
+      "x-hint": "a host name or IPv4 address"
+    },
+    "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "ok": true
+  },
+  {
+    "kwargs": {
+      "check": "hostname"
+    },
+    "schema": {
+      "type": "string",
+      "pattern": "^(?:(?!.{254})(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*|(?:25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])(?:\\.(?:25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])){3}))?$",
+      "x-check": [
+        "hostname"
+      ],
+      "x-hint": "a host name or IPv4 address"
+    },
+    "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "ok": false
+  },
+  {
+    "kwargs": {
+      "check": "hostname"
+    },
+    "schema": {
+      "type": "string",
+      "pattern": "^(?:(?!.{254})(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*|(?:25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])(?:\\.(?:25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])){3}))?$",
+      "x-check": [
+        "hostname"
+      ],
+      "x-hint": "a host name or IPv4 address"
+    },
+    "value": "",
+    "ok": true
+  },
+  {
+    "kwargs": {
+      "check": "hostname"
+    },
+    "schema": {
+      "type": "string",
+      "pattern": "^(?:(?!.{254})(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*|(?:25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])(?:\\.(?:25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])){3}))?$",
+      "x-check": [
+        "hostname"
+      ],
+      "x-hint": "a host name or IPv4 address"
+    },
+    "value": "${HOST}",
+    "ok": true,
+    "placeholder": true
+  },
+  {
+    "kwargs": {
+      "check": "required"
+    },
+    "schema": {
+      "type": "string",
+      "pattern": "^(?:[\\d\\D]+)$",
+      "x-check": [
+        "required"
+      ],
+      "x-hint": "required"
+    },
+    "value": "a",
+    "ok": true
+  },
+  {
+    "kwargs": {
+      "check": "required"
+    },
+    "schema": {
+      "type": "string",
+      "pattern": "^(?:[\\d\\D]+)$",
+      "x-check": [
+        "required"
+      ],
+      "x-hint": "required"
+    },
+    "value": "",
+    "ok": false
+  },
+  {
+    "kwargs": {
+      "check": "required"
+    },
+    "schema": {
+      "type": "string",
+      "pattern": "^(?:[\\d\\D]+)$",
+      "x-check": [
+        "required"
+      ],
+      "x-hint": "required"
+    },
+    "value": "a\nb",
+    "ok": true
+  },
+  {
+    "kwargs": {
+      "check": [
+        "lowercase",
+        "required"
+      ]
+    },
+    "schema": {
+      "type": "string",
+      "allOf": [
+        {
+          "pattern": "^(?:[a-z]+)?$"
+        },
+        {
+          "pattern": "^(?:[\\d\\D]+)$"
+        }
+      ],
+      "x-check": [
+        "lowercase",
+        "required"
+      ],
+      "x-hint": "lowercase letters only; required"
+    },
+    "value": "",
+    "ok": false
+  },
+  {
+    "kwargs": {
+      "check": [
+        "lowercase",
+        "required"
+      ]
+    },
+    "schema": {
+      "type": "string",
+      "allOf": [
+        {
+          "pattern": "^(?:[a-z]+)?$"
+        },
+        {
+          "pattern": "^(?:[\\d\\D]+)$"
+        }
+      ],
+      "x-check": [
+        "lowercase",
+        "required"
+      ],
+      "x-hint": "lowercase letters only; required"
+    },
+    "value": "abc",
+    "ok": true
+  },
+  {
+    "kwargs": {
+      "regex": "[A-Z]{2}-\\d{3}"
+    },
+    "schema": {
+      "type": "string",
+      "pattern": "^(?:[A-Z]{2}-\\d{3})?$",
+      "x-regex": "[A-Z]{2}-\\d{3}"
+    },
+    "value": "AB-123",
+    "ok": true
+  },
+  {
+    "kwargs": {
+      "regex": "[A-Z]{2}-\\d{3}"
+    },
+    "schema": {
+      "type": "string",
+      "pattern": "^(?:[A-Z]{2}-\\d{3})?$",
+      "x-regex": "[A-Z]{2}-\\d{3}"
+    },
+    "value": "AB-123x",
+    "ok": false
+  },
+  {
+    "kwargs": {
+      "regex": "[A-Z]{2}-\\d{3}"
+    },
+    "schema": {
+      "type": "string",
+      "pattern": "^(?:[A-Z]{2}-\\d{3})?$",
+      "x-regex": "[A-Z]{2}-\\d{3}"
+    },
+    "value": "xAB-123",
+    "ok": false
+  },
+  {
+    "kwargs": {
+      "regex": "[A-Z]{2}-\\d{3}"
+    },
+    "schema": {
+      "type": "string",
+      "pattern": "^(?:[A-Z]{2}-\\d{3})?$",
+      "x-regex": "[A-Z]{2}-\\d{3}"
+    },
+    "value": "",
+    "ok": true
+  },
+  {
+    "kwargs": {
+      "regex": "[A-Z]{2}-\\d{3}",
+      "hint": "Two capitals, a dash, three digits (AB-123)"
+    },
+    "schema": {
+      "type": "string",
+      "pattern": "^(?:[A-Z]{2}-\\d{3})?$",
+      "x-regex": "[A-Z]{2}-\\d{3}",
+      "x-hint": "Two capitals, a dash, three digits (AB-123)"
+    },
+    "value": "AB-123",
+    "ok": true
+  },
+  {
+    "kwargs": {
+      "regex": "[A-Z]{2}-\\d{3}",
+      "hint": "Two capitals, a dash, three digits (AB-123)"
+    },
+    "schema": {
+      "type": "string",
+      "pattern": "^(?:[A-Z]{2}-\\d{3})?$",
+      "x-regex": "[A-Z]{2}-\\d{3}",
+      "x-hint": "Two capitals, a dash, three digits (AB-123)"
+    },
+    "value": "ab-123",
+    "ok": false
+  },
+  {
+    "kwargs": {
+      "regex": "a.b"
+    },
+    "schema": {
+      "type": "string",
+      "pattern": "^(?:a.b)?$",
+      "x-regex": "a.b"
+    },
+    "value": "a\rb",
+    "ok": true
+  },
+  {
+    "kwargs": {
+      "regex": "a.b"
+    },
+    "schema": {
+      "type": "string",
+      "pattern": "^(?:a.b)?$",
+      "x-regex": "a.b"
+    },
+    "value": "a\nb",
+    "ok": true
+  },
+  {
+    "kwargs": {
+      "regex": "a.b"
+    },
+    "schema": {
+      "type": "string",
+      "pattern": "^(?:a.b)?$",
+      "x-regex": "a.b"
+    },
+    "value": "",
+    "ok": true
+  },
+  {
+    "kwargs": {
+      "regex": "a.b"
+    },
+    "schema": {
+      "type": "string",
+      "pattern": "^(?:a.b)?$",
+      "x-regex": "a.b"
+    },
+    "value": "acb",
+    "ok": true
+  },
+  {
+    "kwargs": {
+      "regex": "a.b"
+    },
+    "schema": {
+      "type": "string",
+      "pattern": "^(?:a.b)?$",
+      "x-regex": "a.b"
+    },
+    "value": "ab",
+    "ok": false
+  },
+  {
+    "kwargs": {
+      "hint": "Any text at all"
+    },
+    "schema": {
+      "type": "string",
+      "x-hint": "Any text at all"
+    },
+    "value": "anything",
+    "ok": true
+  }
+]

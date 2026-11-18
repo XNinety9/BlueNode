@@ -16,13 +16,13 @@ import uuid
 from collections import deque
 from typing import Any, Literal
 
-from pydantic import Field, model_validator
+from pydantic import model_validator
 from starlette.websockets import WebSocket as StarletteWebSocket
 from starlette.websockets import WebSocketDisconnect
 from websockets.asyncio.client import ClientConnection, connect
 
 from ..jsonutil import dumps
-from ..node import Msg, Node, SendFn
+from ..node import Field, Msg, Node, SendFn
 
 RECONNECT_DELAY = 3.0
 BACKLOG = 100
@@ -88,7 +88,7 @@ class WebSocketNode(Node):
 
     ### Configuration
     - **Mode** — `client` (default) or `server`.
-    - **URL** — in client mode, the `ws://` or `wss://` address of the server, e.g. `ws://192.168.1.20:8080/stream`.
+    - **URL** — required. In client mode, the `ws://` or `wss://` address of the server, e.g. `ws://192.168.1.20:8080/stream`.
       In server mode, the path to serve, e.g. `/ws/data`; clients connect to `ws://<BlueNode>/ws/data`.
       The path `/` and paths under `/api/` are reserved.
     - **Output** — how received frames are decoded: `auto` (default) parses JSON when valid, else text, and
@@ -119,7 +119,8 @@ class WebSocketNode(Node):
         url: str = Field(
             default="ws://localhost:8080",
             title="URL",
-            description="Client: ws:// or wss:// address. Server: a path such as /ws/data.",
+            check="required",
+            hint="Client: ws:// or wss:// address. Server: a path such as /ws/data.",
         )
         output: Literal["auto", "text", "json", "bytes"] = Field(default="auto", title="Output")
 

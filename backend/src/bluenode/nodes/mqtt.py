@@ -10,10 +10,10 @@ from collections.abc import Callable
 from typing import Any, Literal
 
 import aiomqtt
-from pydantic import Field, field_validator
+from pydantic import field_validator
 
 from ..jsonutil import dumps
-from ..node import Msg, Node, SendFn, Server
+from ..node import Field, Msg, Node, SendFn, Server
 
 log = logging.getLogger("bluenode.mqtt")
 
@@ -166,7 +166,7 @@ class MqttBroker(Server):
 
     ### Configuration
     - **Address** — the broker as `host:port`; the port is optional (1883, or 8883 with TLS usually).
-      Default `localhost:1883`. `${VAR}` reads an environment variable, e.g. `${MQTT_BROKER:-localhost:1883}`.
+      Default `localhost:1883`. Required. `${VAR}` reads an environment variable, e.g. `${MQTT_BROKER:-localhost:1883}`.
     - **Client ID** — the client identifier given to the broker. Empty (default): a random one.
     - **Username** — for brokers that require a login. Empty by default.
     - **Password** — kept out of the flow files, in the project's `secrets.yaml` (not shared through git).
@@ -188,7 +188,13 @@ class MqttBroker(Server):
     provides = "mqtt"
 
     class Config(Node.Config):
-        address: str = Field(default="localhost:1883", title="Address", json_schema_extra={"examples": BROKERS})
+        address: str = Field(
+            default="localhost:1883",
+            title="Address",
+            check="required",
+            hint="host:port, e.g. mosquitto.local:1883 or [::1]:1883",
+            json_schema_extra={"examples": BROKERS},
+        )
         client_id: str = Field(default="", title="Client ID", max_length=200)
         username: str = Field(default="", title="Username", max_length=200)
         password: str = Field(default="", title="Password", max_length=1000, json_schema_extra={"format": "password"})
@@ -279,7 +285,12 @@ class MqttIn(_MqttNode):
     outputs = 1
 
     class Config(Node.Config):
-        topic: str = Field(default="home/+/temperature", title="Topic", min_length=1)
+        topic: str = Field(
+            default="home/+/temperature",
+            title="Topic",
+            min_length=1,
+            hint="Filter: + for one level, # for the rest, e.g. home/+/temperature",
+        )
         qos: Literal[0, 1, 2] = Field(default=0, title="QoS")
         output: Literal["auto", "string", "json", "bytes"] = Field(default="auto", title="Output")
 
@@ -335,7 +346,8 @@ class MqttOut(_MqttNode):
     - `topic` — used when **Topic** is empty.
 
     ### Configuration
-    - **Topic** — the topic to publish to. When it is set, it is used instead of `msg.topic`.
+    - **Topic** — the topic to publish to. When it is set, it is used instead of `msg.topic`. Empty by
+      default; no `+` or `#`, since wildcards only work in subscriptions.
     - **QoS** — quality of service: `0` (default), `1` or `2`.
     - **Retain** — ask the broker to keep the message for future subscribers. Off by default.
 
@@ -358,7 +370,11 @@ class MqttOut(_MqttNode):
     outputs = 0
 
     class Config(Node.Config):
-        topic: str = Field(default="", title="Topic")
+        topic: str = Field(
+            default="",
+            title="Topic",
+            hint="No + or # (wildcards are for subscriptions). Empty: the topic of msg.topic",
+        )
         qos: Literal[0, 1, 2] = Field(default=0, title="QoS")
         retain: bool = Field(default=False, title="Retain")
 

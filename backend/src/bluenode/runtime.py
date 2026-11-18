@@ -14,9 +14,8 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
-from pydantic import ValidationError
-
 from .events import EventBus, sanitize
+from .fields import FieldError, validate_config
 from .node import NODE_FAILURES, Context, Msg, Node, new_msgid
 from .registry import Registry
 
@@ -40,6 +39,14 @@ def _short(value: Any, limit: int = MAX_STATUS) -> str:
     except Exception:  # noqa: BLE001 - a broken __str__, an int too large to print…
         text = f"<{type(value).__name__}>"
     return text if len(text) <= limit else text[: limit - 1] + "…"
+
+
+def _config_summary(errors: list[FieldError]) -> str:
+    """The first config error as "<field>: <message>" (just the message if no field), plus " (+N more)"."""
+    first = errors[0]
+    text = f"{first['field']}: {first['message']}" if first["field"] else first["message"]
+    return f"{text} (+{len(errors) - 1} more)" if len(errors) > 1 else text
+
 
 _ENV_REF = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-([^}]*))?\}")
 
@@ -115,6 +122,8 @@ class DeployResult:
     stopped: int = 0
     rewired: int = 0
     errors: dict[str, str] = field(default_factory=dict)
+    # every config error, per deployed node id (subflow inner nodes are "<instance>~<inner>")
+    field_errors: dict[str, list[FieldError]] = field(default_factory=dict)
 
 
 class Runtime:
@@ -201,7 +210,9 @@ class Runtime:
             self._held_status_nodes = {d.id for d in to_start if d.type == "status"}
             try:
                 for d in to_start:
-                    err = await self._start_node(d)
+                    err, field_errors = await self._start_node(d)
+                    if field_errors:
+                        res.field_errors[d.id] = field_errors
                     if err:
                         res.errors[d.id] = err
                     else:
@@ -231,25 +242,27 @@ class Runtime:
             log.info("deployed rev %s: %s", self.rev, res)
             return res
 
-    async def _start_node(self, d: NodeDef) -> str | None:
+    async def _start_node(self, d: NodeDef) -> tuple[str | None, list[FieldError]]:
+        """Start one node. Returns the error (None if it started) and every config error found."""
         cls = self.registry.get(d.type)
         if cls is None:
             if d.type.startswith("desktop-"):
                 self.set_status(d.id, {"color": "grey", "text": "desktop app only"})
-                return f"{d.type!r} works in the BlueNode desktop app only"
+                return f"{d.type!r} works in the BlueNode desktop app only", []
             self.set_status(d.id, {"color": "red", "text": f"unknown type {d.type}"})
-            return f"unknown node type {d.type!r}"
-        try:
-            cfg = cls.Config.model_validate(expand_env(d.config, d.env))
-        except ValidationError as exc:
-            first = exc.errors()[0]
-            text = f"{'.'.join(map(str, first['loc']))}: {first['msg']}"
+            return f"unknown node type {d.type!r}", []
+        config = expand_env(d.config, d.env)
+        field_errors = validate_config(cls, config)  # also turns a validator's crash into one error
+        if field_errors:
+            text = _config_summary(field_errors)
             self.set_status(d.id, {"color": "red", "text": f"invalid config — {text}"})
-            return text
+            return text, field_errors
+        try:
+            cfg = cls.Config.model_validate(config)
         except NODE_FAILURES as exc:  # a validator of a project node raising something else
             text = f"{type(exc).__name__}: {exc}"
             self.set_status(d.id, {"color": "red", "text": f"invalid config — {text}"})
-            return text
+            return text, [FieldError(field="", message=text)]
         try:
             node = cls(d.id, cfg, self, d.flow_id)
         except NODE_FAILURES as exc:
@@ -257,7 +270,7 @@ class Runtime:
             text = f"{type(exc).__name__}: {exc}"
             log.warning("node %s (%s) could not be created: %s", d.id, d.type, text)
             self.set_status(d.id, {"color": "red", "text": f"failed to start — {text}"})
-            return text
+            return text, []
         node.env = dict(d.env or {})
         node.servers = self._servers_for(d, cls)
         self.nodes[d.id] = node
@@ -274,8 +287,8 @@ class Runtime:
                 await node._stop()
             except NODE_FAILURES:
                 log.exception("cleanup after failed start of %s", d.id)
-            return f"{type(exc).__name__}: {exc}"
-        return None
+            return f"{type(exc).__name__}: {exc}", []
+        return None, []
 
     # ----------------------------------------------------------------- servers
 

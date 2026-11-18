@@ -1,9 +1,19 @@
 import { SvelteSet } from 'svelte/reactivity';
 import { api } from '../api';
-import { defaultConfig, typeOf, setLocalTypes, resolveIcon, type NodeType, type JsonSchemaProp } from '../catalog.svelte';
+import {
+  defaultConfig,
+  typeOf,
+  setLocalTypes,
+  resolveIcon,
+  type FieldError,
+  type NodeType,
+  type JsonSchemaProp,
+} from '../catalog.svelte';
 import { Boxes } from '@lucide/svelte';
 import type { Component } from 'svelte';
 import { dashboard } from './dashboard.svelte';
+import { changedConfigIds, editorConfigErrors, mergeConfigErrors, withoutEntries } from './configerrors';
+import { fieldtexts, fill } from '../editor/fieldtexts';
 import {
   edgeId,
   edgeFromApi,
@@ -20,6 +30,18 @@ import {
 export const SUBFLOW_IN = 'subflow-in';
 export const SUBFLOW_OUT = 'subflow-out';
 export const SUBFLOW_PREFIX = 'subflow:';
+/** a config check starts once the typing has paused this long */
+const CHECK_DELAY_MS = 400;
+
+/** What a deploy reports (PUT /api/flows). */
+export interface DeployReport {
+  rev: number;
+  started: number;
+  stopped: number;
+  errors: Record<string, string>;
+  /** every config error, per deployed node id (see editorConfigErrors) */
+  field_errors: Record<string, FieldError[]>;
+}
 
 export class FlowTab {
   id: string;
@@ -195,7 +217,16 @@ class FlowStore {
   /** subflows open as tabs in the editor */
   openSubflows = $state<string[]>([]);
   activeId = $state('');
-  selectedId = $state<string | null>(null);
+  private selection = $state<string | null>(null);
+  get selectedId(): string | null {
+    return this.selection;
+  }
+  /** Selecting a node checks its config, as an edit does (after the typing pauses). */
+  set selectedId(id: string | null) {
+    if (id === this.selection) return;
+    this.selection = id;
+    this.validateSelected();
+  }
   /** Node ids modified since the last deploy (shown with a dot, like Node-RED). */
   changed = new SvelteSet<string>();
   /** structural edits (wires, nodes added/removed, tabs, subflows) count up; a deploy records the one it sent */
@@ -235,9 +266,25 @@ class FlowStore {
     this.structureDirty = false;
   }
 
+  /** Config errors per editor node id: the last deploy's, merged with the live check of each node (mergeConfigErrors). */
+  private deployErrors = $state<Record<string, FieldError[]>>({});
+  private liveErrors = $state<Record<string, FieldError[]>>({});
+  configErrors = $derived.by(() => {
+    const out: Record<string, FieldError[]> = {};
+    for (const id of new Set([...Object.keys(this.deployErrors), ...Object.keys(this.liveErrors)])) {
+      out[id] = mergeConfigErrors(this.deployErrors[id], this.liveErrors[id], this.findNode(id)?.data.config ?? {});
+    }
+    return out;
+  });
+  private checkTimer: ReturnType<typeof setTimeout> | undefined;
+  private checkAbort: AbortController | undefined;
+
   /** Send every tab to the runtime. Returns the runtime's report. */
-  async deploy(): Promise<{ rev: number; started: number; stopped: number; errors: Record<string, string> }> {
+  async deploy(): Promise<DeployReport> {
     this.deploying = true;
+    // a live check on its way answers for a config this deploy supersedes: it must not hide the deploy's errors
+    clearTimeout(this.checkTimer);
+    this.checkAbort?.abort();
     try {
       const payload = { tabs: this.tabs.map(toApi), subflows: this.subflows.map(subflowToApi) };
       const sentStructure = this.structureRev;
@@ -245,11 +292,11 @@ class FlowStore {
         [...payload.tabs, ...payload.subflows].flatMap((g) => g.nodes.map((n) => [n.id, JSON.stringify(n)] as const)),
       );
       const base = this.baseRev === null ? '' : `?base=${this.baseRev}`;
-      const res = await api.put<{ rev: number; started: number; stopped: number; errors: Record<string, string> }>(
-        `/api/flows${base}`,
-        payload,
-      );
+      const res = await api.put<DeployReport>(`/api/flows${base}`, payload);
       this.baseRev = res.rev;
+      // what the runtime found is for the config it was sent: it replaces every earlier check
+      this.deployErrors = editorConfigErrors(res.field_errors);
+      this.liveErrors = {};
       // edits made while the request was on its way were not deployed: they stay marked
       const now = new Map(
         [...this.tabs, ...this.subflows].flatMap((g) => toApi(g).nodes.map((n) => [n.id, JSON.stringify(n)] as const)),
@@ -542,9 +589,14 @@ class FlowStore {
 
   private restore(s: Snapshot) {
     this.lastEdit = { key: '', at: 0 }; // the next keystroke starts a new undo step
+    const changed = changedConfigIds(this.active.nodes, s.nodes);
     this.active.nodes = s.nodes;
     this.active.edges = s.edges;
     if (this.selectedId && !s.nodes.some((n) => n.id === this.selectedId)) this.selectedId = null;
+    // a live error is for the config it was checked with: a node whose config the history changed loses it
+    // (the selected one is checked again, below); deploy-sourced errors stay until the next deploy
+    if (changed.length) this.liveErrors = withoutEntries(this.liveErrors, changed);
+    if (this.selectedId && changed.includes(this.selectedId)) this.validateSelected();
     this.structureDirty = true;
     this.historyRev++;
   }
@@ -667,6 +719,46 @@ class FlowStore {
 
   markStructureChanged() {
     this.structureDirty = true;
+  }
+
+  /** Check the selected node's config after the typing pauses. A newer edit cancels the check before it. */
+  validateSelected(): void {
+    const id = this.selectedId;
+    clearTimeout(this.checkTimer);
+    this.checkAbort?.abort();
+    if (id === null) return;
+    this.checkTimer = setTimeout(() => void this.checkNode(id), CHECK_DELAY_MS);
+  }
+
+  private async checkNode(id: string): Promise<void> {
+    const node = this.findNode(id);
+    if (!node) return;
+    const sent = JSON.stringify(node.data.config);
+    const ctl = new AbortController();
+    this.checkAbort = ctl;
+    try {
+      const res = await api.post<{ errors: FieldError[] }>(
+        `/api/node-types/${encodeURIComponent(node.data.type)}/validate`,
+        { config: node.data.config },
+        ctl.signal,
+      );
+      // the config changed while the check was on its way: that answer is for something the node no longer has
+      const now = this.findNode(id);
+      if (!now || JSON.stringify(now.data.config) !== sent) return;
+      this.liveErrors = { ...this.liveErrors, [id]: res.errors };
+    } catch {
+      // cancelled by a newer edit, or the check failed: nothing to show for this config
+    } finally {
+      if (this.checkAbort === ctl) this.checkAbort = undefined;
+    }
+  }
+
+  /** How an error names a subflow instance: its flow and name when it has one, else its id. */
+  instanceLabel(id: string): string {
+    const name = this.findNode(id)?.data.config.name;
+    if (!name) return id;
+    const tab = this.tabOf(id);
+    return tab ? fill(fieldtexts['instance.path'], { tab: tab.label, name: String(name) }) : String(name);
   }
 }
 
