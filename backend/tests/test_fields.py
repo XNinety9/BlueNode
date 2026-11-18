@@ -90,6 +90,11 @@ def test_unknown_check_lists_names() -> None:
         r"(a)?(?(1)b|c)",
         r"[[:alpha:]]",
         r"[^[:digit:]]",
+        r"[]a]",
+        r"[^]a]",
+        r"\Ux",
+        r"\N{DIGIT ONE}",
+        r"\z",
     ],
 )
 def test_non_portable_regex_refused(regex: str) -> None:

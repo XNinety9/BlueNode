@@ -52,6 +52,10 @@ TEXTS: dict[str, str] = {
     "portable.end": "\\Z is not portable: use $ instead",
     "portable.space": "\\s is not portable: use [ \\t] or the character class you need",
     "portable.nonspace": "\\S is not portable: use [^ \\t] or the character class you need",
+    "portable.absolute_end": "\\z is not portable: use $ instead",
+    "portable.bigu": "\\U is not portable: write the character out",
+    "portable.named_char": "\\N{…} is not portable: write the character out",
+    "portable.bracket": "a ] first in a class is not portable: write \\] instead",
     "portable.flags": "inline flags such as (?i) are not portable: write the characters out, for example [aA]",
     "portable.lookbehind": "lookbehind (?<=…) and (?<!…) are not portable: restructure the pattern without it",
     "portable.backref": "back-references such as \\1 are not portable: repeat the pattern instead",
@@ -132,6 +136,12 @@ def portability_problem(regex: str) -> str | None:
                 return TEXTS["portable.start"]
             if nxt == "Z":
                 return TEXTS["portable.end"]
+            if nxt == "z":
+                return TEXTS["portable.absolute_end"]
+            if nxt == "U":
+                return TEXTS["portable.bigu"]
+            if nxt == "N":
+                return TEXTS["portable.named_char"]
             if nxt in ("s", "S"):
                 return TEXTS["portable.space"] if nxt == "s" else TEXTS["portable.nonspace"]
             if nxt and nxt in "123456789":
@@ -147,8 +157,8 @@ def portability_problem(regex: str) -> str | None:
             i += 1
             if regex[i : i + 1] == "^":
                 i += 1
-            if regex[i : i + 1] == "]":  # a ] first in a class is a literal
-                i += 1
+            if regex[i : i + 1] == "]":  # a literal in Python, an empty class in JavaScript
+                return TEXTS["portable.bracket"]
             continue
         elif c == "(" and regex.startswith("(?", i):
             problem = _group_problem(regex, i)
