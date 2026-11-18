@@ -17,6 +17,7 @@
     Boxes,
     FileUp,
     Pencil,
+    Trash2,
   } from '@lucide/svelte';
   import { allTypes, typeOf } from '../catalog.svelte';
   import { flows } from '../stores/flows.svelte';
@@ -54,6 +55,7 @@
     ...(flows.active?.kind === 'flow'
       ? ([
           { id: 'renameflow', group: 'Actions', label: 'Rename current flow tab', icon: Pencil, run: inEditor(() => (flows.renamingId = flows.activeId)) },
+          { id: 'deleteflow', group: 'Actions', label: 'Delete current flow tab…', icon: Trash2, run: inEditor(() => (flows.deletingId = flows.activeId)) },
         ] satisfies Cmd[])
       : []),
     {

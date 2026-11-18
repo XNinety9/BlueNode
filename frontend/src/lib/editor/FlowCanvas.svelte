@@ -9,10 +9,11 @@
     type EdgeTypes,
     type Node,
   } from '@xyflow/svelte';
-  import { Plus, ZoomIn, ZoomOut, Maximize, Wand2, Map as MapIcon, Undo2, Redo2, Boxes, X, FileUp } from '@lucide/svelte';
+  import { Plus, ZoomIn, ZoomOut, Maximize, Wand2, Map as MapIcon, Undo2, Redo2, Boxes, X, FileUp, Pencil, Trash2 } from '@lucide/svelte';
   import { live } from '../stores/live.svelte';
   import type { ClipboardData } from '../stores/flows.svelte';
   import BlueNode from './BlueNode.svelte';
+  import DeleteFlowDialog from './DeleteFlowDialog.svelte';
   import CanvasApi, { type FlowApi } from './CanvasApi.svelte';
   import { nodeCornerAt } from './dropposition';
   import PulseEdge from './PulseEdge.svelte';
@@ -83,6 +84,9 @@
     return !!el?.closest?.('input, textarea, select, [contenteditable="true"], .monaco-editor, [role="dialog"]');
   }
 
+  /** The right-click menu of a flow tab (Rename / Delete…), at the mouse. */
+  let tabMenu = $state<{ id: string; x: number; y: number } | null>(null);
+
   /** The tab's name field gets the focus with its text selected: typing replaces the name. */
   function focusSelect(el: HTMLInputElement) {
     el.focus();
@@ -90,6 +94,10 @@
   }
 
   function onkeydown(e: KeyboardEvent) {
+    if (e.key === 'Escape' && tabMenu) {
+      tabMenu = null;
+      return;
+    }
     if (typingIn(e.target) || !(e.ctrlKey || e.metaKey)) return;
     const k = e.key.toLowerCase();
     if (k === 'z' && !e.shiftKey) {
@@ -236,6 +244,22 @@
 <svelte:window {onkeydown} />
 <svelte:document oncopy={(e) => oncopy(e)} oncut={(e) => oncopy(e, true)} {onpaste} />
 
+{#if tabMenu}
+  {@const menu = tabMenu}
+  <div class="menu-catcher" role="presentation" onclick={() => (tabMenu = null)} oncontextmenu={(e) => (e.preventDefault(), (tabMenu = null))}></div>
+  <div class="tab-menu" role="menu" style:left="{menu.x}px" style:top="{menu.y}px">
+    <button role="menuitem" onclick={() => ((flows.activeId = menu.id), (flows.renamingId = menu.id), (tabMenu = null))}>
+      <Pencil size={14} /> Rename
+    </button>
+    <button role="menuitem" class="danger" onclick={() => ((flows.deletingId = menu.id), (tabMenu = null))}>
+      <Trash2 size={14} /> Delete…
+    </button>
+  </div>
+{/if}
+{#if flows.deletingId}
+  <DeleteFlowDialog id={flows.deletingId} onclose={() => (flows.deletingId = null)} />
+{/if}
+
 <div class="canvas-wrap">
   <div class="tabs">
     {#each flows.tabs as tab (tab.id)}
@@ -264,6 +288,10 @@
           title="Double-click to rename"
           onclick={() => ((flows.activeId = tab.id), (peek.edgeId = null))}
           ondblclick={() => ((flows.activeId = tab.id), (flows.renamingId = tab.id))}
+          oncontextmenu={(e) => {
+            e.preventDefault();
+            tabMenu = { id: tab.id, x: e.clientX, y: e.clientY };
+          }}
         >
           {tab.label}
           <span class="n">{tab.nodes.length}</span>
@@ -437,6 +465,40 @@
   .tab:hover {
     color: var(--text);
     background: var(--surface-hover);
+  }
+  .menu-catcher {
+    position: fixed;
+    inset: 0;
+    z-index: 40;
+  }
+  .tab-menu {
+    position: fixed;
+    z-index: 41;
+    min-width: 150px;
+    padding: 4px;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    background: var(--surface);
+    box-shadow: var(--shadow-lg);
+  }
+  .tab-menu button {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    width: 100%;
+    padding: 6px 10px;
+    border: 0;
+    border-radius: 6px;
+    background: none;
+    color: var(--text);
+    font-size: var(--text-sm);
+    text-align: left;
+  }
+  .tab-menu button:hover {
+    background: var(--surface-hover);
+  }
+  .tab-menu button.danger {
+    color: var(--danger);
   }
   .tab.rename {
     width: 16ch;
