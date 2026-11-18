@@ -109,8 +109,11 @@ def _fits(s: str, p: dict[str, Any], patterns: list[str]) -> bool:
 def string_strategy(p: dict[str, Any]) -> st.SearchStrategy[str]:
     """Strings that respect the field's length bounds and patterns, most of the time.
 
-    Patterns come from the schema: the first one generates the value (`from_regex`, ASCII), the
-    others filter it. After 50 misses the default strings are used; a config they break is refused.
+    Patterns come from the schema: each one in turn generates a value (`from_regex`, ASCII) that
+    must fit all of them. Taking turns matters: a broad rule such as `required` (any non-empty
+    string) almost never draws a value fitting a narrow one such as `#rrggbb`, while the narrow one
+    draws values the broad one accepts. After 50 misses the default strings are used; a config
+    they break is refused.
     """
     lo = p.get("minLength", 0)
     default = st.text(min_size=lo, max_size=max(lo, min(p.get("maxLength", 30), 30))) | st.sampled_from(STRING_SAMPLES)
@@ -118,12 +121,12 @@ def string_strategy(p: dict[str, Any]) -> st.SearchStrategy[str]:
     if not patterns:
         return default.filter(lambda s: _fits(s, p, patterns))
 
-    first = st.from_regex(patterns[0], fullmatch=True, alphabet=ASCII)
+    generators = [st.from_regex(pattern, fullmatch=True, alphabet=ASCII) for pattern in patterns]
 
     @st.composite
     def matching(draw: st.DrawFn) -> str:
-        for _ in range(50):
-            s = draw(first)
+        for i in range(50):
+            s = draw(generators[i % len(generators)])
             if _fits(s, p, patterns):
                 return s
         return draw(default)

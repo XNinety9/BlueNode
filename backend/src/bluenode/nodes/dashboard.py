@@ -6,13 +6,14 @@
 
 from __future__ import annotations
 
+import colorsys
 import math
+import re
 from typing import Any, Literal
 
 import jinja2
-from pydantic import Field
 
-from ..node import Msg, Node, SendFn
+from ..node import Field, Msg, Node, SendFn, StatusColor
 from .common import parse_value
 
 
@@ -236,6 +237,163 @@ class UiText(Node):
         self.ui.set(self._tpl.render(msg))  # a mapping: any key is fine, even `self`
 
 
+# The 17 CSS 2.1 color names a Light accepts, as #rrggbb (the RGB is needed for its status color).
+CSS_COLORS: dict[str, str] = {
+    "black": "#000000",
+    "silver": "#c0c0c0",
+    "gray": "#808080",
+    "white": "#ffffff",
+    "maroon": "#800000",
+    "red": "#ff0000",
+    "purple": "#800080",
+    "fuchsia": "#ff00ff",
+    "green": "#008000",
+    "lime": "#00ff00",
+    "olive": "#808000",
+    "yellow": "#ffff00",
+    "navy": "#000080",
+    "blue": "#0000ff",
+    "teal": "#008080",
+    "aqua": "#00ffff",
+    "orange": "#ffa500",
+}
+_HEX_COLOR = re.compile(r"#[0-9a-f]{3}|#[0-9a-f]{6}")  # on a lower-cased value
+_HEX6 = r"#[0-9a-fA-F]{6}"
+
+
+def _hue_status(color: str) -> StatusColor:
+    """Status color of a CSS color: grey when it has (nearly) no color, else the bucket of its hue."""
+    digits = CSS_COLORS.get(color, color)[1:]
+    if len(digits) == 3:
+        digits = "".join(c * 2 for c in digits)
+    r, g, b = (int(digits[i : i + 2], 16) / 255 for i in (0, 2, 4))
+    hue, saturation, _ = colorsys.rgb_to_hsv(r, g, b)
+    hue *= 360
+    if saturation < 0.2:
+        return "grey"
+    if 20 <= hue < 70:
+        return "yellow"
+    if 70 <= hue < 170:
+        return "green"
+    if 170 <= hue < 260:
+        return "blue"
+    return "red"
+
+
+def _light_state(value: Any, ok: str, ko: str) -> tuple[str | None, StatusColor]:
+    """What a value shows on a Light: its color (None: off) and the status color under the node."""
+    if value is None:
+        return None, "grey"
+    if isinstance(value, bool):
+        return (ok, "green") if value else (ko, "red")
+    if isinstance(value, int | float):
+        if value == 1:
+            return ok, "green"
+        if value == 0:
+            return ko, "red"
+    if isinstance(value, str):
+        text = value.lower()
+        if text in ("ok", "on"):
+            return ok, "green"
+        if text in ("ko", "off"):
+            return ko, "red"
+        if text in CSS_COLORS or _HEX_COLOR.fullmatch(text):
+            return text, _hue_status(text)
+    raise ValueError(
+        f"{value!r} is not a light value: use ok/on/true/1, ko/off/false/0, a CSS color name, "
+        "#rgb or #rrggbb, or null"
+    )
+
+
+def _lookup(msg: Msg, path: str) -> Any:
+    """The value at a dotted path (`result.ok`) of a message, None when a step is missing."""
+    value: Any = msg
+    for key in path.split("."):
+        if not isinstance(value, dict) or key not in value:
+            return None
+        value = value[key]
+    return value
+
+
+class UiLight(Node):
+    """A status light: a colored dot and a label, on a dashboard page.
+
+    Shows the result of a previous action at a glance. The **Property** of each message gives its state:
+    OK is green, KO is red, and a CSS color is shown as is.
+
+    ### Inputs
+    - The property set in **Property** (`payload` by default) holds the state to show:
+
+      | Value | Light |
+      | --- | --- |
+      | `ok`, `on`, `true`, `1` | the **OK color** |
+      | `ko`, `off`, `false`, `0` | the **KO color** |
+      | a CSS color name such as `orange`, or `#rgb` or `#rrggbb` | that color |
+      | `null`, or the property is missing | off: no color |
+
+      Text is case-insensitive. Any other value is an error: the light keeps its previous state.
+
+    ### Configuration
+    - **Dashboard page** — the dashboard page where the light appears. Default `Home`.
+    - **Label** — text shown below the dot. Default `Status`. A non-empty `msg.label` replaces it for that message.
+    - **Property** — the message property that holds the state, e.g. `result.ok` for `msg.result.ok`. Default `payload`.
+    - **OK color** — color of the dot for an OK state. Default `#22c55e`.
+    - **KO color** — color of the dot for a KO state. Default `#ef4444`.
+
+    ### Details
+    - This node has no output.
+    - The status under the node is green for OK, red for KO and grey when off. For a CSS color it is the
+      hue of that color: yellow, green, blue or red, or grey when the color has no hue.
+    - An invalid value shows a red status `invalid value` and raises an error, which the editor reports.
+    """
+
+    type = "ui-light"
+    label = "Light"
+    category = "dashboard"
+    icon = "circle"
+    outputs = 0
+    widget = "light"
+
+    class Config(Node.Config):
+        group: str = page_field()
+        label: str = Field(default="Status", title="Label")
+        property: str = Field(
+            default="payload",
+            title="Property",
+            check="required",
+            regex=r"[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)*",
+            hint="A message property, e.g. payload or result.ok",
+        )
+        ok_color: str = Field(
+            default="#22c55e",
+            title="OK color",
+            check="required",
+            regex=_HEX6,
+            hint="#rrggbb",
+            json_schema_extra={"format": "color"},
+        )
+        ko_color: str = Field(
+            default="#ef4444",
+            title="KO color",
+            check="required",
+            regex=_HEX6,
+            hint="#rrggbb",
+            json_schema_extra={"format": "color"},
+        )
+
+    async def on_message(self, msg: Msg, send: SendFn) -> None:
+        try:
+            color, status = _light_state(_lookup(msg, self.config.property), self.config.ok_color, self.config.ko_color)
+        except ValueError:
+            self.status("red", "invalid value")
+            raise
+        label = msg.get("label")
+        if not isinstance(label, str) or not label:
+            label = self.config.label
+        self.status(status, label)
+        self.ui.set({"color": color, "label": label})
+
+
 class UiGauge(Node):
     """Shows a numeric value on a gauge.
 
@@ -393,4 +551,4 @@ class UiFlow(Node):
         """No input: nothing to pass on (and no output to pass it on)."""
 
 
-NODES = [UiButton, UiSwitch, UiSlider, UiText, UiGauge, UiChart, UiNotification, UiFlow]
+NODES = [UiButton, UiSwitch, UiSlider, UiText, UiLight, UiGauge, UiChart, UiNotification, UiFlow]
