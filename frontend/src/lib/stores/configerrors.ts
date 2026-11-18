@@ -37,6 +37,10 @@ export function mergeConfigErrors(
   return [...kept, ...fresh];
 }
 
+/** Whether every node that failed in a deploy failed on its config (it has field errors). */
+export function onlyConfigFailures(errors: Record<string, string>, fieldErrors: Record<string, FieldError[]>): boolean {
+  return Object.keys(errors).every((id) => id in fieldErrors);
+}
 
 export function editorConfigErrors(deployed: Record<string, FieldError[]>): Record<string, FieldError[]> {
   const out: Record<string, FieldError[]> = {};

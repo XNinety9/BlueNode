@@ -14,6 +14,7 @@
   import { preloadMonaco } from './lib/editor/monaco';
   import { api } from './lib/api';
   import { fieldtexts, fill } from './lib/editor/fieldtexts';
+  import { onlyConfigFailures } from './lib/stores/configerrors';
 
   $effect(() => {
     document.documentElement.dataset.theme = ui.theme;
@@ -34,9 +35,10 @@
       if (errors.length) {
         const [id, err] = errors[0];
         const name = flows.findNode(id)?.data.config.name || id;
-        const head = configNodes
+        // "config errors" only when every failed node failed on its config: another failure is named as such
+        const head = onlyConfigFailures(res.errors, res.field_errors)
           ? fill(fieldtexts['deploy.config_errors'], { n: configNodes })
-          : `Deployed with ${errors.length} error(s)`;
+          : fill(fieldtexts['deploy.errors'], { n: errors.length });
         live.toast(`${head} — ${name}: ${err}`, 'warning');
       } else {
         const n = res.started;

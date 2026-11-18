@@ -44,6 +44,7 @@ export const fieldtexts = {
   'instance.separator': ', ',
   'instance.path': '{tab} ▸ {name}',
   'deploy.config_errors': 'Deployed — {n} node(s) with config errors',
+  'deploy.errors': 'Deployed with {n} error(s)',
 } as const;
 
 export type FieldTextKey = keyof typeof fieldtexts;

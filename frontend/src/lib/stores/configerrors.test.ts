@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { changedConfigIds, editorConfigErrors, mergeConfigErrors, withoutEntries } from './configerrors';
+import { changedConfigIds, editorConfigErrors, mergeConfigErrors, onlyConfigFailures, withoutEntries } from './configerrors';
 
 describe('editorConfigErrors', () => {
   it('a top-level node keeps its id and has no instances', () => {
@@ -120,3 +120,18 @@ describe('mergeConfigErrors', () => {
   });
 });
 
+describe('onlyConfigFailures', () => {
+  const fieldErrors = { a: [{ field: 'url', message: 'bad' }] };
+
+  it('every node that failed failed on its config', () => {
+    expect(onlyConfigFailures({ a: 'config' }, fieldErrors)).toBe(true);
+  });
+
+  it('a node that failed for another reason makes it false, even beside config failures', () => {
+    expect(onlyConfigFailures({ a: 'config', b: 'MQTT broker unreachable' }, fieldErrors)).toBe(false);
+  });
+
+  it('a node that failed for another reason alone makes it false', () => {
+    expect(onlyConfigFailures({ b: 'MQTT broker unreachable' }, fieldErrors)).toBe(false);
+  });
+});
