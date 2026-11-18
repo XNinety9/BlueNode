@@ -14,6 +14,7 @@ import type { Component } from 'svelte';
 import { dashboard } from './dashboard.svelte';
 import { changedConfigIds, editorConfigErrors, mergeConfigErrors, withoutEntries } from './configerrors';
 import { fieldtexts, fill } from '../editor/fieldtexts';
+import { cleanTabLabel } from '../editor/tablabel';
 import {
   edgeId,
   edgeFromApi,
@@ -715,6 +716,19 @@ class FlowStore {
     this.tabs.push(new FlowTab(id, `Flow ${this.tabs.length + 1}`, [], []));
     this.activeId = id;
     this.structureDirty = true;
+  }
+
+  /** The flow tab whose name is being edited in the tab bar (double-click, or Ctrl+K → Rename). */
+  renamingId = $state<string | null>(null);
+
+  /** Rename a flow tab; a blank or unchanged name changes nothing. Saved at the next deploy. */
+  renameTab(id: string, raw: string): boolean {
+    const tab = this.tabs.find((t) => t.id === id);
+    const label = tab ? cleanTabLabel(raw, tab.label) : null;
+    if (!tab || label === null) return false;
+    tab.label = label;
+    this.structureDirty = true;
+    return true;
   }
 
   markStructureChanged() {

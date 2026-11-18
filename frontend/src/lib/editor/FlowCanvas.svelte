@@ -67,6 +67,12 @@
     return !!el?.closest?.('input, textarea, select, [contenteditable="true"], .monaco-editor, [role="dialog"]');
   }
 
+  /** The tab's name field gets the focus with its text selected: typing replaces the name. */
+  function focusSelect(el: HTMLInputElement) {
+    el.focus();
+    el.select();
+  }
+
   function onkeydown(e: KeyboardEvent) {
     if (typingIn(e.target) || !(e.ctrlKey || e.metaKey)) return;
     const k = e.key.toLowerCase();
@@ -213,14 +219,36 @@
 <div class="canvas-wrap">
   <div class="tabs">
     {#each flows.tabs as tab (tab.id)}
-      <button
-        class="tab"
-        class:active={tab.id === flows.activeId}
-        onclick={() => ((flows.activeId = tab.id), (peek.edgeId = null))}
-      >
-        {tab.label}
-        <span class="n">{tab.nodes.length}</span>
-      </button>
+      {#if flows.renamingId === tab.id}
+        <input
+          class="tab rename"
+          class:active={tab.id === flows.activeId}
+          value={tab.label}
+          aria-label="Flow name"
+          maxlength="80"
+          use:focusSelect
+          onkeydown={(e) => {
+            e.stopPropagation(); // no canvas shortcut (Delete, Ctrl+Z…) while typing a name
+            if (e.key === 'Enter') e.currentTarget.blur();
+            if (e.key === 'Escape') flows.renamingId = null;
+          }}
+          onblur={(e) => {
+            if (flows.renamingId === tab.id) flows.renameTab(tab.id, e.currentTarget.value);
+            flows.renamingId = null;
+          }}
+        />
+      {:else}
+        <button
+          class="tab"
+          class:active={tab.id === flows.activeId}
+          title="Double-click to rename"
+          onclick={() => ((flows.activeId = tab.id), (peek.edgeId = null))}
+          ondblclick={() => ((flows.activeId = tab.id), (flows.renamingId = tab.id))}
+        >
+          {tab.label}
+          <span class="n">{tab.nodes.length}</span>
+        </button>
+      {/if}
     {/each}
     <button class="tab add" onclick={() => flows.addTab()} aria-label="Add flow" title="New flow"><Plus size={14} /></button>
     <button class="tab add" onclick={() => (ui.importOpen = true)} aria-label="Import Node-RED flows" title="Import Node-RED flows">
@@ -388,6 +416,16 @@
   .tab:hover {
     color: var(--text);
     background: var(--surface-hover);
+  }
+  .tab.rename {
+    width: 16ch;
+    color: var(--text);
+    background: var(--surface);
+    outline: 2px solid var(--accent);
+    outline-offset: -2px;
+    font: inherit;
+    font-size: var(--text-sm);
+    font-weight: 500;
   }
   .tab.active {
     color: var(--text);
