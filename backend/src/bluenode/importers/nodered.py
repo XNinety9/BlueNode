@@ -28,6 +28,7 @@ from typing import Any
 
 import regex
 
+from ..nodes._seq import unescape
 from ..nodes.mqtt import check_broker
 from ..project import ID_PATTERN
 
@@ -155,6 +156,13 @@ def _units(value: Any, unit: str | None) -> float:
         return float(value) * factor
     except (TypeError, ValueError):
         return 0.0
+
+
+def _flag(value: Any, default: bool) -> bool:
+    """A Node-RED checkbox: `true` (or "true") is on; a missing value takes `default`."""
+    if value is None:
+        return default
+    return value is True or str(value).lower() == "true"
 
 
 def _prop(p: Any) -> str:
@@ -983,25 +991,150 @@ class Converter:
             band = abs(band)
         return "filter", {"mode": "deadband", "band": band}
 
+    # field helpers of the parsers and sequence nodes: each returns a valid value, warns when it had to replace one
+
+    def _text_field(self, m: dict[str, Any], key: str, default: str) -> str:
+        """A text field: missing takes `default`; a number is written as text; anything else is reported."""
+        value = m.get(key)
+        if value is None:
+            return default
+        if isinstance(value, (str, int, float)) and not isinstance(value, bool):
+            return str(value)
+        self.report.add("warning", m, f"invalid {key} {value!r}: {default!r} instead")
+        return default
+
+    def _choice(self, m: dict[str, Any], key: str, options: dict[str, str], default: str) -> str:
+        """A Node-RED choice mapped to BlueNode's value; a missing one takes `default`, an unknown one is reported."""
+        value = m.get(key)
+        if value is None:
+            return default
+        if isinstance(value, str) and value in options:
+            return options[value]
+        self.report.add("warning", m, f"{key} {value!r} is not supported: {default!r} is used instead")
+        return default
+
+    def _amount(self, m: dict[str, Any], key: str, default: float, cast: Any, least: float) -> Any:
+        """A number Node-RED keeps as text (`"5"`, `""`): below `least` it is raised to `least`, with a warning."""
+        value = self._number_field(m, key, float(default))
+        if value < least:
+            self.report.add("warning", m, f"{key} {m.get(key)!r} is below {least:g}: {least:g} instead")
+            value = least
+        return cast(value)
+
     def _json(self, m: dict[str, Any]) -> tuple[str, dict[str, Any]]:
-        prop = _prop(m.get("property"))
-        action = m.get("action") or ""
-        if m.get("pretty") in (True, "true"):
-            self.report.add("warning", m, "pretty output is not supported: the JSON text is compact")
-        body = [f"value = _get(msg, {prop!r})"]
-        if action == "obj":
-            body += ["if isinstance(value, (str, bytes)):", f"    _set(msg, {prop!r}, json.loads(value))"]
-        elif action == "str":
-            body += ["if not isinstance(value, str):", f"    _set(msg, {prop!r}, json.dumps(value))"]
+        if m.get("schema") not in (None, ""):
+            self.report.add("warning", m, "schema is not supported: the JSON is not checked against it")
+        action = self._choice(m, "action", {"": "auto", "obj": "to object", "str": "to text"}, "auto")
+        return "json", {
+            "property": _prop(m.get("property")),
+            "action": action,
+            "pretty": _flag(m.get("pretty"), False),
+        }
+
+    def _yaml(self, m: dict[str, Any]) -> tuple[str, dict[str, Any]]:
+        return "yaml", {"property": _prop(m.get("property")), "action": "auto"}
+
+    def _xml(self, m: dict[str, Any]) -> tuple[str, dict[str, Any]]:
+        return "xml", {
+            "property": _prop(m.get("property")),
+            "action": "auto",
+            "attr_key": self._text_field(m, "attr", "$") or "$",
+            "text_key": self._text_field(m, "chr", "_") or "_",
+        }
+
+    def _csv_separator(self, m: dict[str, Any]) -> str:
+        sep = self._text_field(m, "sep", ",")
+        if sep == "\t":  # a real tab, as Node-RED stores the choice: BlueNode reads the escape \t
+            return "\\t"
+        if len(unescape(sep)) == 1:
+            return sep
+        self.report.add("warning", m, f"separator {sep!r} is not one character: ',' instead")
+        return ","
+
+    def _csv(self, m: dict[str, Any]) -> tuple[str, dict[str, Any]]:
+        if m.get("quo") not in (None, '"'):
+            self.report.add("warning", m, f"quote character {m.get('quo')!r} is not supported: '\"' is used")
+        if m.get("ret") not in (None, "\n", "\\n"):  # Node-RED exports the escape, backslash + n
+            self.report.add("warning", m, f"line ending {m.get('ret')!r} is not supported: a line feed is used")
+        if _flag(m.get("include_null_values"), False):
+            self.report.add("warning", m, "include null values is not supported: the option is ignored")
+        if _flag(m.get("strict"), False):
+            self.report.add("warning", m, "strict is not supported: the option is ignored")
+        return "csv", {
+            "columns": self._text_field(m, "temp", ""),
+            "separator": self._csv_separator(m),
+            "header_in": _flag(m.get("hdrin"), False),
+            "skip": self._amount(m, "skip", 0, int, 0),
+            "parse_numbers": _flag(m.get("strings"), True),
+            "keep_empty": _flag(m.get("include_empty_strings"), False),
+            "output": self._choice(m, "multi", {"one": "one message per row", "mult": "a single array"}, "one message per row"),
+            "header_out": self._choice(m, "hdrout", {"none": "never", "all": "always", "once": "first message only"}, "never"),
+        }
+
+    def _html(self, m: dict[str, Any]) -> tuple[str, dict[str, Any]]:
+        if m.get("outproperty") not in (None, "payload"):
+            self.report.add("warning", m, f"outproperty {m.get('outproperty')!r} is not supported: the result is written to msg.payload")
+        return "html", {
+            "property": _prop(m.get("property")),
+            "selector": self._text_field(m, "tag", ""),
+            "output": self._choice(m, "ret", {"html": "html", "text": "text", "attr": "attributes"}, "html"),
+            "send": self._choice(m, "as", {"single": "a single array", "multi": "one message per element"}, "a single array"),
+        }
+
+    def _split(self, m: dict[str, Any]) -> tuple[str, dict[str, Any]]:
+        kind = m.get("spltType")
+        if _flag(m.get("stream"), False):
+            self.report.add("warning", m, "stream is not supported: the whole message is split at once")
+        out: dict[str, Any] = {}
+        if kind == "len":
+            out["text_by"] = "length"
+            out["text_length"] = self._amount(m, "splt", 1, int, 1)
         else:
-            body += [
-                "if isinstance(value, (str, bytes)):",
-                f"    _set(msg, {prop!r}, json.loads(value))",
-                "else:",
-                f"    _set(msg, {prop!r}, json.dumps(value))",
-            ]
-        body.append("return msg")
-        return self._python(m, "a JSON node, converted to Python", body, {"json"}, 1)
+            out["text_by"] = "separator"
+            if kind == "bin":
+                self.report.add("warning", m, "spltType 'bin' (binary) is not supported: split at each line feed instead")
+                out["separator"] = "\\n"
+            elif kind not in (None, "str"):
+                self.report.add("warning", m, f"spltType {kind!r} is not supported: split by the separator instead")
+                out["separator"] = "\\n"
+            else:
+                splt = self._text_field(m, "splt", "\\n")
+                if not splt:
+                    self.report.add("warning", m, "splt is empty: a split needs a separator: a line feed instead")
+                    splt = "\\n"
+                out["separator"] = splt
+        out["array_length"] = self._amount(m, "arraySplt", 1, int, 1)
+        out["key_to"] = self._text_field(m, "addname", "")
+        return "split", out
+
+    def _join(self, m: dict[str, Any]) -> tuple[str, dict[str, Any]]:
+        if m.get("key") not in (None, "topic"):
+            self.report.add("warning", m, f"key {m.get('key')!r} is not supported: messages are joined by their msg.parts")
+        if _flag(m.get("accumulate"), False):
+            self.report.add("warning", m, "accumulate is not supported: the joined message is sent once complete")
+        if m.get("mode") == "reduce":
+            self.report.add("warning", m, "mode 'reduce' is not supported: the messages are joined as an array")
+        mode = self._choice(m, "mode", {"auto": "automatic", "custom": "manual", "reduce": "manual"}, "automatic")
+        if mode == "automatic":
+            return "join", {"mode": "automatic"}
+        if m.get("build") == "buffer":
+            self.report.add("warning", m, "build 'buffer' is not supported: an array is created instead")
+        build = self._choice(
+            m,
+            "build",
+            {"array": "an array", "string": "a text", "object": "an object", "merged": "a merged object", "buffer": "an array"},
+            "an array",
+        )
+        out: dict[str, Any] = {
+            "mode": "manual",
+            "property": "" if m.get("propertyType") == "full" else _prop(m.get("property")),
+            "build": build,
+        }
+        if build == "a text":
+            out["joiner"] = self._text_field(m, "joiner", "\\n")
+        out["count"] = self._amount(m, "count", 0, int, 0)
+        out["timeout"] = self._amount(m, "timeout", 0.0, float, 0.0)
+        return "join", out
 
     # network
 
@@ -1263,6 +1396,7 @@ HANDLERS = {
     "inject": "_inject", "debug": "_debug", "comment": "_comment", "catch": "_catch", "status": "_status",
     "function": "_function", "template": "_template", "switch": "_switch", "change": "_change",
     "range": "_range", "delay": "_delay", "trigger": "_trigger", "rbe": "_rbe", "filter": "_rbe", "json": "_json",
+    "yaml": "_yaml", "xml": "_xml", "csv": "_csv", "html": "_html", "split": "_split", "join": "_join",
     "mqtt in": "_mqtt_in", "mqtt out": "_mqtt_out", "http in": "_http_in", "http response": "_http_response",
     "http request": "_http_request", "websocket in": "_websocket", "websocket out": "_websocket",
     "ui_gauge": "_ui_gauge", "ui_chart": "_ui_chart", "ui_switch": "_ui_switch", "ui_slider": "_ui_slider",
