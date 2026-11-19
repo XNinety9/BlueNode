@@ -48,6 +48,10 @@ import {
   Music,
   Workflow,
   Braces,
+  LogIn,
+  LogOut,
+  PhoneOutgoing,
+  CircleCheck,
   FileCode,
   Table,
   CodeXml,
@@ -93,7 +97,7 @@ export interface JsonSchemaProp {
   'x-regex'?: string;
   /** the author's `hint=`, or the shortcut phrases when there is none */
   'x-hint'?: string;
-  format?: 'code' | 'password' | 'textarea' | 'color' | 'dashboard-page' | 'flow-tab' | 'server-ref' | 'node-list';
+  format?: 'code' | 'password' | 'textarea' | 'color' | 'dashboard-page' | 'flow-tab' | 'server-ref' | 'node-list' | 'link-channel';
   /** Show the field only when other fields have these values (a list = any of them). */
   'x-show-if'?: Record<string, unknown>;
   items?: { type?: string };
@@ -183,6 +187,10 @@ const icons: Record<string, Component> = {
   music: Music,
   workflow: Workflow,
   braces: Braces,
+  'log-in': LogIn,
+  'log-out': LogOut,
+  'phone-outgoing': PhoneOutgoing,
+  'circle-check': CircleCheck,
   'file-code': FileCode,
   table: Table,
   'code-xml': CodeXml,

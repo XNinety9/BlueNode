@@ -4,6 +4,7 @@
   import { typeOf, outputCount } from '../catalog.svelte';
   import { flows } from '../stores/flows.svelte';
   import { live } from '../stores/live.svelte';
+  import { links } from './linkstate.svelte';
   import { serviceIn, SERVICE_OUT, type BNNode } from '../types';
 
   let { id, data, selected }: NodeProps<BNNode> = $props();
@@ -33,6 +34,9 @@
   });
   const portNo = $derived(data.type === 'subflow-out' ? Number(data.config.port) || 1 : null);
   const changed = $derived(flows.changed.has(id));
+  // a link out or link call: the other tabs its channel reaches, or no link in at all
+  const remote = $derived(links.map.remote[id] ?? []);
+  const orphan = $derived(links.map.orphans.has(id));
 
   // flash when a message leaves this node
   let flash = $state(false);
@@ -88,6 +92,17 @@
         <div class="kind">↪ {refTarget ? `${typeOf(refTarget.data.type).label} shortcut` : 'shortcut'}</div>
       {:else if data.config.name}<div class="kind">{t.label}</div>{/if}
       {#if portNo !== null}<div class="kind">port {portNo}</div>{/if}
+      {#if remote.length}
+        <button
+          class="kind link nodrag"
+          title="Go to {remote.map((r) => r.label).join(', ')}"
+          onclick={(e) => (e.stopPropagation(), (flows.activeId = remote[0].id))}
+        >
+          → {remote.length === 1 ? remote[0].label : `${remote.length} tabs`}
+        </button>
+      {:else if orphan}
+        <div class="kind warn">no link in</div>
+      {/if}
     </div>
     {#if t.widget}
       <span class="widget" title="Has a dashboard widget"><LayoutDashboard size={12} /></span>
@@ -218,6 +233,22 @@
   .kind {
     font-size: 11px;
     color: var(--text-3);
+  }
+  .kind.link {
+    display: block;
+    padding: 0;
+    border: 0;
+    background: none;
+    font: inherit;
+    font-size: 11px;
+    text-align: left;
+    cursor: pointer;
+  }
+  .kind.link:hover {
+    color: var(--accent);
+  }
+  .kind.warn {
+    color: var(--warn);
   }
   .widget {
     margin-left: auto;
