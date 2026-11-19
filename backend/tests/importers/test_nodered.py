@@ -589,6 +589,15 @@ def test_parser_and_sequence_unsupported_options_are_reported(node, word):
     assert any(word in w for w in warnings(convert_nodes(node)))
 
 
+def test_csv_node_as_node_red_exports_it_converts_without_warnings():
+    """Node-RED keeps the separator and line ending escaped (backslash + letter) in its export."""
+    n = N("csv", sep="\\t", quo='"', ret="\\n", temp="", skip="0", strings=True, hdrin="", hdrout="none", multi="one")
+    result = convert_nodes(n)
+    assert warnings(result) == []
+    assert result["tabs"][0]["nodes"][0]["config"]["separator"] == "\\t"
+    assert any("line ending" in w for w in warnings(convert_nodes(N("csv", ret="\\r\\n"))))
+
+
 PARSER_JUNK = [
     pytest.param(N("json", property=None, action=7, pretty=None, schema=5), "json", id="json"),
     pytest.param(N("yaml", property=["x"]), "yaml", id="yaml"),

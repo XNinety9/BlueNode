@@ -1054,7 +1054,7 @@ class Converter:
     def _csv(self, m: dict[str, Any]) -> tuple[str, dict[str, Any]]:
         if m.get("quo") not in (None, '"'):
             self.report.add("warning", m, f"quote character {m.get('quo')!r} is not supported: '\"' is used")
-        if m.get("ret") not in (None, "\n"):
+        if m.get("ret") not in (None, "\n", "\\n"):  # Node-RED exports the escape, backslash + n
             self.report.add("warning", m, f"line ending {m.get('ret')!r} is not supported: a line feed is used")
         if _flag(m.get("include_null_values"), False):
             self.report.add("warning", m, "include null values is not supported: the option is ignored")
