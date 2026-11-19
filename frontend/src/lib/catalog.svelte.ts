@@ -47,6 +47,12 @@ import {
   CirclePlay,
   Music,
   Workflow,
+  Braces,
+  FileCode,
+  Table,
+  CodeXml,
+  Split,
+  Merge,
 } from '@lucide/svelte';
 import { api } from './api';
 
@@ -55,6 +61,8 @@ export type Category =
   | 'function'
   | 'logic'
   | 'network'
+  | 'parser'
+  | 'sequence'
   | 'dashboard'
   | 'storage'
   | 'desktop'
@@ -174,6 +182,12 @@ const icons: Record<string, Component> = {
   'circle-play': CirclePlay,
   music: Music,
   workflow: Workflow,
+  braces: Braces,
+  'file-code': FileCode,
+  table: Table,
+  'code-xml': CodeXml,
+  split: Split,
+  merge: Merge,
 };
 
 export const categories: { id: Category; label: string }[] = [
@@ -181,6 +195,8 @@ export const categories: { id: Category; label: string }[] = [
   { id: 'function', label: 'Function' },
   { id: 'logic', label: 'Logic' },
   { id: 'network', label: 'Network' },
+  { id: 'parser', label: 'Parser' },
+  { id: 'sequence', label: 'Sequence' },
   { id: 'dashboard', label: 'Dashboard' },
   { id: 'storage', label: 'Storage' },
   { id: 'desktop', label: 'Desktop' },
