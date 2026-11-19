@@ -71,13 +71,19 @@ class Ping(Node):
         address = infos[0][4][0]
         with socket.socket(socket.AF_INET, socket.SOCK_DGRAM, socket.IPPROTO_ICMP) as sock:
             sock.setblocking(False)
-            started = time.perf_counter()
-            # ICMP echo request (type 8): the kernel fills in the checksum and the identifier
-            request = struct.pack("!BBHHH", 8, 0, 0, 0, seq) + b"bluenode"
-            await loop.sock_sendto(sock, request, (address, 0))
-            async with asyncio.timeout(self.config.timeout):
-                while True:
-                    reply, _ = await loop.sock_recvfrom(sock, 1024)
-                    # an echo reply (type 0) carrying our sequence number
-                    if reply[0] == 0 and struct.unpack("!H", reply[6:8])[0] == seq:
-                        return round((time.perf_counter() - started) * 1000, 2)
+            # Wait for the replies with add_reader: uvloop (the server's event loop) has no
+            # sock_sendto / sock_recvfrom. A single small datagram is sent at once.
+            replies = asyncio.Queue()
+            loop.add_reader(sock.fileno(), lambda: replies.put_nowait(sock.recv(1024)))
+            try:
+                started = time.perf_counter()
+                # ICMP echo request (type 8): the kernel fills in the checksum and the identifier
+                sock.sendto(struct.pack("!BBHHH", 8, 0, 0, 0, seq) + b"bluenode", (address, 0))
+                async with asyncio.timeout(self.config.timeout):
+                    while True:
+                        reply = await replies.get()
+                        # an echo reply (type 0) carrying our sequence number
+                        if reply[0] == 0 and struct.unpack("!H", reply[6:8])[0] == seq:
+                            return round((time.perf_counter() - started) * 1000, 2)
+            finally:
+                loop.remove_reader(sock.fileno())
