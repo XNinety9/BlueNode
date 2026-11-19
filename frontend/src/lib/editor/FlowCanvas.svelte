@@ -19,6 +19,7 @@
   import { wireFor } from './connection';
   import PulseEdge from './PulseEdge.svelte';
   import ServiceEdge from './ServiceEdge.svelte';
+  import LinkLines from './LinkLines.svelte';
   import { flows } from '../stores/flows.svelte';
   import { ui } from '../stores/ui.svelte';
   import { findType } from '../catalog.svelte';
@@ -383,6 +384,7 @@
         }}
       >
         <CanvasApi register={registerFlow} unregister={unregisterFlow} />
+        <LinkLines />
         <Background variant={BackgroundVariant.Dots} gap={22} size={1.6} />
         {#if showMinimap}
           <MiniMap

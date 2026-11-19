@@ -29,6 +29,8 @@ class FakeRuntime:
         self._flow_ctx: dict[str, Context] = {}
         self.services: dict[str, Any] = {}
         self.error_hooks: list[Any] = []
+        self.completions: list[tuple[str, Msg]] = []
+        self.links: list[tuple[str, str, Msg]] = []  # ("deliver", target id, msg) or ("return", "", msg)
 
     async def route(self, node: Node, msg: Msg, output: int) -> None:
         self.sent.append((output, msg))
@@ -38,6 +40,18 @@ class FakeRuntime:
 
     def report_error(self, node: Node, exc: Exception, msg: Msg | None) -> None:
         self.errors.append((node.id, exc, msg))
+
+    def completed(self, node: Node, msg: Msg) -> None:
+        self.completions.append((node.id, msg))
+
+    def link_targets(self, node: Node, channel: str) -> list[Node]:
+        return []  # no other node runs here
+
+    def link_deliver(self, src: Node, target: Node, msg: Msg) -> None:
+        self.links.append(("deliver", target.id, msg))
+
+    def link_return(self, src: Node, msg: Msg) -> None:
+        self.links.append(("return", "", msg))
 
     def flow_context(self, flow_id: str) -> Context:
         return self._flow_ctx.setdefault(flow_id, Context())

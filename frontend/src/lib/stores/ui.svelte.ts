@@ -1,3 +1,5 @@
+import { SIDE_DEFAULT } from '../editor/sidewidth';
+
 export type View = 'editor' | 'dashboard' | 'studio';
 export type Theme = 'light' | 'dark';
 
@@ -13,6 +15,14 @@ function readTheme(): Theme {
 function readQuery(): URLSearchParams {
   const q = location.hash.indexOf('?');
   return new URLSearchParams(q >= 0 ? location.hash.slice(q + 1) : '');
+}
+
+function readSideWidth(): number {
+  try {
+    const w = Number(localStorage.getItem('bn-side-width'));
+    if (w > 0) return w;
+  } catch {}
+  return SIDE_DEFAULT;
 }
 
 function readView(): View {
@@ -40,6 +50,15 @@ class UI {
     this.sideOpen = true;
   }
   sideOpen = $state(true);
+  /** width of the editor's right column as the user dragged it (clamped to the window when shown) */
+  sideWidth = $state(readSideWidth());
+
+  setSideWidth(width: number) {
+    this.sideWidth = width;
+    try {
+      localStorage.setItem('bn-side-width', String(width));
+    } catch {}
+  }
 
   constructor() {
     window.addEventListener('hashchange', () => {

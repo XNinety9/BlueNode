@@ -5,6 +5,7 @@
   import CodeEditor from './CodeEditor.svelte';
   import { dashboard } from '../stores/dashboard.svelte';
   import { flows } from '../stores/flows.svelte';
+  import { links } from './linkstate.svelte';
   import { typeOf, type JsonSchemaProp } from '../catalog.svelte';
   import { checkField, fieldHint } from './fieldcheck';
   import { fieldtexts, fill } from './fieldtexts';
@@ -166,6 +167,11 @@
             {/each}
             {#if v && !flows.tabs.some((t) => t.id === v)}<option value={String(v)}>{String(v)} (missing)</option>{/if}
           </select>
+        {:else if p.format === 'link-channel'}
+          <input id="f-{key}" class="input" value={String(v ?? '')} list="ch-{key}" oninput={(e) => onchange(key, e.currentTarget.value)} />
+          <datalist id="ch-{key}">
+            {#each links.channels as ch (ch)}<option value={ch}></option>{/each}
+          </datalist>
         {:else if p.format === 'dashboard-page'}
           <select id="f-{key}" class="input" value={v} onchange={(e) => onchange(key, e.currentTarget.value)}>
             {#each dashboard.knownPages.includes(String(v)) ? dashboard.knownPages : [...dashboard.knownPages, String(v)] as page}

@@ -143,8 +143,8 @@ def test_fixture_keeps_enabled_tabs_and_reports_the_disabled_one():
     assert [s["label"] for s in r["subflows"]] == ["Smooth"]
     assert any(i["level"] == "info" and "Old stuff" in i["message"] for i in r["report"])
     assert not any("Old stuff" in t["label"] for t in r["tabs"])
-    # 24 converted nodes + the MQTT broker node (first tab) + its shortcut (second tab)
-    assert r["stats"] == {"tabs": 2, "subflows": 1, "nodes": 26, "warnings": 4}
+    # 24 converted nodes + the link out and link in (kept now) + the MQTT broker node (first tab) + its shortcut (second tab)
+    assert r["stats"] == {"tabs": 2, "subflows": 1, "nodes": 28, "warnings": 3}
 
 
 def test_fixture_node_types_per_tab():
@@ -158,6 +158,7 @@ def test_fixture_node_types_per_tab():
         "function",
         "http-request",
         "inject",
+        "link-out",  # "to lights": kept, targets the link in of the Lights tab
         "mqtt-broker",  # the Home broker of the export: first used in this tab
         "mqtt-in",
         "mqtt-out",
@@ -171,6 +172,7 @@ def test_fixture_node_types_per_tab():
         "delay",
         "exec",
         "filter",
+        "link-in",  # "from climate"
         "mqtt-out",
         "server-ref",  # a shortcut to the broker of the Climate tab
         "template",
@@ -190,14 +192,16 @@ def test_fixture_mqtt_nodes_use_the_broker_through_service_wires():
     assert service_wires(lights) == [(ref["id"], "e3e3e3e3e3e3e3e3")]
 
 
-def test_fixture_link_between_tabs_is_dropped_with_a_warning():
+def test_fixture_link_between_tabs_is_kept_as_link_nodes():
     r = convert(fixture())
-    climate = tab_of(r, "Climate")
-    assert not [e for e in climate["edges"] if e["source"] == "c2c2c2c2c2c2c2c2"]  # the wire to the link out
-    cross = [i for i in r["report"] if "another flow tab" in i["message"]]
-    assert [(i["level"], i["node"]) for i in cross] == [("warning", "Weather")]
-    ids = {n["id"] for t in r["tabs"] for n in t["nodes"]}
-    assert "c3c3c3c3c3c3c3c3" not in ids and "d1d1d1d1d1d1d1d1" not in ids  # link nodes disappear
+    climate, lights = tab_of(r, "Climate"), tab_of(r, "Lights")
+    [out] = [n for n in climate["nodes"] if n["type"] == "link-out"]
+    [inn] = [n for n in lights["nodes"] if n["type"] == "link-in"]
+    assert out["id"] == "c3c3c3c3c3c3c3c3" and inn["id"] == "d1d1d1d1d1d1d1d1"
+    assert out["config"]["channel"] == inn["config"]["channel"] == "from climate"
+    assert {"source": "c2c2c2c2c2c2c2c2", "output": 0, "target": "c3c3c3c3c3c3c3c3"} in climate["edges"]  # the wire into the link out
+    assert targets(lights, "d1d1d1d1d1d1d1d1") == ["d2d2d2d2d2d2d2d2"]  # what the link in is wired to
+    assert not any("another flow tab" in w for w in warnings(r))
 
 
 def test_fixture_junction_disappears_and_its_targets_are_wired_directly():
@@ -1626,7 +1630,7 @@ def test_change_regex_replacement_of_a_missing_group_stays_literal():
 # 9. link and junction fan-out: each node expanded once
 
 
-def test_link_fan_out_loop_converts_quickly():
+def test_link_loop_converts_quickly_and_wires_every_target_once():
     import time
 
     nodes = [
@@ -1641,7 +1645,10 @@ def test_link_fan_out_loop_converts_quickly():
     started = time.perf_counter()
     r = convert(nodes)
     assert time.perf_counter() - started < 2
-    assert targets(tab_of(r, "Test"), "src") == ["dbg"]
+    tab = tab_of(r, "Test")
+    assert targets(tab, "src") == ["ina"]
+    assert targets(tab, "ina") == ["outa", "outa-2", "outb"]  # outa reaches two link ins: two Link out nodes
+    assert targets(tab, "inb") == ["dbg"]
 
 
 def test_junction_diamond_of_40_layers_converts_quickly():
@@ -1867,3 +1874,200 @@ def test_switch_with_an_invalid_regex_never_matches_and_is_reported():
     assert call(conv, {"payload": "("})[1] == {"payload": "("}
     r = convert_nodes(N("switch", property="payload", propertyType="msg", rules=[{"t": "regex", "v": "(", "vt": "str"}], checkall="true", wires=[[]]))
     assert any("invalid regular expression" in w for w in warnings(r))
+
+
+# ------------------------------------------------------------------ handlers: link in, link out, link call, complete
+
+
+def by_id(result: dict[str, Any], label: str = "Test") -> dict[str, dict[str, Any]]:
+    return {n["id"]: n for n in tab_of(result, label)["nodes"]}
+
+
+OFF_TAB = {"id": "t3", "type": "tab", "label": "Off", "disabled": True}
+
+
+def test_link_in_and_out_on_one_tab_become_link_nodes():
+    r = convert_nodes(
+        N("inject", "src", payloadType="str", payload="x", wires=[["lo"]]),
+        N("link out", "lo", links=["li"]),
+        N("link in", "li", name="alerts", wires=[["dbg"]]),
+        N("debug", "dbg"),
+    )
+    nodes = by_id(r)
+    assert nodes["li"]["type"] == "link-in" and nodes["li"]["config"]["channel"] == "alerts"
+    assert nodes["lo"]["type"] == "link-out" and nodes["lo"]["config"]["mode"] == "send"
+    assert nodes["lo"]["config"]["channel"] == "alerts"
+    assert targets(tab_of(r, "Test"), "src") == ["lo"]
+    assert targets(tab_of(r, "Test"), "li") == ["dbg"]
+    assert warnings(r) == []
+    for n in nodes.values():
+        valid(n)
+
+
+def test_link_between_tabs_is_kept_with_the_same_channel():
+    tab2 = {"id": "t2", "type": "tab", "label": "Other"}
+    r = convert([TAB, tab2, N("link out", "lo", links=["li"]), N("link in", "li", z="t2", name="alerts")])
+    [out] = [n for n in tab_of(r, "Test")["nodes"] if n["type"] == "link-out"]
+    [inn] = [n for n in tab_of(r, "Other")["nodes"] if n["type"] == "link-in"]
+    assert out["config"]["channel"] == inn["config"]["channel"] == "alerts"
+    assert warnings(r) == []
+
+
+def test_link_channel_names_are_unique_and_generated():
+    r = convert_nodes(
+        N("link in", "a1", name="a"),
+        N("link in", "a2", name="a"),
+        N("link in", "u1", name=""),
+        N("link in", "u2"),
+        N("link out", "lo", links=["a2"]),
+    )
+    nodes = by_id(r)
+    assert [nodes[i]["config"]["channel"] for i in ("a1", "a2", "u1", "u2")] == ["a", "a-2", "link-1", "link-2"]
+    assert nodes["lo"]["config"]["channel"] == "a-2"
+
+
+def test_link_channel_names_keep_exact_names_before_suffixed_duplicates():
+    r = convert_nodes(N("link in", "a1", name="a"), N("link in", "a2", name="a"), N("link in", "a3", name="a-2"))
+    nodes = by_id(r)
+    assert [nodes[i]["config"]["channel"] for i in ("a1", "a2", "a3")] == ["a", "a-3", "a-2"]
+
+
+def test_link_out_to_several_link_ins_becomes_one_link_out_per_target():
+    r = convert_nodes(
+        N("inject", "src", payloadType="str", payload="x", wires=[["lo"]]),
+        N("inject", "src2", payloadType="str", payload="y", wires=[["lo"]]),
+        N("link out", "lo", name="out", links=["i1", "i2", "i3"]),
+        N("link in", "i1", name="a", wires=[["d1"]]),
+        N("link in", "i2", name="b", wires=[["d2"]]),
+        N("link in", "i3", name="c"),
+        N("debug", "d1"),
+        N("debug", "d2"),
+    )
+    tab = tab_of(r, "Test")
+    nodes = by_id(r)
+    assert [nodes[i]["config"]["channel"] for i in ("lo", "lo-2", "lo-3")] == ["a", "b", "c"]
+    assert all(nodes[i]["type"] == "link-out" and nodes[i]["config"]["name"] == "out" for i in ("lo", "lo-2", "lo-3"))
+    assert nodes["lo-2"]["y"] == nodes["lo"]["y"] + 30 and nodes["lo-3"]["y"] == nodes["lo"]["y"] + 60
+    assert nodes["lo-2"]["x"] == nodes["lo"]["x"]
+    # every source that wired to the original link out wires to each new one
+    assert targets(tab, "src") == ["lo", "lo-2", "lo-3"]
+    assert targets(tab, "src2") == ["lo", "lo-2", "lo-3"]
+    assert targets(tab, "lo") == []  # link outs have no outputs
+    assert [(i["level"], i["node"]) for i in r["report"] if "one Link out per target" in i["message"]] == [("info", "out")]
+    assert warnings(r) == []
+    for n in nodes.values():
+        valid(n)
+
+
+def test_link_out_to_several_link_ins_avoids_ids_already_in_use():
+    r = convert_nodes(N("link out", "lo", links=["i1", "i2"]), N("link in", "i1", name="a"), N("link in", "i2", name="b"), N("debug", "lo-2"))
+    tab = tab_of(r, "Test")
+    ids = [n["id"] for n in tab["nodes"]]
+    assert len(ids) == len(set(ids)) == 5  # i1, i2, lo, the extra link out (lo-2), and the debug node renamed (lo-2-2)
+    assert sorted(n["config"]["channel"] for n in tab["nodes"] if n["type"] == "link-out") == ["a", "b"]
+    assert "lo-2" in ids and "lo-2-2" in ids
+
+
+def test_link_out_in_return_mode_is_a_return_link_out():
+    conv = one(N("link out", "lo", mode="return"))
+    assert conv["type"] == "link-out" and conv["config"]["mode"] == "return"
+
+
+def test_link_out_without_any_link_in_has_an_empty_channel_and_a_warning():
+    r = convert_nodes(N("link out", "lo", links=["gone"]))
+    [lo] = tab_of(r, "Test")["nodes"]
+    assert lo["type"] == "link-out" and lo["config"]["channel"] == ""
+    assert any("gone" in w for w in warnings(r))
+
+
+def test_link_out_to_a_link_in_on_a_disabled_tab_has_no_target():
+    r = convert([TAB, OFF_TAB, N("link out", "lo", links=["li"]), N("link in", "li", z="t3", name="alerts")])
+    [lo] = tab_of(r, "Test")["nodes"]
+    assert lo["config"]["channel"] == ""
+    assert any("'li'" in w and "not imported" in w for w in warnings(r))
+
+
+def test_wire_to_a_node_of_a_disabled_tab_is_dropped_with_a_warning():
+    r = convert([TAB, OFF_TAB, N("inject", "src", payloadType="str", payload="x", wires=[["dbg"]]), N("debug", "dbg", z="t3")])
+    assert targets(tab_of(r, "Test"), "src") == []
+    assert any("not imported" in w for w in warnings(r))
+
+
+@pytest.mark.parametrize("timeout, expected", [("5", 5.0), ("0.5", 0.5), (None, 30.0), ("", 30.0)])
+def test_link_call_static_takes_the_channel_of_its_link_in_and_its_timeout(timeout, expected):
+    r = convert_nodes(N("link call", "c1", linkType="static", links=["li"], timeout=timeout), N("link in", "li", name="svc"))
+    conv = by_id(r)["c1"]
+    assert conv["type"] == "link-call"
+    assert conv["config"]["channel"] == "svc" and conv["config"]["timeout"] == expected
+    assert warnings(r) == []
+
+
+@pytest.mark.parametrize("timeout", ["-1", "0", "abc"])
+def test_link_call_timeout_that_is_not_positive_becomes_30_with_a_warning(timeout):
+    r = convert_nodes(N("link call", "c1", links=["li"], timeout=timeout), N("link in", "li", name="svc"))
+    assert by_id(r)["c1"]["config"]["timeout"] == 30
+    assert warnings(r)
+
+
+def test_link_call_dynamic_has_no_channel():
+    r = convert_nodes(N("link call", "c1", linkType="dynamic", links=[], timeout="5"))
+    assert by_id(r)["c1"]["config"] == {"channel": "", "timeout": 5.0}
+    assert warnings(r) == []
+
+
+def test_link_call_without_a_link_in_has_an_empty_channel_and_a_warning():
+    r = convert_nodes(N("link call", "c1", links=["gone"]))
+    assert by_id(r)["c1"]["config"]["channel"] == ""
+    assert any("gone" in w for w in warnings(r))
+
+
+def test_link_call_to_several_link_ins_uses_the_first_with_a_warning():
+    r = convert_nodes(N("link call", "c1", links=["l1", "l2"]), N("link in", "l1", name="a"), N("link in", "l2", name="b"))
+    assert by_id(r)["c1"]["config"]["channel"] == "a"
+    assert any("first" in w for w in warnings(r))
+
+
+def test_complete_converts_its_scope_to_new_ids_and_reports_the_rest():
+    r = convert_nodes(N("complete", "c1", scope=["w1", "w2", "nope"]), N("debug", "w1"), N("debug", "w2"))
+    assert by_id(r)["c1"]["type"] == "complete"
+    assert by_id(r)["c1"]["config"]["nodes"] == ["w1", "w2"]
+    assert any("nope" in w for w in warnings(r))
+
+
+def test_complete_does_not_watch_nodes_of_another_tab():
+    tab2 = {"id": "t2", "type": "tab", "label": "Other"}
+    r = convert([TAB, tab2, N("complete", "c1", scope=["w3"]), N("debug", "w3", z="t2")])
+    assert by_id(r)["c1"]["config"]["nodes"] == []
+    assert any("watches nothing" in w for w in warnings(r))
+
+
+@pytest.mark.parametrize("fields", [{"scope": []}, {}], ids=["empty", "missing"])
+def test_complete_with_no_node_to_watch_warns(fields):
+    r = convert_nodes(N("complete", "c1", **fields))
+    assert by_id(r)["c1"]["config"]["nodes"] == []
+    assert any("watches nothing" in w for w in warnings(r))
+
+
+LINK_JUNK = [
+    pytest.param(N("link in", name=["a"], wires="x"), "link-in", id="link-in"),
+    pytest.param(N("link in", name=None, links=5), "link-in", id="link-in-no-name"),
+    pytest.param(N("link out", links="li", mode=7), "link-out", id="link-out-text-links"),
+    pytest.param(N("link out", links=[None, 3, {"a": 1}], mode="weird"), "link-out", id="link-out-junk-links"),
+    pytest.param(N("link out", links=None, mode=None), "link-out", id="link-out-no-links"),
+    pytest.param(N("link call", links="li", linkType=5, timeout=[1]), "link-call", id="link-call"),
+    pytest.param(N("link call", links=[None], timeout="abc", linkType="dynamic"), "link-call", id="link-call-dynamic-junk"),
+    pytest.param(N("link call", links=["li"], timeout=float("nan")), "link-call", id="link-call-nan"),
+    pytest.param(N("link call", links=["li"], timeout=True), "link-call", id="link-call-bool"),
+    pytest.param(N("link call", links=["li"], timeout="1e999"), "link-call", id="link-call-infinite"),
+    pytest.param(N("complete", scope="x", uncaught="yes"), "complete", id="complete-text-scope"),
+    pytest.param(N("complete", scope=[None, 1, {"a": 1}]), "complete", id="complete-junk-scope"),
+]  # fmt: skip
+
+
+@pytest.mark.parametrize("node, type_", LINK_JUNK)
+def test_link_and_complete_junk_values_convert_to_their_own_type(node, type_):
+    r = convert_nodes(N("link in", "li", name="alerts"), node)
+    assert not any("no BlueNode equivalent" in w or "could not convert" in w for w in warnings(r))
+    assert by_id(r)["n1"]["type"] == type_
+    for n in tab_of(r, "Test")["nodes"]:
+        valid(n)
