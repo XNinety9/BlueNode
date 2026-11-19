@@ -483,19 +483,137 @@ def test_rbe_on_change_and_deadband_with_gap():
     assert one(N("rbe", func="deadband", gap="0.5"))["config"] == {"mode": "deadband", "band": 0.5}
 
 
-def test_json_node_becomes_a_function_that_parses_and_stringifies():
-    node = one(N("json", property="payload", action=""))
-    assert node["type"] == "function"
-    assert call(node, {"payload": '{"a": 1}'})["payload"] == {"a": 1}
-    assert call(node, {"payload": [1, 2]})["payload"] == "[1, 2]"
+@pytest.mark.parametrize(
+    "fields, expected",
+    [
+        ({"action": ""}, {"property": "data.x", "action": "auto", "pretty": False}),
+        ({"action": "obj"}, {"property": "data.x", "action": "to object", "pretty": False}),
+        ({"action": "str", "pretty": True}, {"property": "data.x", "action": "to text", "pretty": True}),
+    ],
+    ids=["auto", "to-object", "to-text-pretty"],
+)
+def test_json_node_converts(fields, expected):
+    node = one(N("json", property="data.x", **fields))
+    assert node["type"] == "json"
+    assert node["config"] == expected
 
 
-def test_json_node_obj_and_str_actions():
-    obj = N("json", property="data.x", action="obj")
-    assert call(one(obj), {"data": {"x": '{"k": true}'}})["data"]["x"] == {"k": True}
-    text = N("json", property="payload", action="str")
-    assert call(one(text), {"payload": {"k": True}})["payload"] == '{"k": true}'
-    assert call(one(text), {"payload": "already"})["payload"] == "already"
+def test_json_node_property_drops_the_msg_prefix():
+    assert one(N("json", property="msg.data.raw", action=""))["config"]["property"] == "data.raw"
+
+
+# ------------------------------------------------------------------ handlers: yaml, xml, csv, html, split, join
+
+
+def test_yaml_node_converts():
+    node = one(N("yaml", property="msg.data.raw"))
+    assert node["type"] == "yaml"
+    assert node["config"] == {"property": "data.raw", "action": "auto"}
+
+
+def test_xml_node_converts_and_keeps_its_attribute_and_text_keys():
+    node = one(N("xml", property="payload", attr="", chr=""))
+    assert node["type"] == "xml"
+    assert node["config"] == {"property": "payload", "action": "auto", "attr_key": "$", "text_key": "_"}
+    node = one(N("xml", property="payload", attr="@", chr="#text"))
+    assert node["config"] == {"property": "payload", "action": "auto", "attr_key": "@", "text_key": "#text"}
+
+
+def test_csv_node_converts():
+    node = one(
+        N(
+            "csv", temp="a,b", sep=";", hdrin=True, hdrout="none", multi="mult", skip="2", strings=True,
+            include_empty_strings=True, quo='"', ret="\n", include_null_values=False, strict=False,
+        )
+    )  # fmt: skip
+    assert node["type"] == "csv"
+    assert node["config"] == {
+        "columns": "a,b", "separator": ";", "header_in": True, "skip": 2, "parse_numbers": True,
+        "keep_empty": True, "output": "a single array", "header_out": "never",
+    }  # fmt: skip
+
+
+def test_csv_node_tab_separator_and_header_out_values():
+    assert one(N("csv", sep="\t"))["config"]["separator"] == "\\t"
+    assert one(N("csv", hdrout="all"))["config"]["header_out"] == "always"
+    assert one(N("csv", hdrout="once"))["config"]["header_out"] == "first message only"
+    assert one(N("csv", multi="one"))["config"]["output"] == "one message per row"
+
+
+def test_html_node_converts():
+    node = one(N("html", property="msg.data.html", tag="h1.title", ret="attr", outproperty="payload", **{"as": "multi"}))
+    assert node["type"] == "html"
+    assert node["config"] == {"property": "data.html", "selector": "h1.title", "output": "attributes", "send": "one message per element"}
+    assert one(N("html", tag="p", ret="text", **{"as": "single"}))["config"] == {
+        "property": "payload", "selector": "p", "output": "text", "send": "a single array",
+    }  # fmt: skip
+
+
+def test_split_node_converts_by_separator_and_by_length():
+    node = one(N("split", splt="\\n", spltType="str", arraySplt=1, addname="topic", stream=False))
+    assert node["type"] == "split"
+    assert node["config"] == {"text_by": "separator", "separator": "\\n", "array_length": 1, "key_to": "topic"}
+    node = one(N("split", splt="5", spltType="len", arraySplt=2, addname=""))
+    assert node["config"] == {"text_by": "length", "text_length": 5, "array_length": 2, "key_to": ""}
+
+
+def test_join_node_converts_automatic_and_manual_modes():
+    assert one(N("join", mode="auto", build="array", propertyType="full", count=0, timeout=0))["config"] == {"mode": "automatic"}
+    node = one(N("join", mode="custom", build="string", propertyType="msg", property="data.parts", joiner="\\n", count="3", timeout="2.5"))
+    assert node["type"] == "join"
+    assert node["config"] == {"mode": "manual", "property": "data.parts", "build": "a text", "joiner": "\\n", "count": 3, "timeout": 2.5}
+    whole = one(N("join", mode="custom", build="object", propertyType="full", property="payload", count="", timeout=""))
+    assert whole["config"] == {"mode": "manual", "property": "", "build": "an object", "count": 0, "timeout": 0}
+    assert one(N("join", mode="custom", build="merged", propertyType="msg", property="payload"))["config"]["build"] == "a merged object"
+
+
+@pytest.mark.parametrize(
+    "node, word",
+    [
+        (N("json", property="payload", action="", schema='{"type": "object"}'), "schema"),
+        (N("csv", quo="'"), "quote"),
+        (N("csv", ret="\r\n"), "line ending"),
+        (N("csv", include_null_values=True), "null"),
+        (N("csv", strict=True), "strict"),
+        (N("html", property="payload", tag="a", outproperty="out"), "outproperty"),
+        (N("split", splt=",", spltType="str", stream=True), "stream"),
+        (N("split", splt="10", spltType="bin"), "bin"),
+        (N("join", mode="custom", build="buffer", propertyType="msg", property="payload"), "buffer"),
+        (N("join", mode="auto", key="payload"), "key"),
+        (N("join", mode="auto", accumulate=True), "accumulate"),
+        (N("join", mode="reduce", propertyType="msg", property="payload"), "reduce"),
+    ],
+    ids=["json-schema", "csv-quo", "csv-ret", "csv-null", "csv-strict", "html-outproperty", "split-stream", "split-bin", "join-buffer", "join-key", "join-accumulate", "join-reduce"],
+)  # fmt: skip
+def test_parser_and_sequence_unsupported_options_are_reported(node, word):
+    assert any(word in w for w in warnings(convert_nodes(node)))
+
+
+PARSER_JUNK = [
+    pytest.param(N("json", property=None, action=7, pretty=None, schema=5), "json", id="json"),
+    pytest.param(N("yaml", property=["x"]), "yaml", id="yaml"),
+    pytest.param(N("xml", property=None, attr=None, chr=5), "xml", id="xml"),
+    pytest.param(
+        N("csv", temp=None, sep=None, hdrin="maybe", skip="abc", strings=None, multi="weird", hdrout=None, quo=None, ret=None, include_null_values=[1], strict={}),
+        "csv", id="csv",
+    ),  # fmt: skip
+    pytest.param(N("csv", sep="ab", skip=-4), "csv", id="csv-multi-char-separator"),
+    pytest.param(N("html", property=None, tag=None, ret=["a"], outproperty=5, **{"as": None}), "html", id="html"),
+    pytest.param(N("split", splt=None, spltType=7, arraySplt="x", addname=5, stream=None), "split", id="split"),
+    pytest.param(N("split", splt="", spltType="len", arraySplt=-3, addname=None), "split", id="split-empty-length"),
+    pytest.param(N("split", splt="", spltType="str"), "split", id="split-empty-separator"),
+    pytest.param(N("join", mode=None, build=["x"], propertyType=None, property=None, joiner=None, count="abc", timeout=[1], key=None), "join", id="join"),
+    pytest.param(N("join", mode="custom", build=None, propertyType="msg", property=None, count=-4, timeout="-2"), "join", id="join-negative"),
+]  # fmt: skip
+
+
+@pytest.mark.parametrize("node, type_", PARSER_JUNK)
+def test_parser_and_sequence_junk_values_convert_to_their_own_type(node, type_):
+    # a conversion that raises would become a placeholder Function node: the type tells the two apart
+    r = convert_nodes(node)
+    [converted] = tab_of(r, "Test")["nodes"]
+    assert converted["type"] == type_
+    valid(converted)
 
 
 # ------------------------------------------------------------------ handlers: mqtt
@@ -1593,11 +1711,6 @@ def test_http_request_headers_are_reported():
 def test_http_response_headers_are_reported():
     r = convert_nodes(N("http response", statusCode="", headers={"X-Key": "1"}))
     assert any("headers" in w for w in warnings(r))
-
-
-def test_json_node_pretty_is_reported():
-    r = convert_nodes(N("json", property="payload", action="", pretty=True))
-    assert any("pretty" in w for w in warnings(r))
 
 
 def test_mqtt_in_base64_is_reported():
