@@ -471,6 +471,12 @@ class Runtime:
                 break
             scope, source = self.scope_parents[scope]
 
+    def completed(self, node: Node, msg: Msg) -> None:
+        """`node` has finished with `msg`: feed the Complete nodes of its flow that watch it."""
+        for c in self._nodes_of_type("complete", node.flow_id):
+            if c is not node and self._watches(c, node.id):
+                c._deliver(copy.deepcopy(msg))
+
     def debug(self, node: Node, value: Any) -> None:
         """Used by Debug nodes."""
         self._log(node, value if isinstance(value, dict) else {"payload": value}, "debug", 0)
