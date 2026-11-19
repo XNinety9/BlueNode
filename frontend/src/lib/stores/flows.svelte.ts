@@ -49,6 +49,8 @@ export class FlowTab {
   id: string;
   kind: 'flow' | 'subflow' = 'flow';
   label = $state('');
+  /** 'ai': made by an AI client through /mcp; '' the user's (Keep as my flow) */
+  owner = $state<'' | 'ai'>('');
   nodes = $state.raw<BNNode[]>([]);
   edges = $state.raw<BNEdge[]>([]);
   // subflows only
@@ -161,6 +163,7 @@ function fromApi(t: ApiTab, kind: 'flow' | 'subflow' = 'flow'): FlowTab {
   }));
   const edges: BNEdge[] = t.edges.map(edgeFromApi);
   const tab = new FlowTab(t.id, t.label, nodes, edges, kind);
+  if (kind === 'flow') tab.owner = t.owner === 'ai' ? 'ai' : '';
   if (kind === 'subflow') {
     const sf = t as ApiSubflow;
     tab.description = sf.description ?? '';
@@ -183,6 +186,7 @@ function toApi(tab: FlowTab): ApiTab {
   return {
     id: tab.id,
     label: tab.label,
+    ...(tab.kind === 'flow' ? { owner: tab.owner } : {}),
     nodes: tab.nodes.map((n) => ({
       id: n.id,
       type: n.data.type,
@@ -750,6 +754,14 @@ class FlowStore {
     tab.label = label;
     this.structureDirty = true;
     return true;
+  }
+
+  /** Take an AI tab back: it becomes the user's, and the AI can no longer change it (at the next Deploy). */
+  keepTab(id: string): void {
+    const tab = this.tabs.find((t) => t.id === id);
+    if (!tab || tab.owner !== 'ai') return;
+    tab.owner = '';
+    this.structureDirty = true;
   }
 
   markStructureChanged() {

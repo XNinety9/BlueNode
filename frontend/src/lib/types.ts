@@ -25,6 +25,8 @@ export interface ApiEdge {
 export interface ApiTab {
   id: string;
   label: string;
+  /** 'ai': a tab an AI client made through /mcp (it may only change those) */
+  owner?: '' | 'ai';
   nodes: ApiNode[];
   edges: ApiEdge[];
 }

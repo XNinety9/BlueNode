@@ -77,6 +77,7 @@ class ApiEdge(BaseModel):
 class ApiTab(BaseModel):
     id: ID
     label: str = Field(max_length=200)
+    owner: Literal["", "ai"] = ""  # "ai": a tab an AI client made through /mcp
     nodes: list[ApiNode] = Field(default_factory=list, max_length=5000)
     edges: list[ApiEdge] = Field(default_factory=list, max_length=20000)
 
@@ -221,7 +222,7 @@ def flows_to_api(flows: list[FlowDef], subflows: list[SubflowDef] | None = None)
     tabs = []
     for f in flows:
         nodes, edges = _graph_api(f.nodes)
-        tabs.append(ApiTab(id=f.id, label=f.label, nodes=nodes, edges=edges))
+        tabs.append(ApiTab(id=f.id, label=f.label, owner=f.owner, nodes=nodes, edges=edges))
     subs = []
     for sf in subflows or []:
         nodes, edges = _graph_api(sf.nodes)
@@ -263,7 +264,7 @@ def _graph_defs(tab: ApiTab, registry: Registry | None) -> list[NodeDef]:
 
 
 def api_to_flows(data: ApiFlows, registry: Registry) -> list[FlowDef]:
-    return [FlowDef(id=tab.id, label=tab.label, nodes=_graph_defs(tab, registry)) for tab in data.tabs]
+    return [FlowDef(id=tab.id, label=tab.label, nodes=_graph_defs(tab, registry), owner=tab.owner) for tab in data.tabs]
 
 
 def api_to_subflows(data: ApiFlows, registry: Registry) -> list[SubflowDef]:
