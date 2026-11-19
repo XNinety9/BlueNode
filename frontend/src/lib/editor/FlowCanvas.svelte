@@ -16,6 +16,7 @@
   import DeleteFlowDialog from './DeleteFlowDialog.svelte';
   import CanvasApi, { type FlowApi } from './CanvasApi.svelte';
   import { nodeCornerAt } from './dropposition';
+  import { wireFor } from './connection';
   import PulseEdge from './PulseEdge.svelte';
   import ServiceEdge from './ServiceEdge.svelte';
   import { flows } from '../stores/flows.svelte';
@@ -355,13 +356,14 @@
         {isValidConnection}
         onbeforeconnect={(connection) => {
           flows.checkpoint();
-          const slot = slotOf(connection.targetHandle);
-          if (connection.sourceHandle !== SERVICE_OUT || !slot) return connection;
-          // one server per service port: a new wire replaces the old one
-          flows.active.edges = flows.active.edges.filter(
-            (e) => !(e.target === connection.target && e.targetHandle === connection.targetHandle),
-          );
-          return { ...connection, id: `${connection.source}=>${connection.target}.${slot}`, type: 'service' };
+          const wire = wireFor(connection);
+          if (wire.type === 'service') {
+            // one server per service port: a new wire replaces the old one
+            flows.active.edges = flows.active.edges.filter(
+              (e) => !(e.target === connection.target && e.targetHandle === connection.targetHandle),
+            );
+          }
+          return wire;
         }}
         onbeforedelete={async () => {
           flows.checkpoint();
