@@ -317,10 +317,24 @@ class FlowStore {
     }
   }
 
-  /** Another editor deployed (seen on the live connection): this one is now out of date. */
+  /**
+   * Another editor (or an AI client) deployed, seen on the live connection. With nothing edited here, the
+   * flows are reloaded at once, staying on the same tab; otherwise this editor is out of date, and says so
+   * instead of throwing the edits away.
+   */
   deployedElsewhere(rev: number) {
     if (this.deploying || this.baseRev === null || rev <= this.baseRev) return;
-    this.outOfDate = true;
+    if (this.dirty) this.outOfDate = true;
+    else void this.reload();
+  }
+
+  /** Load the deployed flows again, keeping the tab shown when it still exists. */
+  async reload() {
+    const active = this.activeId;
+    await this.load();
+    if ([...this.tabs, ...this.subflows].some((t) => t.id === active)) this.activeId = active;
+    this.history.clear();
+    this.historyRev++;
   }
   outOfDate = $state(false);
 
