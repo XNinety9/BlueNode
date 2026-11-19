@@ -13,10 +13,14 @@
   const outs = $derived(outputCount(t, data.config));
   // a shortcut shows its server's current name and kind
   const refTarget = $derived(data.type === 'server-ref' ? flows.findNode(String(data.config.server ?? '')) : undefined);
+  // an unnamed link node shows its channel: that is what tells two of them apart
+  const linkChannel = $derived(
+    ['link-in', 'link-out', 'link-call'].includes(data.type) ? String(data.config.channel ?? '').trim() : '',
+  );
   const name = $derived(
     data.type === 'server-ref'
       ? String(refTarget?.data.config.name || (refTarget ? typeOf(refTarget.data.type).label : 'Server deleted'))
-      : String(data.config.name || t.label),
+      : String(data.config.name || linkChannel || t.label),
   );
   const sub = $derived(flows.subflowOfType(data.type));
   // an instance shows its own status, else the first status of a node inside it (an error…)
@@ -90,7 +94,7 @@
       <div class="name">{name}</div>
       {#if data.type === 'server-ref'}
         <div class="kind">↪ {refTarget ? `${typeOf(refTarget.data.type).label} shortcut` : 'shortcut'}</div>
-      {:else if data.config.name}<div class="kind">{t.label}</div>{/if}
+      {:else if name !== t.label}<div class="kind">{t.label}</div>{/if}
       {#if portNo !== null}<div class="kind">port {portNo}</div>{/if}
       {#if remote.length}
         <button
