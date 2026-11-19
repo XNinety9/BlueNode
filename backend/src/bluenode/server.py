@@ -434,18 +434,14 @@ def create_app(project_dir: Path, ui_dir: Path | None = None, registry: Registry
             "field_errors": res.field_errors,
         }
 
-    async def apply_flows(data: ApiFlows) -> dict[str, Any]:
-        """Deploy the flows as given (the AI workspace's way in; the editor's PUT goes through the same lock)."""
-        async with deploying:
-            return await deploy_locked(data)
-
     # the AI's changes to its own tabs (imported here: the workspace module imports this one)
     from .ai.workspace import AiConflict, AiWorkspace
 
     def current_flows() -> ApiFlows:
         return flows_to_api(runtime.flows, runtime.subflows)
 
-    ai = AiWorkspace(current=current_flows, apply=apply_flows, bus=runtime.bus)
+    # the same lock as the editor's deploy: an AI change reads what is deployed and applies it in one go
+    ai = AiWorkspace(current=current_flows, apply=deploy_locked, bus=runtime.bus, lock=deploying)
     app.state.ai = ai
 
     @app.put("/api/flows")

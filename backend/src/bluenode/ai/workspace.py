@@ -64,12 +64,15 @@ class AiWorkspace:
         current: Callable[[], ApiFlows],
         apply: Callable[[ApiFlows], Awaitable[dict[str, Any]]],
         bus: EventBus,
+        lock: asyncio.Lock | None = None,
     ) -> None:
+        """`apply` deploys with `lock` held by the caller. Pass the server's deploy lock: each change is then
+        read from what is deployed and applied in one go, and no editor deploy can slip in between."""
         self._current = current
         self._apply = apply
         self._bus = bus
         self._history: list[_Change] = []
-        self._lock = asyncio.Lock()  # one AI change at a time: each is built from the one before
+        self._lock = lock or asyncio.Lock()
 
     async def create(self, label: str, nodes: list[dict[str, Any]]) -> ChangeResult:
         async with self._lock:

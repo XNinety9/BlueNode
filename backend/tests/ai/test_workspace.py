@@ -322,3 +322,25 @@ def test_from_api_tab_gives_the_file_shape(tmp_path: Path) -> None:
         assert nodes["tick"]["wires"] == [["show"]] and "uses" not in nodes["tick"]
         assert "wires" not in nodes["show"]
         assert nodes["tick"]["x"] == 0 and nodes["show"]["x"] == 250  # laid out by the workspace
+
+
+async def test_ai_change_and_editor_deploy_at_once_keep_both(tmp_path: Path) -> None:
+    """An editor deploy in flight when the AI changes its tab: the AI's change is built after it, not on stale flows."""
+    import asyncio
+
+    import httpx
+
+    app = create_app(tmp_path, registry=REG)
+    async with app.router.lifespan_context(app):
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+            put = asyncio.ensure_future(client.put("/api/flows", json={"tabs": USER_TABS}))
+            # the editor's deploy holds the deploy lock (the workspace shares it): the AI comes in meanwhile
+            async with asyncio.timeout(2):
+                while not app.state.ai._lock.locked():
+                    await asyncio.sleep(0)
+            change = await app.state.ai.create("Blink", BLINK)
+            res = await put
+            assert res.status_code == 200
+            tabs = {t["id"]: t for t in (await client.get("/api/flows")).json()["tabs"]}
+            assert "home" in tabs and change.tab_id in tabs
