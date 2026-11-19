@@ -14,6 +14,8 @@ import type { Component } from 'svelte';
 import { dashboard } from './dashboard.svelte';
 import { changedConfigIds, editorConfigErrors, mergeConfigErrors, withoutEntries } from './configerrors';
 import { fieldtexts, fill } from '../editor/fieldtexts';
+import { cleanTabLabel } from '../editor/tablabel';
+import { tabDeletion } from '../editor/tabdeletion';
 import {
   edgeId,
   edgeFromApi,
@@ -715,6 +717,39 @@ class FlowStore {
     this.tabs.push(new FlowTab(id, `Flow ${this.tabs.length + 1}`, [], []));
     this.activeId = id;
     this.structureDirty = true;
+  }
+
+  /** The flow tab whose name is being edited in the tab bar (double-click, or Ctrl+K → Rename). */
+  renamingId = $state<string | null>(null);
+
+  /** The flow tab whose deletion waits for confirmation (tab menu, or Ctrl+K → Delete). */
+  deletingId = $state<string | null>(null);
+
+  /** Delete a flow tab and its nodes; the last tab is kept. Saved at the next deploy. */
+  deleteTab(id: string): boolean {
+    const i = this.tabs.findIndex((t) => t.id === id);
+    if (i < 0 || !tabDeletion(this.tabs[i], this.tabs).allowed) return false;
+    const gone = new Set(this.tabs[i].nodes.map((n) => n.id));
+    this.tabs = this.tabs.filter((t) => t.id !== id);
+    if (this.activeId === id) this.activeId = this.tabs[Math.min(i, this.tabs.length - 1)].id;
+    if (this.selectedId && gone.has(this.selectedId)) this.selectedId = null;
+    this.history.delete(id);
+    for (const n of gone) this.changed.delete(n);
+    this.liveErrors = withoutEntries(this.liveErrors, [...gone]);
+    this.deployErrors = withoutEntries(this.deployErrors, [...gone]);
+    this.structureDirty = true;
+    this.historyRev++;
+    return true;
+  }
+
+  /** Rename a flow tab; a blank or unchanged name changes nothing. Saved at the next deploy. */
+  renameTab(id: string, raw: string): boolean {
+    const tab = this.tabs.find((t) => t.id === id);
+    const label = tab ? cleanTabLabel(raw, tab.label) : null;
+    if (!tab || label === null) return false;
+    tab.label = label;
+    this.structureDirty = true;
+    return true;
   }
 
   markStructureChanged() {

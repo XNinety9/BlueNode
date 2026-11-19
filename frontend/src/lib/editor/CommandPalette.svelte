@@ -16,6 +16,8 @@
     Redo2,
     Boxes,
     FileUp,
+    Pencil,
+    Trash2,
   } from '@lucide/svelte';
   import { allTypes, typeOf } from '../catalog.svelte';
   import { flows } from '../stores/flows.svelte';
@@ -50,6 +52,12 @@
     { id: 'fit', group: 'Actions', label: 'Fit view', icon: Maximize, run: inEditor(() => canvas.fitView()) },
     { id: 'layout', group: 'Actions', label: 'Auto-arrange current flow', icon: Wand2, run: inEditor(() => canvas.autoLayout()) },
     { id: 'newflow', group: 'Actions', label: 'New flow tab', icon: Plus, run: inEditor(() => flows.addTab()) },
+    ...(flows.active?.kind === 'flow'
+      ? ([
+          { id: 'renameflow', group: 'Actions', label: 'Rename current flow tab', icon: Pencil, run: inEditor(() => (flows.renamingId = flows.activeId)) },
+          { id: 'deleteflow', group: 'Actions', label: 'Delete current flow tab…', icon: Trash2, run: inEditor(() => (flows.deletingId = flows.activeId)) },
+        ] satisfies Cmd[])
+      : []),
     {
       id: 'import-nodered',
       group: 'Actions',
