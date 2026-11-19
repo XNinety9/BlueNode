@@ -7,8 +7,10 @@ Conversion rules:
   Python code implements the rules — readable, and editable afterwards.
 - Function nodes keep their JavaScript as a comment: they must be ported by hand. Until then they
   drop messages and show a yellow status.
-- Link and junction nodes disappear: what was wired to them is wired directly to where they led
-  (within a tab; links between tabs cannot be represented and are reported).
+- Junction nodes disappear: what was wired to them is wired directly to where they led.
+- Link in, link out and link call become BlueNode's Link nodes: a channel name per link in joins
+  them, across tabs. A link out that reaches several link ins becomes one Link out per link in.
+- Complete becomes the Complete node, watching the same nodes.
 - Node-RED subflows become BlueNode subflows (ports, parameters, instances).
 - Anything else becomes a placeholder Function node (drops messages, yellow status) keeping the
   original settings as a comment, so the flow's shape is preserved.
@@ -49,7 +51,7 @@ def _pos(item: dict[str, Any], dx: float = NODE_W / 2, dy: float = NODE_H / 2) -
     return round(num(item.get("x")) * SCALE_X - dx), round(num(item.get("y")) * SCALE_Y - dy)
 
 MAX_FN_OUTPUTS = 10  # Function node limit
-DISSOLVED = {"link in", "link out", "junction"}
+DISSOLVED = {"junction"}
 CONFIG_TYPES = {
     "mqtt-broker", "ui_group", "ui_tab", "ui_base", "ui_spacer", "tls-config", "http proxy",
     "websocket-listener", "websocket-client", "group", "global-config",
@@ -225,6 +227,11 @@ def _first(value: Any) -> list[Any]:
     return _items(wires[0]) if wires else []
 
 
+def _is_return(m: dict[str, Any]) -> bool:
+    """A Node-RED link out in return mode (it answers a link call); absent or "link" is a link out to link ins."""
+    return m.get("mode") == "return"
+
+
 def _compiles(pattern: str, engine: Any) -> bool:
     """True when the regular-expression engine (`re` or `regex`) accepts the pattern."""
     try:
@@ -325,6 +332,9 @@ class Converter:
         self.broker_options: dict[str, dict[str, Any]] = {}  # Node-RED broker id -> name, client id, TLS…
         self.broker_of: dict[str, str] = {}  # converted MQTT node id -> its Node-RED broker id
         self._by_z: dict[str, list[dict[str, Any]]] | None = None  # built on first use (see members())
+        self._containers: set[str] = set()  # ids of the imported tabs and subflows (see _index_links())
+        self.link_channels: dict[str, str] = {}  # converted link in (Node-RED id) → its channel
+        self._link_plans: dict[str, list[tuple[str, str]]] = {}  # link out (Node-RED id) → [(new id, channel)]
 
     # ---- ids
 
@@ -344,6 +354,7 @@ class Converter:
     # ---- top level
 
     def run(self) -> dict[str, Any]:
+        self._index_links()
         tabs = [i for i in self.items if i["type"] == "tab"]
         subflows = [i for i in self.items if i["type"] == "subflow"]
         out_tabs = []
@@ -417,6 +428,8 @@ class Converter:
             if converted is None:
                 continue
             nodes.append(converted)
+            if m["type"] == "link out" and not _is_return(m):
+                nodes += self._link_copies(m, converted)
             wires = [list(_items(w)) for w in _items(m.get("wires"))]
             for out, extra in (extra_wires or {}).get(str(m["id"]), {}).items():
                 while len(wires) <= out:
@@ -427,16 +440,17 @@ class Converter:
                 self.report.add("warning", m, f"wires from output {dropped[0] + 1} on dropped: BlueNode allows {MAX_FN_OUTPUTS} outputs")
             for out, targets in enumerate(wires[:MAX_FN_OUTPUTS]):
                 seen: set[str] = set()
-                for t in self.resolve(targets, z, m):
+                for t in self.resolve(targets, m):
                     if t not in seen:
                         seen.add(t)
                         edges.append({"source": converted["id"], "output": out, "target": t})
         return nodes, edges
 
-    def resolve(self, targets: list[Any], z: str, src: dict[str, Any]) -> list[str]:
-        """New ids of the nodes `targets` lead to, going through links and junctions.
+    def resolve(self, targets: list[Any], src: dict[str, Any]) -> list[str]:
+        """New ids of the nodes `targets` lead to, going through junctions.
 
-        Iterative, and each node is expanded once per call: fan-out loops and long chains stay linear.
+        Iterative, and each node is expanded once per call: long junction chains stay linear. A link out that
+        reaches several link ins leads to all of the Link out nodes it became.
         """
         out: list[str] = []
         seen: set[str] = set()
@@ -452,23 +466,111 @@ class Converter:
             node = self.by_id.get(t)
             if node is None or node.get("d"):
                 continue
-            if str(node.get("z")) != z:
-                self.report.add("warning", src, "a link to another flow tab cannot be represented: wire dropped")
-                continue
-            if node["type"] not in DISSOLVED:
-                out.append(self.nid(t))
+            if not self._live(node):
+                self.report.add("warning", src, "a wire to a node that is not imported (disabled tab, or no flow): dropped")
                 continue
             if node["type"] == "junction":
-                onward = _first(node.get("wires"))
-            elif node["type"] == "link out":
-                if node.get("mode") == "return":
-                    self.report.add("warning", node, "“link out” in return mode (link call) is not supported")
-                    continue
-                onward = _items(node.get("links"))
-            else:  # link in
-                onward = _first(node.get("wires"))
-            stack += [str(x) for x in reversed(onward)]
+                stack += [str(x) for x in reversed(_first(node.get("wires")))]
+            elif node["type"] == "link out" and not _is_return(node):
+                out += [new for new, _ in self._link_plan(node)]
+            else:
+                out.append(self.nid(t))
         return out
+
+    def _live(self, node: dict[str, Any]) -> bool:
+        """True when the node is converted: enabled, not a configuration node, in an imported tab or subflow."""
+        return not node.get("d") and node["type"] not in CONFIG_TYPES and node["type"] != "tab" and str(node.get("z")) in self._containers
+
+    def _index_links(self) -> None:
+        """The imported tabs and subflows, and the channel of each link in that is imported.
+
+        Channels follow export order: a name is kept as it is by its first link in, the other ones with the
+        same name get `name-2`, `name-3`…; unnamed link ins get `link-1`, `link-2`… Taken names are skipped.
+        """
+        disabled = {str(i["id"]) for i in self.items if i["type"] == "tab" and i.get("disabled")}
+        self._containers = {str(i["id"]) for i in self.items if i["type"] in ("tab", "subflow")} - disabled
+        names = [
+            (str(i["id"]), i.get("name").strip() if isinstance(i.get("name"), str) else "")
+            for i in self.items
+            if i["type"] == "link in" and self._live(i)
+        ]
+        taken: set[str] = set()
+
+        def claim(channel: str) -> str:
+            taken.add(channel)
+            return channel
+
+        for old, name in names:  # first, each name as it is
+            if name and name not in taken:
+                self.link_channels[old] = claim(name)
+        for old, name in names:  # then the repeated names, with a suffix
+            if name and old not in self.link_channels:
+                k = 2
+                while f"{name}-{k}" in taken:
+                    k += 1
+                self.link_channels[old] = claim(f"{name}-{k}")
+        for old, _ in names:  # then the unnamed ones
+            if old not in self.link_channels:
+                k = 1
+                while f"link-{k}" in taken:
+                    k += 1
+                self.link_channels[old] = claim(f"link-{k}")
+
+    def _known_links(self, m: dict[str, Any], what: str) -> list[str]:
+        """The link ins a link out or link call names (Node-RED ids), in order, without repeats; the others are reported."""
+        found: list[str] = []
+        seen: set[str] = set()
+        for raw in _items(m.get("links")):
+            t = str(raw)
+            if t in self.link_channels:
+                if t not in seen:
+                    seen.add(t)
+                    found.append(t)
+                continue
+            node = self.by_id.get(t)
+            if node is not None and node["type"] == "link in":
+                self.report.add("warning", m, f"{what} to {t!r} ignored: that link in is not imported (disabled tab or node)")
+            else:
+                self.report.add("warning", m, f"{what} to {t!r} ignored: it is not a link in of this project")
+        return found
+
+    def _link_plan(self, m: dict[str, Any]) -> list[tuple[str, str]]:
+        """The Link out nodes one Node-RED link out becomes, as (new id, channel): one for each link in it reaches.
+
+        The first keeps the converted id, the others get `<id>-2`, `<id>-3`… A link out that reaches none keeps an
+        empty channel. Computed once, whichever of the link out and of the wires into it is converted first.
+        """
+        old = str(m["id"])
+        if old not in self._link_plans:
+            found = self._known_links(m, "link out")
+            first = self.nid(old)
+            if not found:
+                self.report.add("warning", m, "no link in is reached: the Link out keeps an empty channel")
+                plan = [(first, "")]
+            else:
+                plan = [(first, self.link_channels[found[0]])]
+                for k, target in enumerate(found[1:], start=2):
+                    plan.append((self._fresh_id(first, k), self.link_channels[target]))
+                if len(found) > 1:
+                    self.report.add("info", m, f'"link out" to {len(found)} link in nodes: one Link out per target')
+            self._link_plans[old] = plan
+        return self._link_plans[old]
+
+    def _fresh_id(self, base: str, k: int) -> str:
+        """`<base>-<k>`, or the next free suffix when that id is taken; reserved for the node that gets it."""
+        new = f"{base}-{k}"
+        while new in self._used:
+            k += 1
+            new = f"{base}-{k}"
+        self._used.add(new)
+        return new
+
+    def _link_copies(self, m: dict[str, Any], converted: dict[str, Any]) -> list[dict[str, Any]]:
+        """The extra Link out nodes of a link out that reaches several link ins: same settings, one per target, 30 px apart."""
+        return [
+            {**converted, "id": new, "y": converted["y"] + 30 * n, "config": {**converted["config"], "channel": channel}}
+            for n, (new, channel) in enumerate(self._link_plan(m)[1:], start=1)
+        ]
 
     # ---- subflows
 
@@ -512,7 +614,7 @@ class Converter:
         nodes, edges = self.graph(sid, extra)
         if _dicts(sf.get("in")):
             in_id = self.nid(f"{sid}-in")
-            for t in self.resolve(in_targets, sid, sf):
+            for t in self.resolve(in_targets, sf):
                 edges.append({"source": in_id, "output": 0, "target": t})
         params = []
         names = self.param_names(sf)
@@ -663,6 +765,51 @@ class Converter:
         if scope == "group":
             self.report.add("warning", m, "group scope is not supported: watches all nodes")
         return {}
+
+    # links and complete
+
+    def _link_in(self, m: dict[str, Any]) -> tuple[str, dict[str, Any]]:
+        return "link-in", {"channel": self.link_channels.get(str(m["id"]), "")}
+
+    def _link_out(self, m: dict[str, Any]) -> tuple[str, dict[str, Any]]:
+        if _is_return(m):
+            return "link-out", {"mode": "return"}
+        if m.get("mode") not in (None, "link"):
+            self.report.add("warning", m, f"link mode {m.get('mode')!r} is not supported: sent like a link")
+        return "link-out", {"mode": "send", "channel": self._link_plan(m)[0][1]}
+
+    def _link_call(self, m: dict[str, Any]) -> tuple[str, dict[str, Any]]:
+        if m.get("linkType") == "dynamic":
+            channel = ""  # the channel comes from msg.target
+        else:
+            found = self._known_links(m, "link call")
+            if found:
+                channel = self.link_channels[found[0]]
+                if len(found) > 1:
+                    self.report.add("warning", m, f"a link call reaches one link in: the first ({channel!r}) is used")
+            else:
+                channel = ""
+                self.report.add("warning", m, "no link in is reached: the Link call takes its channel from msg.target")
+        timeout = self._number_field(m, "timeout", 30.0)
+        if timeout <= 0:
+            self.report.add("warning", m, f"timeout {m.get('timeout')!r} is not above 0: 30 s instead")
+            timeout = 30.0
+        return "link-call", {"channel": channel, "timeout": timeout}
+
+    def _complete(self, m: dict[str, Any]) -> tuple[str, dict[str, Any]]:
+        watched: list[str] = []
+        for raw in _items(m.get("scope")):
+            t = str(raw)
+            if t in watched:
+                continue
+            node = self.by_id.get(t)
+            if node is None or node["type"] in DISSOLVED or not self._live(node) or str(node.get("z")) != str(m.get("z")):
+                self.report.add("warning", m, f"watched node {t!r} is not an active node of this flow: ignored")
+                continue
+            watched.append(t)
+        if not watched:
+            self.report.add("warning", m, "watches nothing: its scope has no active node of this flow")
+        return "complete", {"nodes": [self.nid(t) for t in watched]}
 
     def param_names(self, sf: dict[str, Any]) -> list[str]:
         """Parameter names of a Node-RED subflow, valid and unique once sanitized ("a b" and "a_b"…)."""
@@ -1402,6 +1549,7 @@ HANDLERS = {
     "ui_gauge": "_ui_gauge", "ui_chart": "_ui_chart", "ui_switch": "_ui_switch", "ui_slider": "_ui_slider",
     "ui_button": "_ui_button", "ui_text": "_ui_text", "ui_toast": "_ui_toast", "file": "_file", "file in": "_file_in",
     "exec": "_exec", "watch": "_watch",
+    "link in": "_link_in", "link out": "_link_out", "link call": "_link_call", "complete": "_complete",
 }  # fmt: skip
 
 
