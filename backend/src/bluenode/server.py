@@ -417,26 +417,54 @@ def create_app(project_dir: Path, ui_dir: Path | None = None, registry: Registry
 
     deploying = asyncio.Lock()  # two editors deploying at once: what runs and what is saved must match
 
+    async def deploy_locked(data: ApiFlows) -> dict[str, Any]:
+        """Deploy and save. The caller holds `deploying`."""
+        subflows = api_to_subflows(data, registry)
+        # instance node types follow their subflow (palette, outputs, parameter form)
+        if sync_types(registry, subflows):
+            runtime.bus.emit({"t": "catalog"})
+        flows = api_to_flows(data, registry)
+        res = await runtime.deploy(flows, subflows)
+        await asyncio.to_thread(project.save_flows, flows, subflows)
+        return {
+            "rev": runtime.rev,
+            "started": res.started,
+            "stopped": res.stopped,
+            "errors": res.errors,
+            "field_errors": res.field_errors,
+        }
+
+    async def apply_flows(data: ApiFlows) -> dict[str, Any]:
+        """Deploy the flows as given (the AI workspace's way in; the editor's PUT goes through the same lock)."""
+        async with deploying:
+            return await deploy_locked(data)
+
+    # the AI's changes to its own tabs (imported here: the workspace module imports this one)
+    from .ai.workspace import AiConflict, AiWorkspace
+
+    def current_flows() -> ApiFlows:
+        return flows_to_api(runtime.flows, runtime.subflows)
+
+    ai = AiWorkspace(current=current_flows, apply=apply_flows, bus=runtime.bus)
+    app.state.ai = ai
+
     @app.put("/api/flows")
     async def deploy(data: ApiFlows, base: int | None = None) -> dict[str, Any]:
         """Deploy. `base`: the deploy the editor started from — refused (409) if another editor deployed since."""
         async with deploying:
             if base is not None and base != runtime.rev:
                 raise HTTPException(409, f"the flows were deployed from another editor (rev {runtime.rev}, yours {base})")
-            subflows = api_to_subflows(data, registry)
-            # instance node types follow their subflow (palette, outputs, parameter form)
-            if sync_types(registry, subflows):
-                runtime.bus.emit({"t": "catalog"})
-            flows = api_to_flows(data, registry)
-            res = await runtime.deploy(flows, subflows)
-            await asyncio.to_thread(project.save_flows, flows, subflows)
-            return {
-                "rev": runtime.rev,
-                "started": res.started,
-                "stopped": res.stopped,
-                "errors": res.errors,
-                "field_errors": res.field_errors,
-            }
+            return await deploy_locked(data)
+
+    @app.post("/api/ai/undo/{change_id}")
+    async def ai_undo(change_id: str) -> dict[str, int]:
+        try:
+            rev = await ai.undo(change_id)
+        except KeyError as exc:
+            raise HTTPException(404, f"no AI change {change_id!r} to undo (only the last 50 are kept)") from exc
+        except AiConflict as exc:
+            raise HTTPException(409, str(exc)) from exc
+        return {"rev": rev}
 
     @app.post("/api/import/node-red")
     async def import_node_red(body: NodeRedImport) -> dict[str, Any]:
