@@ -15,6 +15,7 @@ from pydantic import BaseModel, Field
 
 from ..registry import Registry
 from ..studio.service import Studio
+from .duplicate import duplicate_source
 from .files import install_file, preview_file
 from .git import GitError, GitMissing, discard, install_git, list_packs, preview_git, preview_update, install_update, remove_pack
 from .tokens import PreviewStore
@@ -28,6 +29,11 @@ class FilePreviewIn(BaseModel):
 class GitPreviewIn(BaseModel):
     url: str = Field(min_length=1, max_length=2000)
     ref: str | None = Field(default=None, max_length=200)
+
+
+class DuplicateIn(BaseModel):
+    type: str = Field(min_length=1, max_length=100)
+    label: str = Field(min_length=1, max_length=100)
 
 
 class TokenIn(BaseModel):
@@ -53,6 +59,20 @@ def register(app: FastAPI, studio: Studio, registry: Registry) -> None:
             return previews.take(token, kind)
         except KeyError as exc:
             raise HTTPException(409, "this preview expired or was already installed: preview it again") from exc
+
+    # ---- duplicate a node into a project node
+
+    @app.post("/api/palette/duplicate")
+    async def duplicate(body: DuplicateIn) -> dict[str, Any]:
+        try:
+            name, new_type, code = duplicate_source(registry, studio, body.type, body.label)
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
+        report = await studio.save(name, code)
+        if not report.get("ok"):
+            studio.delete(name)  # nothing half-made is left in the project
+            raise HTTPException(422, {"message": "the copy does not load", "problems": report.get("problems", [])})
+        return {"name": name, "type": new_type, "label": body.label.strip()}
 
     # ---- install from a .py file
 

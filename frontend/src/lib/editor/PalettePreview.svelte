@@ -42,6 +42,16 @@
       {:else}
         <p class="none">No file changed.</p>
       {/if}
+      {#if preview.removed_types?.length}
+        <p class="removed">
+          <TriangleAlert size={14} />
+          <span>
+            The update removes {preview.removed_types.length === 1 ? 'the node type' : 'the node types'}
+            <b class="mono">{preview.removed_types.join(', ')}</b>: flows that use {preview.removed_types.length === 1 ? 'it' : 'them'}
+            will show {preview.removed_types.length === 1 ? 'it' : 'them'} as unknown.
+          </span>
+        </p>
+      {/if}
     </div>
   {/if}
 
@@ -128,6 +138,19 @@
     background: color-mix(in srgb, var(--warn) 12%, transparent);
     color: var(--text);
     line-height: 1.5;
+  }
+  .removed {
+    display: flex;
+    gap: 6px;
+    align-items: flex-start;
+    margin: 6px 0 0;
+    color: var(--text);
+    font-size: var(--text-sm);
+  }
+  .removed :global(svg) {
+    flex: none;
+    margin-top: 2px;
+    color: var(--warn);
   }
   .warning :global(svg) {
     flex: none;

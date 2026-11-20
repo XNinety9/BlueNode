@@ -36,6 +36,8 @@ export interface Preview {
   commit?: string;
   /** update only: the files added, changed or removed */
   changed?: string[];
+  /** update only: node types the update removes (flows using them will show them as unknown) */
+  removed_types?: string[];
   files: PreviewFile[];
   /** every file is ok and nothing clashes: the install may go ahead */
   ok: boolean;

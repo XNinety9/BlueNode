@@ -144,3 +144,30 @@ def test_unknown_and_subflow_refused(registry: Registry, studio: Studio) -> None
     registry.register(Demo, "subflow")
     with pytest.raises(ValueError):
         duplicate_source(registry, studio, "subflow:demo", "Copy")
+
+
+def test_duplicate_route_saves_a_project_node_and_a_pack_node(tmp_path) -> None:
+    """Through the API: a built-in and a node of a pack become project nodes, opened in the Studio."""
+    from fastapi.testclient import TestClient
+
+    from bluenode.registry import default_registry
+    from bluenode.server import create_app
+
+    pack = tmp_path / "nodes" / "packs" / "demo"
+    pack.mkdir(parents=True)
+    (pack / "shout.py").write_text(
+        "from bluenode.node import Node\n\n\nclass Shout(Node):\n"
+        '    """Shouts the payload."""\n\n    type = "shout"\n    label = "Shout"\n\n'
+        "    async def on_message(self, msg, send):\n        msg['payload'] = str(msg['payload']).upper()\n        await send(msg)\n"
+    )
+    with TestClient(create_app(tmp_path, registry=default_registry())) as client:
+        types = {t["type"]: t for t in client.get("/api/node-types").json()}
+        assert types["shout"]["source"] == "pack" and types["shout"]["pack"] == "demo"
+        for type_, label in [("csv", "My CSV"), ("shout", "Louder")]:
+            r = client.post("/api/palette/duplicate", json={"type": type_, "label": label})
+            assert r.status_code == 200, r.text
+            made = r.json()
+            assert (tmp_path / "nodes" / f"{made['name']}.py").exists()
+        types = {t["type"]: t for t in client.get("/api/node-types").json()}
+        assert types["my-csv"]["source"] == "project" and types["louder"]["source"] == "project"
+        assert client.post("/api/palette/duplicate", json={"type": "nope", "label": "X"}).status_code == 400

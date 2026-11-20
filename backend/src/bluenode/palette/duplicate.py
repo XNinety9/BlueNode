@@ -44,7 +44,7 @@ def duplicate_source(registry: Registry, studio: Studio, type_: str, label: str)
         raise ValueError("a subflow cannot be duplicated: copy the nodes inside it instead")
     new_type = _new_type(registry, label)
     file_name = _new_file_name(studio, new_type, label)
-    if source == "project":
+    if source in ("project", "pack"):
         code = _project_code(studio, cls, new_type, label)
     elif source in ("builtin", "plugin"):
         code = _module_code(cls, source, new_type, label)
@@ -179,7 +179,11 @@ def _project_code(studio: Studio, cls: type, new_type: str, label: str) -> str:
     owner = next((name for name, types in studio.loaded.items() if cls.type in types), None)
     if owner is None:
         raise ValueError(f"the file of {cls.type!r} is not loaded")
-    data = studio.read(owner).encode()
+    if owner.startswith("packs/"):  # a pack file: "packs/<pack>/<file>"
+        _, pack, file = owner.split("/", 2)
+        data = (studio.pack_path(pack) / f"{file}.py").read_bytes()
+    else:
+        data = studio.read(owner).encode()
     tree = ast.parse(data)
     starts = _line_starts(data)
     classes = [n for n in tree.body if isinstance(n, ast.ClassDef)]
