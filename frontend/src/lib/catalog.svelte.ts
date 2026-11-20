@@ -134,7 +134,9 @@ export interface NodeType {
   provides?: string | null;
   description: string;
   config: JsonSchema;
-  source?: 'builtin' | 'plugin' | 'project' | 'subflow';
+  source?: 'builtin' | 'plugin' | 'project' | 'subflow' | 'pack';
+  /** the pack a pack node comes from (source 'pack') */
+  pack?: string;
   /** markdown help (the node class docstring) */
   help?: string;
 }

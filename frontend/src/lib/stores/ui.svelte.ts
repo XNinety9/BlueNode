@@ -39,6 +39,21 @@ function writeFlag(key: string, value: boolean) {
   } catch {}
 }
 
+/** a JSON list of strings stored under `key`; [] when missing or not a list */
+function readList(key: string): string[] {
+  try {
+    const v: unknown = JSON.parse(localStorage.getItem(key) ?? 'null');
+    if (Array.isArray(v)) return v.filter((x): x is string => typeof x === 'string');
+  } catch {}
+  return [];
+}
+
+function writeList(key: string, value: string[]) {
+  try {
+    localStorage.setItem(key, JSON.stringify(value));
+  } catch {}
+}
+
 function readView(): View {
   if (location.hash.startsWith('#/dashboard')) return 'dashboard';
   if (location.hash.startsWith('#/studio')) return 'studio';
@@ -80,6 +95,15 @@ class UI {
   set paletteShown(shown: boolean) {
     this.#paletteShown = shown;
     writeFlag('bn-palette-shown', shown);
+  }
+  /** ids of the palette categories the user hid (left out of the palette and Ctrl+K); remembered */
+  #hiddenCategories = $state(readList('bn-hidden-categories'));
+  get hiddenCategories(): string[] {
+    return this.#hiddenCategories;
+  }
+  set hiddenCategories(ids: string[]) {
+    this.#hiddenCategories = ids;
+    writeList('bn-hidden-categories', ids);
   }
   /** width of the editor's right column as the user dragged it (clamped to the window when shown) */
   sideWidth = $state(readSideWidth());

@@ -1,19 +1,28 @@
 <script lang="ts">
-  import { Search, ChevronDown, Package, Plus, Pencil, Link, PanelLeftClose } from '@lucide/svelte';
+  import { Search, ChevronDown, Package, Plus, Pencil, Link, PanelLeftClose, Copy } from '@lucide/svelte';
   import { slide } from 'svelte/transition';
   import { categories, allTypes, typeOf, type NodeType } from '../catalog.svelte';
   import { canvas } from './canvas';
   import { ui } from '../stores/ui.svelte';
   import { flows } from '../stores/flows.svelte';
+  import { visibleTypes } from './palettefilter';
+  import ManagePalette from './ManagePalette.svelte';
+  import DuplicateForm from './DuplicateForm.svelte';
 
   let query = $state('');
   let collapsed = $state<Record<string, boolean>>({});
+  let manageOpen = $state(false);
+  /** right-click menu on a node: its item, or the Duplicate form opened from it */
+  let menu = $state<{ x: number; y: number; t: NodeType; form: boolean } | null>(null);
+
+  // the nodes of the categories not hidden (Manage palette); a hidden category has no group at all
+  const shown = $derived(visibleTypes(allTypes(), ui.hiddenCategories));
 
   const groups = $derived(
     categories
       .map((c) => ({
         ...c,
-        items: allTypes().filter(
+        items: shown.filter(
           (t) =>
             t.category === c.id &&
             t.type !== 'server-ref' && // created from a server of another tab (below)
@@ -24,8 +33,22 @@
         ),
       }))
       // the Subflows group always shows, for its "New subflow" button
-      .filter((g) => g.items.length || (g.id === 'subflows' && !query) || (g.id === 'servers' && shortcuts.length)),
+      .filter(
+        (g) =>
+          !ui.hiddenCategories.includes(g.id) &&
+          (g.items.length || (g.id === 'subflows' && !query) || (g.id === 'servers' && shortcuts.length)),
+      ),
   );
+
+  function openMenu(e: MouseEvent, t: NodeType) {
+    if (t.source === 'subflow') return;
+    e.preventDefault();
+    menu = { x: Math.min(e.clientX, window.innerWidth - 270), y: Math.min(e.clientY, window.innerHeight - 160), t, form: false };
+  }
+
+  function showDuplicateForm() {
+    if (menu) menu = { ...menu, form: true };
+  }
 
   /** Servers of the other tabs: dropping one adds a shortcut to it here (service wires stay in a tab). */
   const shortcuts = $derived.by(() => {
@@ -127,6 +150,7 @@
                 title={t.description}
                 style="--cat: var(--cat-{t.category})"
                 ondragstart={(e) => ondragstart(e, t)}
+                oncontextmenu={(e) => openMenu(e, t)}
                 ondblclick={() => canvas.addAtCenter(t.type)}
                 onkeydown={(e) => e.key === 'Enter' && canvas.addAtCenter(t.type)}
               >
@@ -167,10 +191,32 @@
     {/each}
   </div>
 
-  <button class="manage">
+  <button class="manage" onclick={() => (manageOpen = true)}>
     <Package size={14} /> Manage palette
   </button>
+
+  {#if menu}
+    <div class="menu" role="menu" tabindex="-1" style="left: {menu.x}px; top: {menu.y}px" oncontextmenu={(e) => e.preventDefault()}>
+      {#if menu.form}
+        <DuplicateForm type={menu.t.type} label={menu.t.label} onclose={() => (menu = null)} />
+      {:else}
+        <button role="menuitem" class="menu-item" onclick={showDuplicateForm}>
+          <Copy size={13} /> Duplicate to customise…
+        </button>
+      {/if}
+    </div>
+  {/if}
 </aside>
+
+<!-- a click outside the menu closes it (a click inside, the Duplicate form included, does not) -->
+<svelte:window
+  onclick={(e) => menu && !(e.target as Element).closest?.('.menu') && (menu = null)}
+  onkeydown={(e) => e.key === 'Escape' && (menu = null)}
+/>
+
+{#if manageOpen}
+  <ManagePalette onclose={() => (manageOpen = false)} />
+{/if}
 
 <style>
   .palette {
@@ -381,5 +427,31 @@
   .manage:hover {
     color: var(--accent);
     border-color: var(--accent);
+  }
+  .menu {
+    position: fixed;
+    z-index: 60;
+    width: 260px;
+    padding: var(--space-1);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md);
+    background: var(--surface);
+    box-shadow: var(--shadow-lg);
+  }
+  .menu-item {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    width: 100%;
+    padding: 7px 8px;
+    border: 0;
+    border-radius: var(--radius-sm);
+    background: none;
+    color: var(--text);
+    font-size: var(--text-sm);
+    text-align: left;
+  }
+  .menu-item:hover {
+    background: var(--surface-hover);
   }
 </style>

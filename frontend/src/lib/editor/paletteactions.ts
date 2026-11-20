@@ -1,0 +1,106 @@
+// The Manage palette's calls to /api/palette/ and what follows a change (the catalog reloads,
+// the Studio's file list is read again, a duplicate opens in the Studio).
+import { api } from '../api';
+import { loadCatalog } from '../catalog.svelte';
+import { live } from '../stores/live.svelte';
+import { studio } from '../stores/studio.svelte';
+import { ui } from '../stores/ui.svelte';
+
+export interface PreviewNode {
+  type: string;
+  label: string;
+  category: string;
+}
+
+export interface PreviewProblem {
+  message: string;
+  line: number | null;
+  kind: 'error' | 'warning';
+}
+
+export interface PreviewFile {
+  file: string;
+  code: string;
+  ok: boolean;
+  nodes: PreviewNode[];
+  problems: PreviewProblem[];
+}
+
+/** What an install or an update would do, shown before the user confirms it. */
+export interface Preview {
+  token: string;
+  kind: 'file' | 'git' | 'update';
+  name: string;
+  url?: string;
+  ref?: string | null;
+  commit?: string;
+  /** update only: the files added, changed or removed */
+  changed?: string[];
+  files: PreviewFile[];
+  /** every file is ok and nothing clashes: the install may go ahead */
+  ok: boolean;
+  warning: string;
+}
+
+export interface Pack {
+  pack: string;
+  url: string;
+  ref: string | null;
+  commit: string;
+  /** when it was installed: seconds since the epoch */
+  installed: number;
+  files: string[];
+  types: string[];
+  problems: Record<string, PreviewProblem[]>;
+}
+
+export interface DuplicateResult {
+  name: string;
+  type: string;
+  label: string;
+}
+
+const seg = (pack: string) => encodeURIComponent(pack);
+
+export const palette = {
+  previewFile: (filename: string, code: string) => api.post<Preview>('/api/palette/install/file/preview', { filename, code }),
+  installFile: (token: string) => api.post<{ name: string; types: string[] }>('/api/palette/install/file', { token }),
+  previewGit: (url: string, ref: string) =>
+    api.post<Preview>('/api/palette/install/git/preview', ref.trim() ? { url, ref: ref.trim() } : { url }),
+  installGit: (token: string) => api.post<{ pack: string; types: string[] }>('/api/palette/install/git', { token }),
+  packs: () => api.get<Pack[]>('/api/palette/packs'),
+  previewUpdate: (pack: string) => api.post<Preview>(`/api/palette/packs/${seg(pack)}/update/preview`),
+  update: (pack: string, token: string) => api.post<{ pack: string; commit: string; types: string[] }>(`/api/palette/packs/${seg(pack)}/update`, { token }),
+  removePack: (pack: string) => api.del<{ ok: boolean }>(`/api/palette/packs/${seg(pack)}`),
+  duplicate: (type: string, label: string) => api.post<DuplicateResult>('/api/palette/duplicate', { type, label }),
+};
+
+/** The catalog and the Studio's file list, after a node was installed, updated, removed or duplicated. */
+export async function afterChange(): Promise<void> {
+  await Promise.allSettled([loadCatalog(), studio.refresh()]);
+}
+
+/** Open a project node file in the Node Studio (selected). */
+export async function openInStudio(name: string): Promise<void> {
+  ui.setView('studio');
+  await studio.refresh();
+  await studio.open(name);
+}
+
+/** The Studio file that defines a project node type, if the file list knows it. */
+export function studioFileOf(type: string): string | null {
+  return studio.files.find((f) => f.types.includes(type))?.name ?? null;
+}
+
+/** Duplicate a node into a project file, refresh, and open the copy in the Studio. */
+export async function duplicateToCustomise(type: string, label: string): Promise<DuplicateResult> {
+  const res = await palette.duplicate(type, label);
+  await afterChange();
+  live.toast(`“${res.label}” is a project node now — edit it here`, 'success', 4);
+  try {
+    await openInStudio(res.name);
+  } catch (e) {
+    live.toast(`Could not open it in the Studio: ${e instanceof Error ? e.message : e}`, 'error');
+  }
+  return res;
+}

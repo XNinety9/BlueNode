@@ -21,6 +21,7 @@
     reveal,
     format = 'code',
     compact = false,
+    readonly = false,
   }: {
     value: string;
     onchange: (v: string) => void;
@@ -34,6 +35,8 @@
     format?: CodeFormat;
     /** a small field of a node's settings: no line numbers, height following the text (1 to 8 lines) */
     compact?: boolean;
+    /** a preview: the text can be read and selected, not changed */
+    readonly?: boolean;
   } = $props();
 
   const LINE = 19;
@@ -68,6 +71,7 @@
         padding: compact ? { top: PAD, bottom: PAD } : { top: 10, bottom: 10 },
         renderLineHighlight: compact ? 'none' : 'line',
         tabSize: compact ? 2 : 4,
+        readOnly: readonly,
         lineNumbersMinChars: 3,
         overviewRulerLanes: 0,
         scrollbar: { verticalScrollbarSize: 8, horizontalScrollbarSize: 8 },
@@ -109,6 +113,10 @@
 
   $effect(() => {
     monaco?.editor.setTheme(theme);
+  });
+
+  $effect(() => {
+    if (ready && editor) editor.updateOptions({ readOnly: readonly });
   });
 
   // external value changes (e.g. revert) — a no-op while the user types, since values match

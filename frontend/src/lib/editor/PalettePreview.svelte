@@ -1,0 +1,220 @@
+<script lang="ts">
+  import { TriangleAlert, CircleCheck, CircleX } from '@lucide/svelte';
+  import CodeEditor from './CodeEditor.svelte';
+  import type { Preview } from './paletteactions';
+
+  let {
+    preview,
+    confirmLabel,
+    busy = false,
+    onconfirm,
+    oncancel,
+  }: {
+    preview: Preview;
+    confirmLabel: string;
+    busy?: boolean;
+    onconfirm: () => void;
+    oncancel: () => void;
+  } = $props();
+
+  const source = $derived(
+    preview.kind === 'file'
+      ? preview.name
+      : [preview.url, preview.ref ? `@ ${preview.ref}` : '', preview.commit ? `· ${preview.commit.slice(0, 10)}` : ''].filter(Boolean).join(' '),
+  );
+</script>
+
+<div class="preview">
+  <div class="meta">
+    <span class="kind">{preview.kind === 'file' ? 'File' : preview.kind === 'git' ? 'Repository' : 'Update'}</span>
+    <span class="mono src" title={source}>{source}</span>
+  </div>
+
+  <p class="warning"><TriangleAlert size={15} /><span>{preview.warning}</span></p>
+
+  {#if preview.kind === 'update'}
+    <div class="changed">
+      <span class="label">Changed files</span>
+      {#if preview.changed?.length}
+        <ul>
+          {#each preview.changed as f (f)}<li class="mono">{f}</li>{/each}
+        </ul>
+      {:else}
+        <p class="none">No file changed.</p>
+      {/if}
+    </div>
+  {/if}
+
+  {#each preview.files as f (f.file)}
+    <section class="file">
+      <header>
+        <span class="mono name">{f.file}</span>
+        {#if f.ok}<span class="ok"><CircleCheck size={13} /> ok</span>{:else}<span class="bad"><CircleX size={13} /> refused</span>{/if}
+      </header>
+
+      {#if f.nodes.length}
+        <ul class="nodes">
+          {#each f.nodes as n (n.type)}
+            <li><span>{n.label}</span> <span class="mono muted">{n.type}</span> <span class="muted">{n.category}</span></li>
+          {/each}
+        </ul>
+      {:else}
+        <p class="none">No node in this file.</p>
+      {/if}
+
+      {#if f.problems.length}
+        <ul class="problems">
+          {#each f.problems as p, i (i)}
+            <li class={p.kind}>
+              <TriangleAlert size={13} />
+              <span>{p.line ? `line ${p.line}: ` : ''}{p.message}</span>
+            </li>
+          {/each}
+        </ul>
+      {/if}
+
+      <CodeEditor value={f.code} onchange={() => {}} height={220} readonly />
+    </section>
+  {:else}
+    <p class="none">Nothing to install: no node file found.</p>
+  {/each}
+
+  {#if !preview.ok}
+    <p class="refused">Not installable as it is: fix the problems in the repository or file first.</p>
+  {/if}
+
+  <div class="actions">
+    <button class="btn btn-ghost" onclick={oncancel} disabled={busy}>Cancel</button>
+    <button class="btn btn-primary" onclick={onconfirm} disabled={!preview.ok || busy}>{busy ? 'Working…' : confirmLabel}</button>
+  </div>
+</div>
+
+<style>
+  .preview {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-3);
+    font-size: var(--text-sm);
+  }
+  .meta {
+    display: flex;
+    align-items: baseline;
+    gap: var(--space-2);
+    min-width: 0;
+  }
+  .kind {
+    flex: none;
+    font-size: var(--text-xs);
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    color: var(--accent);
+  }
+  .src {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--text-2);
+    font-size: var(--text-xs);
+  }
+  .warning {
+    display: flex;
+    gap: var(--space-2);
+    align-items: flex-start;
+    margin: 0;
+    padding: var(--space-2) var(--space-3);
+    border-radius: var(--radius-md);
+    background: color-mix(in srgb, var(--warn) 12%, transparent);
+    color: var(--text);
+    line-height: 1.5;
+  }
+  .warning :global(svg) {
+    flex: none;
+    margin-top: 2px;
+    color: var(--warn);
+  }
+  .changed ul,
+  .nodes,
+  .problems {
+    margin: 4px 0 0;
+    padding: 0;
+    list-style: none;
+  }
+  .changed .label {
+    font-size: var(--text-xs);
+    color: var(--text-3);
+  }
+  .changed li {
+    font-size: var(--text-xs);
+    color: var(--text-2);
+  }
+  .file {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+    padding: var(--space-3);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md);
+  }
+  .file header {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+  }
+  .name {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    font-weight: 600;
+  }
+  .ok,
+  .bad {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    font-size: var(--text-xs);
+  }
+  .ok {
+    color: var(--ok);
+  }
+  .bad {
+    color: var(--danger);
+  }
+  .nodes li {
+    padding: 2px 0;
+    color: var(--text-2);
+  }
+  .muted {
+    color: var(--text-3);
+    font-size: var(--text-xs);
+  }
+  .problems li {
+    display: flex;
+    gap: 6px;
+    align-items: flex-start;
+    padding: 2px 0;
+    color: var(--danger);
+  }
+  .problems li.warning {
+    color: var(--warn);
+  }
+  .problems li :global(svg) {
+    flex: none;
+    margin-top: 2px;
+  }
+  .none {
+    margin: 0;
+    color: var(--text-3);
+  }
+  .refused {
+    margin: 0;
+    color: var(--danger);
+  }
+  .actions {
+    display: flex;
+    justify-content: flex-end;
+    gap: var(--space-2);
+  }
+</style>
