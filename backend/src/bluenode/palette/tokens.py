@@ -8,14 +8,16 @@ from __future__ import annotations
 
 import secrets
 import time
+from collections.abc import Callable
 from typing import Any
 
 TTL = 600.0  # seconds
 
 
 class PreviewStore:
-    def __init__(self) -> None:
+    def __init__(self, on_expire: Callable[[Any], None] | None = None) -> None:
         self._items: dict[str, tuple[float, str, Any]] = {}  # token -> (issued at, kind, data)
+        self._on_expire = on_expire  # called with the data of an expired preview (e.g. to delete its folder)
 
     def put(self, kind: str, data: Any) -> str:
         self._purge()
@@ -34,4 +36,6 @@ class PreviewStore:
     def _purge(self) -> None:
         now = time.monotonic()
         for token in [t for t, (issued, _, _) in self._items.items() if now - issued > TTL]:
-            del self._items[token]
+            _, _, data = self._items.pop(token)
+            if self._on_expire is not None:
+                self._on_expire(data)

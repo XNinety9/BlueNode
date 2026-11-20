@@ -163,7 +163,7 @@ class Studio:
 
     # ---- validation & runs (isolated)
 
-    async def validate(self, name: str, code: str) -> dict[str, Any]:
+    async def validate(self, name: str, code: str, key: str | None = None) -> dict[str, Any]:
         report = await call_worker({"action": "describe", "code": code, "filename": f"{check_name(name)}.py"}, cwd=self.root)
         # a project node must not shadow a built-in or a plugin node
         for desc in report.get("nodes", []):
@@ -174,7 +174,7 @@ class Studio:
                     {"message": f"type {desc['type']!r} is already used by a {src} node — pick another `type`", "line": None, "column": None, "kind": "error"}
                 )
             for other, types in self.loaded.items():
-                if other != name and desc["type"] in types:
+                if other != (key or name) and desc["type"] in types:
                     report["ok"] = False
                     report.setdefault("problems", []).append(
                         {"message": f"type {desc['type']!r} is already defined in nodes/{other}.py", "line": None, "column": None, "kind": "error"}
@@ -225,7 +225,7 @@ class Studio:
 
     # ---- packs: git working copies in nodes/packs/<pack>/ (see palette/)
 
-    def _pack_dir(self, pack: str) -> Path:
+    def pack_path(self, pack: str) -> Path:
         if not PACK_NAME_RE.match(pack):
             raise StudioError("pack name: lowercase letters, digits, - and _ (e.g. my-pack), starting with a letter")
         return self.packs_dir / pack
@@ -237,7 +237,7 @@ class Studio:
 
     def pack_files(self, pack: str) -> list[str]:
         """The node files of a pack: the `*.py` at its root whose names follow the Studio's rule."""
-        root = self._pack_dir(pack)
+        root = self.pack_path(pack)
         if not root.is_dir():
             return []
         return sorted(p.stem for p in root.glob("*.py") if NAME_RE.match(p.stem))
@@ -254,7 +254,7 @@ class Studio:
         for stem in self.pack_files(pack):
             key = f"packs/{pack}/{stem}"
             try:
-                self._load_file(key, self._pack_dir(pack) / f"{stem}.py", "pack", pack)
+                self._load_file(key, self.pack_path(pack) / f"{stem}.py", "pack", pack)
                 self.problems[key] = []
             except Exception as exc:  # noqa: BLE001 - validated in the worker, but stay defensive
                 log.warning("pack node nodes/%s failed to load: %s", key, exc)

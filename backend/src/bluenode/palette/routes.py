@@ -1,15 +1,22 @@
-"""The palette's HTTP routes: the only place they are declared (server.py calls `register`)."""
+"""The palette's HTTP routes: the only place they are declared (server.py calls `register`).
+
+Errors: 400 bad input, 404 unknown pack, 409 clash or stale / reused token, 422 validation, 503 `git` missing.
+"""
 
 from __future__ import annotations
 
+import tempfile
+from pathlib import Path
 from typing import Any
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
 from ..registry import Registry
 from ..studio.service import Studio
 from .files import install_file, preview_file
+from .git import GitError, GitMissing, discard, install_git, list_packs, preview_git, preview_update, install_update, remove_pack
 from .tokens import PreviewStore
 
 
@@ -18,18 +25,36 @@ class FilePreviewIn(BaseModel):
     code: str
 
 
+class GitPreviewIn(BaseModel):
+    url: str = Field(min_length=1, max_length=2000)
+    ref: str | None = Field(default=None, max_length=200)
+
+
 class TokenIn(BaseModel):
     token: str = Field(min_length=1, max_length=200)
 
 
+async def _git_missing(_request: Request, exc: GitMissing) -> JSONResponse:
+    return JSONResponse({"detail": str(exc)}, status_code=503)
+
+
+async def _git_error(_request: Request, exc: GitError) -> JSONResponse:
+    return JSONResponse({"detail": str(exc)}, status_code=400)
+
+
 def register(app: FastAPI, studio: Studio, registry: Registry) -> None:
-    previews = PreviewStore()
+    previews = PreviewStore(on_expire=discard)
+    preview_dir = Path(tempfile.gettempdir()) / "bluenode-palette"  # clones of git previews, until installed or expired
+    app.add_exception_handler(GitMissing, _git_missing)
+    app.add_exception_handler(GitError, _git_error)
 
     def take(token: str, kind: str) -> dict[str, Any]:
         try:
             return previews.take(token, kind)
         except KeyError as exc:
             raise HTTPException(409, "this preview expired or was already installed: preview it again") from exc
+
+    # ---- install from a .py file
 
     @app.post("/api/palette/install/file/preview")
     async def install_file_preview(body: FilePreviewIn) -> dict[str, Any]:
@@ -42,3 +67,47 @@ def register(app: FastAPI, studio: Studio, registry: Registry) -> None:
     @app.post("/api/palette/install/file")
     async def install_file_route(body: TokenIn) -> dict[str, Any]:
         return await install_file(studio, take(body.token, "file"))
+
+    # ---- install a pack from git
+
+    @app.post("/api/palette/install/git/preview")
+    async def install_git_preview(body: GitPreviewIn) -> dict[str, Any]:
+        try:
+            preview = await preview_git(studio, preview_dir, body.url, body.ref)
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
+        folder = preview.pop("dir")  # kept with the token, not shown
+        return {**preview, "token": previews.put("git", {**preview, "dir": folder})}
+
+    @app.post("/api/palette/install/git")
+    async def install_git_route(body: TokenIn) -> dict[str, Any]:
+        return await install_git(studio, take(body.token, "git"))
+
+    # ---- packs: list, update, remove
+
+    @app.get("/api/palette/packs")
+    async def packs() -> list[dict[str, Any]]:
+        return list_packs(studio)
+
+    @app.post("/api/palette/packs/{pack}/update/preview")
+    async def update_preview(pack: str) -> dict[str, Any]:
+        try:
+            preview = await preview_update(studio, pack)
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
+        return {**preview, "token": previews.put("update", preview)}
+
+    @app.post("/api/palette/packs/{pack}/update")
+    async def update_install(pack: str, body: TokenIn) -> dict[str, Any]:
+        data = take(body.token, "update")
+        if data["name"] != pack:
+            raise HTTPException(409, f"this preview is for the pack {data['name']!r}, not {pack!r}")
+        return await install_update(studio, data)
+
+    @app.delete("/api/palette/packs/{pack}")
+    async def pack_remove(pack: str) -> dict[str, Any]:
+        try:
+            remove_pack(studio, pack)
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
+        return {"ok": True}

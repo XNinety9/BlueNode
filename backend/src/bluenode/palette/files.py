@@ -42,8 +42,14 @@ def unique_name(studio: Studio, stem: str) -> str:
     return name
 
 
-def _problems(report: dict[str, Any]) -> list[dict[str, Any]]:
+def problems_of(report: dict[str, Any]) -> list[dict[str, Any]]:
+    """The problems of a Studio report, in the Preview's shape."""
     return [{"message": p["message"], "line": p.get("line"), "kind": p.get("kind", "error")} for p in report.get("problems", [])]
+
+
+def first_error(problems: list[dict[str, Any]]) -> str:
+    """The first error message among problems (for a refusal's detail)."""
+    return next((p["message"] for p in problems if p["kind"] == "error"), "the code does not validate")
 
 
 async def preview_file(studio: Studio, filename: str, code: str) -> dict[str, Any]:
@@ -52,7 +58,7 @@ async def preview_file(studio: Studio, filename: str, code: str) -> dict[str, An
     report = await studio.validate(name, code)
     ok = bool(report.get("ok"))
     nodes = [{"type": n["type"], "label": n["label"], "category": n["category"]} for n in report.get("nodes", [])]
-    file = {"file": f"{name}.py", "code": code, "ok": ok, "nodes": nodes, "problems": _problems(report)}
+    file = {"file": f"{name}.py", "code": code, "ok": ok, "nodes": nodes, "problems": problems_of(report)}
     return {"kind": "file", "name": name, "files": [file], "ok": ok, "warning": WARNING}
 
 
@@ -61,13 +67,12 @@ async def install_file(studio: Studio, data: dict[str, Any]) -> dict[str, Any]:
     name = data["name"]
     code = data["files"][0]["code"]
     if not data["ok"]:
-        first = next((p["message"] for p in data["files"][0]["problems"] if p["kind"] == "error"), "the code does not validate")
-        raise HTTPException(422, f"not installed: {first}")
+        raise HTTPException(422, f"not installed: {first_error(data['files'][0]['problems'])}")
     if studio.path(name).exists():
         raise HTTPException(409, f"nodes/{name}.py already exists: preview the file again")
     report = await studio.validate(name, code)  # again: the project may have changed since the preview
     if not report.get("ok"):
-        first = next((p["message"] for p in _problems(report) if p["kind"] == "error"), "the code does not validate")
-        raise HTTPException(409, f"not installed: {first}")
+        problems = problems_of(report)
+        raise HTTPException(409, f"not installed, the project changed since the preview: {first_error(problems)}")
     await studio.save(name, code)
     return {"name": name, "types": [n["type"] for n in report.get("nodes", [])]}

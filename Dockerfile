@@ -33,6 +33,11 @@ COPY --from=ui /src/dist /app/ui
 COPY examples /app/examples
 COPY docker/entrypoint.sh /usr/local/bin/bluenode-entrypoint
 
+# git: the Manage palette installs and updates packs from git repositories
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends git \
+    && rm -rf /var/lib/apt/lists/*
+
 RUN useradd --create-home --uid 1000 bluenode \
     && mkdir -p /data && chown bluenode:bluenode /data \
     && chmod +x /usr/local/bin/bluenode-entrypoint
