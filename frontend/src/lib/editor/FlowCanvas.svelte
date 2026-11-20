@@ -9,7 +9,7 @@
     type EdgeTypes,
     type Node,
   } from '@xyflow/svelte';
-  import { Plus, ZoomIn, ZoomOut, Maximize, Wand2, Map as MapIcon, Undo2, Redo2, Boxes, X, FileUp, Pencil, Trash2 } from '@lucide/svelte';
+  import { Plus, ZoomIn, ZoomOut, Maximize, Wand2, Map as MapIcon, Undo2, Redo2, Boxes, X, FileUp, Pencil, Trash2, UserCheck } from '@lucide/svelte';
   import { live } from '../stores/live.svelte';
   import type { ClipboardData } from '../stores/flows.svelte';
   import BlueNode from './BlueNode.svelte';
@@ -253,6 +253,11 @@
     <button role="menuitem" onclick={() => ((flows.activeId = menu.id), (flows.renamingId = menu.id), (tabMenu = null))}>
       <Pencil size={14} /> Rename
     </button>
+    {#if flows.tabs.find((t) => t.id === menu.id)?.owner === 'ai'}
+      <button role="menuitem" onclick={() => (flows.keepTab(menu.id), (tabMenu = null))}>
+        <UserCheck size={14} /> Keep as my flow
+      </button>
+    {/if}
     <button role="menuitem" class="danger" onclick={() => ((flows.deletingId = menu.id), (tabMenu = null))}>
       <Trash2 size={14} /> Delete…
     </button>
@@ -296,6 +301,7 @@
           }}
         >
           {tab.label}
+          {#if tab.owner === 'ai'}<span class="ai" title="Made by an AI client: it may change this tab. Right-click → Keep as my flow to take it back.">AI</span>{/if}
           <span class="n">{tab.nodes.length}</span>
         </button>
       {/if}
@@ -533,6 +539,15 @@
     background: var(--surface-3);
     color: var(--text-3);
     font-size: 10.5px;
+  }
+  .tab .ai {
+    padding: 0 5px;
+    border-radius: 4px;
+    background: var(--accent-soft);
+    color: var(--accent);
+    font-size: 9.5px;
+    font-weight: 700;
+    letter-spacing: 0.04em;
   }
   .tab.subflow {
     cursor: pointer;

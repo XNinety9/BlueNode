@@ -119,6 +119,7 @@ class FlowDef:
     id: str
     label: str
     nodes: list[NodeDef] = field(default_factory=list)
+    owner: str = ""  # "" the user's tab, "ai" a tab an AI client made (it may only change those)
 
 
 @dataclass
