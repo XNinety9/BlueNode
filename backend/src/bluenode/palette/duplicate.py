@@ -93,7 +93,7 @@ def _module_code(cls: type, source: str, new_type: str, label: str) -> str:
     head = [f'"""{doc}"""', "", "from __future__ import annotations", ""]
     imports = _imports(module, used, cls.__name__)
     if imports:
-        head += imports + [""]
+        head += imports + ["", ""]  # two blank lines before the class (PEP 8)
     return "\n".join(head) + "\n" + class_text.rstrip("\n") + "\n"
 
 
