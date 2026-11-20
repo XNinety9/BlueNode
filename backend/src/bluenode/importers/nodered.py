@@ -32,6 +32,7 @@ import regex
 
 from ..nodes._seq import unescape
 from ..nodes.mqtt import check_broker
+from ..nodes.sequence import MAX_WAITING
 from ..project import ID_PATTERN
 
 _ID_RE = re.compile(ID_PATTERN)
@@ -172,6 +173,9 @@ def _prop(p: Any) -> str:
     text = str(p or "payload")
     text = re.sub(r"\[['\"]?([^\]'\"]+)['\"]?\]", r".\1", text)
     return text.removeprefix("msg.").strip(".") or "payload"
+
+
+_PLAIN_PATH = re.compile(r"[A-Za-z_$][\w$]*(\.[A-Za-z_$][\w$]*)*")  # a dotted property name, as a Sort key
 
 
 def _json_text(value: Any) -> str:
@@ -1283,6 +1287,58 @@ class Converter:
         out["timeout"] = self._amount(m, "timeout", 0.0, float, 0.0)
         return "join", out
 
+    def _jsonata_key(self, m: dict[str, Any], field: str, fallback: str) -> str:
+        """A Sort key written in JSONata: a plain property path ("$.t" → "t") is kept, any other expression is refused."""
+        expr = self._text_field(m, field, "").strip().removeprefix("$.")
+        if expr in ("", "$"):
+            return ""
+        if _PLAIN_PATH.fullmatch(expr):
+            return expr
+        self.report.add("warning", m, f"{field} {expr!r} is a JSONata expression, not a plain property path: {fallback} is used instead")
+        return ""
+
+    def _sort(self, m: dict[str, Any]) -> tuple[str, dict[str, Any]]:
+        order = self._choice(m, "order", {"ascending": "ascending", "descending": "descending"}, "ascending")
+        as_numbers = _flag(m.get("as_num"), False)
+        if self._choice(m, "targetType", {"msg": "msg", "seq": "seq"}, "msg") == "seq":
+            if self._choice(m, "seqKeyType", {"msg": "msg", "jsonata": "jsonata"}, "msg") == "jsonata":
+                key = self._jsonata_key(m, "seqKey", "msg.payload")
+            else:
+                key = _prop(m.get("seqKey"))
+            return "sort", {"target": "a sequence of messages", "key": key, "order": order, "as_numbers": as_numbers}
+        if self._choice(m, "msgKeyType", {"elem": "elem", "jsonata": "jsonata"}, "elem") == "jsonata":
+            key = self._jsonata_key(m, "msgKey", "the item itself")
+        else:
+            key = ""
+        return "sort", {
+            "target": "a list in the message", "property": _prop(m.get("target")), "key": key,
+            "order": order, "as_numbers": as_numbers,
+        }  # fmt: skip
+
+    def _batch(self, m: dict[str, Any]) -> tuple[str, dict[str, Any]]:
+        if m.get("mode") == "concat":
+            self.report.add("warning", m, "mode 'concat' (concatenate) is not supported: messages are grouped by count instead")
+            mode = "count"
+        else:
+            mode = self._choice(m, "mode", {"count": "count", "interval": "interval"}, "count")
+        if mode == "interval":
+            seconds = self._number_field(m, "interval", 10.0)
+            if seconds <= 0:
+                self.report.add("warning", m, f"interval {m.get('interval')!r} is not above 0: 10 s instead")
+                seconds = 10.0
+            if _flag(m.get("allowEmptySequence"), False):
+                self.report.add("warning", m, "allow empty sequence is not supported: nothing is sent for a period without messages")
+            return "batch", {"mode": "interval", "interval": seconds}
+        count = self._amount(m, "count", 10, int, 1)
+        if count > MAX_WAITING:
+            self.report.add("warning", m, f"count {m.get('count')!r} is above {MAX_WAITING}: {MAX_WAITING} messages per group instead")
+            count = MAX_WAITING
+        overlap = self._amount(m, "overlap", 0, int, 0)
+        if overlap >= count:
+            self.report.add("warning", m, f"overlap {m.get('overlap')!r} is not below {count} messages per group: {count - 1} instead")
+            overlap = count - 1
+        return "batch", {"mode": "count", "count": count, "overlap": overlap}
+
     # network
 
     def _broker(self, m: dict[str, Any]) -> str:
@@ -1544,7 +1600,7 @@ HANDLERS = {
     "function": "_function", "template": "_template", "switch": "_switch", "change": "_change",
     "range": "_range", "delay": "_delay", "trigger": "_trigger", "rbe": "_rbe", "filter": "_rbe", "json": "_json",
     "yaml": "_yaml", "xml": "_xml", "csv": "_csv", "html": "_html", "split": "_split", "join": "_join",
-    "mqtt in": "_mqtt_in", "mqtt out": "_mqtt_out", "http in": "_http_in", "http response": "_http_response",
+    "sort": "_sort", "batch": "_batch", "mqtt in": "_mqtt_in", "mqtt out": "_mqtt_out", "http in": "_http_in", "http response": "_http_response",
     "http request": "_http_request", "websocket in": "_websocket", "websocket out": "_websocket",
     "ui_gauge": "_ui_gauge", "ui_chart": "_ui_chart", "ui_switch": "_ui_switch", "ui_slider": "_ui_slider",
     "ui_button": "_ui_button", "ui_text": "_ui_text", "ui_toast": "_ui_toast", "file": "_file", "file in": "_file_in",

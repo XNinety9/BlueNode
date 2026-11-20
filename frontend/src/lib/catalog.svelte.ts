@@ -57,6 +57,8 @@ import {
   CodeXml,
   Split,
   Merge,
+  ArrowDownWideNarrow,
+  Layers,
 } from '@lucide/svelte';
 import { api } from './api';
 
@@ -196,6 +198,8 @@ const icons: Record<string, Component> = {
   'code-xml': CodeXml,
   split: Split,
   merge: Merge,
+  'arrow-down-wide-narrow': ArrowDownWideNarrow,
+  layers: Layers,
 };
 
 export const categories: { id: Category; label: string }[] = [

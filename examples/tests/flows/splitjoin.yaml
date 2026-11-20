@@ -1,0 +1,217 @@
+id: splitjoin
+label: Split & Join
+nodes:
+- id: splitjoin-results
+  type: debug
+  x: 1080
+  y: 0
+  config:
+    name: Results
+  wires: []
+- id: splitjoin-text-split-then-joined-in
+  type: inject
+  x: 0
+  y: 0
+  config:
+    name: Text split then joined
+    payload: '"a,b,c"'
+    once: true
+  wires: [[splitjoin-text-split-then-joined-0]]
+- id: splitjoin-text-split-then-joined-0
+  type: split
+  x: 270
+  y: 0
+  config:
+    separator: ','
+  wires: [[splitjoin-text-split-then-joined-1]]
+- id: splitjoin-text-split-then-joined-1
+  type: join
+  x: 540
+  y: 0
+  config: {}
+  wires: [[splitjoin-text-split-then-joined-check]]
+- id: splitjoin-text-split-then-joined-check
+  type: function
+  x: 810
+  y: 0
+  config:
+    name: 'check: Text split then joined'
+    code:
+      $file: splitjoin/splitjoin-text-split-then-joined-check.py
+  wires: [[splitjoin-text-split-then-joined-light, splitjoin-results]]
+- id: splitjoin-text-split-then-joined-light
+  type: ui-light
+  x: 1080
+  y: 84
+  config:
+    name: Text split then joined
+    group: Tests
+    label: Split & Join · Text split then joined
+    property: ok
+  wires: []
+- id: splitjoin-array-split-then-joined-in
+  type: inject
+  x: 0
+  y: 84
+  config:
+    name: Array split then joined
+    payload: '[1, 2, 3]'
+    once: true
+  wires: [[splitjoin-array-split-then-joined-0]]
+- id: splitjoin-array-split-then-joined-0
+  type: split
+  x: 270
+  y: 84
+  config: {}
+  wires: [[splitjoin-array-split-then-joined-1]]
+- id: splitjoin-array-split-then-joined-1
+  type: join
+  x: 540
+  y: 84
+  config: {}
+  wires: [[splitjoin-array-split-then-joined-check]]
+- id: splitjoin-array-split-then-joined-check
+  type: function
+  x: 810
+  y: 84
+  config:
+    name: 'check: Array split then joined'
+    code:
+      $file: splitjoin/splitjoin-array-split-then-joined-check.py
+  wires: [[splitjoin-array-split-then-joined-light, splitjoin-results]]
+- id: splitjoin-array-split-then-joined-light
+  type: ui-light
+  x: 1080
+  y: 168
+  config:
+    name: Array split then joined
+    group: Tests
+    label: Split & Join · Array split then joined
+    property: ok
+  wires: []
+- id: splitjoin-object-split-then-joined-in
+  type: inject
+  x: 0
+  y: 168
+  config:
+    name: Object split then joined
+    payload: '{"x": 1, "y": 2}'
+    once: true
+  wires: [[splitjoin-object-split-then-joined-0]]
+- id: splitjoin-object-split-then-joined-0
+  type: split
+  x: 270
+  y: 168
+  config: {}
+  wires: [[splitjoin-object-split-then-joined-1]]
+- id: splitjoin-object-split-then-joined-1
+  type: join
+  x: 540
+  y: 168
+  config: {}
+  wires: [[splitjoin-object-split-then-joined-check]]
+- id: splitjoin-object-split-then-joined-check
+  type: function
+  x: 810
+  y: 168
+  config:
+    name: 'check: Object split then joined'
+    code:
+      $file: splitjoin/splitjoin-object-split-then-joined-check.py
+  wires: [[splitjoin-object-split-then-joined-light, splitjoin-results]]
+- id: splitjoin-object-split-then-joined-light
+  type: ui-light
+  x: 1080
+  y: 252
+  config:
+    name: Object split then joined
+    group: Tests
+    label: Split & Join · Object split then joined
+    property: ok
+  wires: []
+- id: splitjoin-manual-join-of-3-in
+  type: inject
+  x: 0
+  y: 252
+  config:
+    name: Manual join of 3
+    payload: '[4, 5, 6]'
+    once: true
+  wires: [[splitjoin-manual-join-of-3-0]]
+- id: splitjoin-manual-join-of-3-0
+  type: split
+  x: 270
+  y: 252
+  config: {}
+  wires: [[splitjoin-manual-join-of-3-1]]
+- id: splitjoin-manual-join-of-3-1
+  type: join
+  x: 540
+  y: 252
+  config:
+    mode: manual
+    count: 3
+  wires: [[splitjoin-manual-join-of-3-check]]
+- id: splitjoin-manual-join-of-3-check
+  type: function
+  x: 810
+  y: 252
+  config:
+    name: 'check: Manual join of 3'
+    code:
+      $file: splitjoin/splitjoin-manual-join-of-3-check.py
+  wires: [[splitjoin-manual-join-of-3-light, splitjoin-results]]
+- id: splitjoin-manual-join-of-3-light
+  type: ui-light
+  x: 1080
+  y: 336
+  config:
+    name: Manual join of 3
+    group: Tests
+    label: Split & Join · Manual join of 3
+    property: ok
+  wires: []
+- id: splitjoin-manual-join-as-text-in
+  type: inject
+  x: 0
+  y: 336
+  config:
+    name: Manual join as text
+    payload: '["a", "b"]'
+    once: true
+  wires: [[splitjoin-manual-join-as-text-0]]
+- id: splitjoin-manual-join-as-text-0
+  type: split
+  x: 270
+  y: 336
+  config: {}
+  wires: [[splitjoin-manual-join-as-text-1]]
+- id: splitjoin-manual-join-as-text-1
+  type: join
+  x: 540
+  y: 336
+  config:
+    mode: manual
+    build: a text
+    joiner: '-'
+    count: 2
+  wires: [[splitjoin-manual-join-as-text-check]]
+- id: splitjoin-manual-join-as-text-check
+  type: function
+  x: 810
+  y: 336
+  config:
+    name: 'check: Manual join as text'
+    code:
+      $file: splitjoin/splitjoin-manual-join-as-text-check.py
+  wires: [[splitjoin-manual-join-as-text-light, splitjoin-results]]
+- id: splitjoin-manual-join-as-text-light
+  type: ui-light
+  x: 1080
+  y: 420
+  config:
+    name: Manual join as text
+    group: Tests
+    label: Split & Join · Manual join as text
+    property: ok
+  wires: []

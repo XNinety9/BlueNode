@@ -1,0 +1,59 @@
+id: links2
+label: Links (other tab)
+nodes:
+- id: links2-results
+  type: debug
+  x: 540
+  y: 0
+  config:
+    name: Results
+  wires: []
+- id: links2-recv-in
+  type: link-in
+  x: 0
+  y: 0
+  config:
+    channel: test-cross-tab
+  wires: [[links2-recv-check]]
+- id: links2-recv-check
+  type: function
+  x: 270
+  y: 0
+  config:
+    name: 'check: Link to another tab'
+    code:
+      $file: links2/links2-recv-check.py
+  wires: [[links2-recv-light, links2-results]]
+- id: links2-recv-light
+  type: ui-light
+  x: 540
+  y: 84
+  config:
+    name: Link to another tab
+    group: Tests
+    label: Links · Link to another tab
+    property: ok
+  wires: []
+- id: links2-svc-in
+  type: link-in
+  x: 0
+  y: 84
+  config:
+    channel: test-double
+  wires: [[links2-svc-double]]
+- id: links2-svc-double
+  type: function
+  x: 270
+  y: 84
+  config:
+    name: double
+    code:
+      $file: links2/links2-svc-double.py
+  wires: [[links2-svc-ret]]
+- id: links2-svc-ret
+  type: link-out
+  x: 540
+  y: 168
+  config:
+    mode: return
+  wires: []

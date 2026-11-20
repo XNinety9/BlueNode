@@ -284,4 +284,5 @@ Python and the browser agree: no named groups, lookbehind, back-references, inli
 | `backend/tests/` | Tests — every node is tested against the checklist in `tests/README.md` |
 | `frontend/` | Editor + dashboard (Svelte 5, Svelte Flow) |
 | `examples/home/` | Example project (flows as YAML, function code as `.py`) |
+| `examples/tests/` | Test project: one self-checking flow per node behaviour, all green on its **Tests** dashboard page (`backend/tests/test_example_tests.py` runs it) |
 | `docs/` | Specification |

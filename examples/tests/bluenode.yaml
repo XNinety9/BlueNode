@@ -1,0 +1,10 @@
+name: node-tests
+flows:
+- parsers
+- splitjoin
+- sortbatch
+- links
+- links2
+- complete
+- ping
+- light

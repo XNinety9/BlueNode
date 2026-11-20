@@ -1,0 +1,81 @@
+id: ping
+label: Ping
+nodes:
+- id: ping-results
+  type: debug
+  x: 810
+  y: 0
+  config:
+    name: Results
+  wires: []
+- id: ping-ping-localhost-answers-in
+  type: inject
+  x: 0
+  y: 0
+  config:
+    name: Ping localhost answers
+    payload: '""'
+    once: true
+  wires: [[ping-ping-localhost-answers-0]]
+- id: ping-ping-localhost-answers-0
+  type: ping
+  x: 270
+  y: 0
+  config:
+    host: 127.0.0.1
+  wires: [[ping-ping-localhost-answers-check], [ping-ping-localhost-answers-check]]
+- id: ping-ping-localhost-answers-check
+  type: function
+  x: 540
+  y: 0
+  config:
+    name: 'check: Ping localhost answers'
+    code:
+      $file: ping/ping-ping-localhost-answers-check.py
+  wires: [[ping-ping-localhost-answers-light, ping-results]]
+- id: ping-ping-localhost-answers-light
+  type: ui-light
+  x: 810
+  y: 84
+  config:
+    name: Ping localhost answers
+    group: Tests
+    label: Ping · Ping localhost answers
+    property: ok
+  wires: []
+- id: ping-ping-a-dead-address-times-out-in
+  type: inject
+  x: 0
+  y: 84
+  config:
+    name: Ping a dead address times out
+    payload: '""'
+    once: true
+  wires: [[ping-ping-a-dead-address-times-out-0]]
+- id: ping-ping-a-dead-address-times-out-0
+  type: ping
+  x: 270
+  y: 84
+  config:
+    host: 192.0.2.1
+    timeout: 0.5
+  wires: [[ping-ping-a-dead-address-times-out-check], [ping-ping-a-dead-address-times-out-check]]
+- id: ping-ping-a-dead-address-times-out-check
+  type: function
+  x: 540
+  y: 84
+  config:
+    name: 'check: Ping a dead address times out'
+    code:
+      $file: ping/ping-ping-a-dead-address-times-out-check.py
+  wires: [[ping-ping-a-dead-address-times-out-light, ping-results]]
+- id: ping-ping-a-dead-address-times-out-light
+  type: ui-light
+  x: 810
+  y: 168
+  config:
+    name: Ping a dead address times out
+    group: Tests
+    label: Ping · Ping a dead address times out
+    property: ok
+  wires: []
