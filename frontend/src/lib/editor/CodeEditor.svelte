@@ -3,6 +3,7 @@
   import { ui } from '../stores/ui.svelte';
   import { loadMonaco } from './monaco';
   import type * as Monaco from 'monaco-editor';
+  import { languageFor, type CodeFormat } from './codefield';
 
   interface Marker {
     line: number;
@@ -18,6 +19,8 @@
     markers = [],
     onsave,
     reveal,
+    format = 'code',
+    compact = false,
   }: {
     value: string;
     onchange: (v: string) => void;
@@ -27,7 +30,18 @@
     onsave?: () => void;
     /** set to { line, n } (change n each time) to jump to a line */
     reveal?: { line: number; n: number } | null;
+    /** what the text is: Python code (default), a JSON-or-text value, a {{ template }}, a shell command */
+    format?: CodeFormat;
+    /** a small field of a node's settings: no line numbers, height following the text (1 to 8 lines) */
+    compact?: boolean;
   } = $props();
+
+  const LINE = 19;
+  const PAD = 6;
+  let contentHeight = $state(LINE + 2 * PAD);
+  const boxHeight = $derived(
+    compact ? `${Math.min(Math.max(contentHeight, LINE + 2 * PAD), 8 * LINE + 2 * PAD) + 2}px` : typeof height === 'number' ? `${height}px` : height,
+  );
 
   let host: HTMLDivElement;
   let editor: Monaco.editor.IStandaloneCodeEditor | undefined;
@@ -43,22 +57,47 @@
       monaco = m;
       editor = m.editor.create(host, {
         value,
-        language: 'python',
+        language: languageFor(format, value),
         theme,
         fontFamily: "'JetBrains Mono Variable', monospace",
         fontSize: 12.5,
-        lineHeight: 20,
+        lineHeight: compact ? LINE : 20,
         minimap: { enabled: false },
         scrollBeyondLastLine: false,
         automaticLayout: true,
-        padding: { top: 10, bottom: 10 },
-        renderLineHighlight: 'line',
-        tabSize: 4,
+        padding: compact ? { top: PAD, bottom: PAD } : { top: 10, bottom: 10 },
+        renderLineHighlight: compact ? 'none' : 'line',
+        tabSize: compact ? 2 : 4,
         lineNumbersMinChars: 3,
         overviewRulerLanes: 0,
         scrollbar: { verticalScrollbarSize: 8, horizontalScrollbarSize: 8 },
+        ...(compact
+          ? {
+              lineNumbers: 'off' as const,
+              folding: false,
+              glyphMargin: false,
+              lineDecorationsWidth: 8,
+              wordWrap: 'on' as const,
+              overviewRulerBorder: false,
+              hideCursorInOverviewRuler: true,
+              quickSuggestions: false,
+              suggestOnTriggerCharacters: false,
+              scrollbar: { vertical: 'auto' as const, horizontal: 'hidden' as const, verticalScrollbarSize: 6 },
+            }
+          : {}),
       });
-      editor.onDidChangeModelContent(() => onchange(editor!.getValue()));
+      editor.onDidChangeModelContent(() => {
+        const text = editor!.getValue();
+        // a value is coloured as JSON only while it is JSON
+        const model = editor!.getModel();
+        const lang = languageFor(format, text);
+        if (model && model.getLanguageId() !== lang) m.editor.setModelLanguage(model, lang);
+        onchange(text);
+      });
+      if (compact) {
+        contentHeight = editor.getContentHeight();
+        editor.onDidContentSizeChange((e) => (contentHeight = e.contentHeight));
+      }
       editor.addCommand(m.KeyMod.CtrlCmd | m.KeyCode.KeyS, () => onsave?.());
       ready = true;
     });
@@ -106,12 +145,16 @@
   });
 </script>
 
-<div class="code" style="height: {typeof height === 'number' ? `${height}px` : height}">
+<div class="code" class:compact style="height: {boxHeight}">
   <div class="host" bind:this={host}></div>
   {#if !ready}
     <!-- Read-only preview while Monaco loads: same font & metrics, so no blank frame. -->
-    <pre class="fallback">{#each value.split('\n') as line, i}<span class="ln">{i + 1}</span>{line}
+    {#if compact}
+      <pre class="fallback compact">{value}</pre>
+    {:else}
+      <pre class="fallback">{#each value.split('\n') as line, i}<span class="ln">{i + 1}</span>{line}
 {/each}</pre>
+    {/if}
   {/if}
 </div>
 
@@ -141,6 +184,14 @@
     line-height: 20px;
     color: var(--text-2);
     white-space: pre;
+  }
+  .fallback.compact {
+    padding: 6px 10px;
+    line-height: 19px;
+    white-space: pre-wrap;
+  }
+  .code.compact {
+    border-radius: var(--radius-sm);
   }
   .ln {
     display: inline-block;

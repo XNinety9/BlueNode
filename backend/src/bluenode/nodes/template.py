@@ -7,7 +7,7 @@ import jinja2
 import yaml
 from pydantic import Field
 
-from bluenode.node import Msg, Node, SendFn, text_field
+from bluenode.node import Msg, Node, SendFn
 
 
 class Template(Node):
@@ -47,7 +47,7 @@ class Template(Node):
     outputs = 1
 
     class Config(Node.Config):
-        template: str = text_field(default="Temperature is {{ payload }}°C", title="Template")
+        template: str = Field(default="Temperature is {{ payload }}°C", title="Template", json_schema_extra={"format": "template"})
         format: Literal["text", "json", "yaml"] = Field(default="text", title="Output as")
 
     async def on_start(self) -> None:

@@ -126,7 +126,7 @@ class Switch(Node):
         model_config = ConfigDict(coerce_numbers_to_str=True)
         property: str = Field(default="msg.payload", title="Property")
         operator: Literal[">", ">=", "<", "<=", "==", "!=", "contains", "regex"] = Field(default=">", title="Rule")
-        value: str = Field(default="24", title="Value")
+        value: str = Field(default="24", title="Value", json_schema_extra={"format": "value"})
         otherwise: bool = Field(default=True, title='Add "otherwise" output')
 
         @model_validator(mode="after")
@@ -198,7 +198,7 @@ class Change(Node):
             description="Text replaced by “To” in the property.",
             json_schema_extra=show_if(action="change"),
         )
-        to: str = Field(default="", title="To")
+        to: str = Field(default="", title="To", json_schema_extra={"format": "value"})
 
     async def on_message(self, msg: Msg, send: SendFn) -> None:
         cfg = self.config
@@ -411,8 +411,8 @@ class Trigger(Node):
     outputs = 1
 
     class Config(Node.Config):
-        first: str = Field(default="1", title="Send")
-        then: str = Field(default="0", title="Then send")
+        first: str = Field(default="1", title="Send", json_schema_extra={"format": "value"})
+        then: str = Field(default="0", title="Then send", json_schema_extra={"format": "value"})
         after: float = Field(default=5.0, ge=0, title="After (s)")
 
     async def on_start(self) -> None:
