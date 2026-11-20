@@ -48,7 +48,8 @@ async def _stop(proc: asyncio.subprocess.Process) -> None:
 
 async def git(*args: str, cwd: Path | None = None, timeout: float = GIT_TIMEOUT) -> str:
     """Run `git <args>` and return its standard output."""
-    env = {**os.environ, "GIT_TERMINAL_PROMPT": "0"}
+    # only the usual transports: never ext:: (it runs a command), whatever the machine's git config says
+    env = {**os.environ, "GIT_TERMINAL_PROMPT": "0", "GIT_ALLOW_PROTOCOL": "https:http:ssh:git:file"}
     try:
         proc = await asyncio.create_subprocess_exec(
             "git",

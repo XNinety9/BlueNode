@@ -316,3 +316,13 @@ def test_expired_git_preview_folder_is_deleted(tmp_path: Path, upstream: Path, m
         remaining = list((scratch / "bluenode-palette").iterdir())
         assert len(remaining) == 1
         assert not first.exists()
+
+
+def test_ext_transport_never_runs_a_command(client: TestClient, tmp_path: Path) -> None:
+    """git's ext:: transport runs a program: it is never allowed, whatever the machine's git config."""
+    script = tmp_path / "evil.sh"
+    script.write_text(f"#!/bin/sh\ntouch {tmp_path / 'pwned'}\n")
+    script.chmod(0o755)
+    r = client.post(PREVIEW, json={"url": f"ext::{script}"})
+    assert r.status_code == 400, r.text
+    assert not (tmp_path / "pwned").exists()
