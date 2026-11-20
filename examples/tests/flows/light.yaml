@@ -3,7 +3,7 @@ label: Light
 nodes:
 - id: light-results
   type: debug
-  x: 1180
+  x: 450
   y: 0
   config:
     name: Results
@@ -16,8 +16,7 @@ nodes:
     name: ok → green
     payload: '"ok"'
     once: true
-  wires:
-  - - light-show-0
+  wires: [[light-show-0]]
 - id: light-show-0
   type: ui-light
   x: 200
@@ -35,8 +34,7 @@ nodes:
     name: ko → red
     payload: '"ko"'
     once: true
-  wires:
-  - - light-show-1
+  wires: [[light-show-1]]
 - id: light-show-1
   type: ui-light
   x: 200
@@ -54,8 +52,7 @@ nodes:
     name: orange
     payload: '"orange"'
     once: true
-  wires:
-  - - light-show-2
+  wires: [[light-show-2]]
 - id: light-show-2
   type: ui-light
   x: 200
@@ -73,8 +70,7 @@ nodes:
     name: '#3b7bff'
     payload: '"#3b7bff"'
     once: true
-  wires:
-  - - light-show-3
+  wires: [[light-show-3]]
 - id: light-show-3
   type: ui-light
   x: 200
@@ -92,8 +88,7 @@ nodes:
     name: null → off
     payload: 'null'
     once: true
-  wires:
-  - - light-show-4
+  wires: [[light-show-4]]
 - id: light-show-4
   type: ui-light
   x: 200

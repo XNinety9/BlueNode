@@ -3,7 +3,7 @@ label: Complete
 nodes:
 - id: complete-results
   type: debug
-  x: 1180
+  x: 540
   y: 0
   config:
     name: Results
@@ -11,47 +11,42 @@ nodes:
 - id: complete-watch-in
   type: inject
   x: 0
-  y: 90
+  y: 0
   config:
     name: Complete after a delay
     payload: '5'
     once: true
-  wires:
-  - - complete-watched
+  wires: [[complete-watched]]
 - id: complete-watched
   type: delay
-  x: 200
-  y: 90
+  x: 270
+  y: 0
   config:
     name: wait 0.3 s
     seconds: 0.3
-  wires: []
+  wires: [[]]
 - id: complete-done
   type: complete
   x: 0
-  y: 180
+  y: 84
   config:
     name: when the delay is done
     nodes:
     - complete-watched
-  wires:
-  - - complete-done-check
+  wires: [[complete-done-check]]
 - id: complete-done-check
   type: function
-  x: 200
-  y: 180
+  x: 270
+  y: 84
   config:
     name: 'check: Complete after a delay'
-    code: "EXPECTED = 5\n\n\ndef on_message(msg, send):\n    got = msg.get(\"payload\")\n    ok = got == EXPECTED\n    node.status(\"\
-      green\" if ok else \"red\", \"as expected\" if ok else f\"got {got!r}\"[:80])\n    return {\"payload\": got, \"ok\"\
-      : ok, \"expected\": EXPECTED, \"topic\": 'Complete after a delay'}\n"
-  wires:
-  - - complete-done-light
-    - complete-results
+    code:
+      $file: complete/complete-done-check.py
+  wires: [[complete-done-light, complete-results]]
 - id: complete-done-light
   type: ui-light
-  x: 400
-  y: 180
+  x: 540
+  y: 84
   config:
     name: Complete after a delay
     group: Tests

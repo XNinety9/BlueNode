@@ -3,7 +3,7 @@ label: Parsers
 nodes:
 - id: parsers-results
   type: debug
-  x: 1180
+  x: 810
   y: 0
   config:
     name: Results
@@ -11,36 +11,31 @@ nodes:
 - id: parsers-json-text-to-object-in
   type: inject
   x: 0
-  y: 90
+  y: 0
   config:
     name: JSON text to object
     payload: '"{\"a\": [1, 2]}"'
     once: true
-  wires:
-  - - parsers-json-text-to-object-0
+  wires: [[parsers-json-text-to-object-0]]
 - id: parsers-json-text-to-object-0
   type: json
-  x: 200
-  y: 90
+  x: 270
+  y: 0
   config: {}
-  wires:
-  - - parsers-json-text-to-object-check
+  wires: [[parsers-json-text-to-object-check]]
 - id: parsers-json-text-to-object-check
   type: function
-  x: 390
-  y: 90
+  x: 540
+  y: 0
   config:
     name: 'check: JSON text to object'
-    code: "EXPECTED = {'a': [1, 2]}\n\n\ndef on_message(msg, send):\n    got = msg.get(\"payload\")\n    ok = got == EXPECTED\n\
-      \    node.status(\"green\" if ok else \"red\", \"as expected\" if ok else f\"got {got!r}\"[:80])\n    return {\"payload\"\
-      : got, \"ok\": ok, \"expected\": EXPECTED, \"topic\": 'JSON text to object'}\n"
-  wires:
-  - - parsers-json-text-to-object-light
-    - parsers-results
+    code:
+      $file: parsers/parsers-json-text-to-object-check.py
+  wires: [[parsers-json-text-to-object-light, parsers-results]]
 - id: parsers-json-text-to-object-light
   type: ui-light
-  x: 590
-  y: 90
+  x: 810
+  y: 84
   config:
     name: JSON text to object
     group: Tests
@@ -50,36 +45,31 @@ nodes:
 - id: parsers-json-object-to-text-in
   type: inject
   x: 0
-  y: 180
+  y: 84
   config:
     name: JSON object to text
     payload: '{"a": 1}'
     once: true
-  wires:
-  - - parsers-json-object-to-text-0
+  wires: [[parsers-json-object-to-text-0]]
 - id: parsers-json-object-to-text-0
   type: json
-  x: 200
-  y: 180
+  x: 270
+  y: 84
   config: {}
-  wires:
-  - - parsers-json-object-to-text-check
+  wires: [[parsers-json-object-to-text-check]]
 - id: parsers-json-object-to-text-check
   type: function
-  x: 390
-  y: 180
+  x: 540
+  y: 84
   config:
     name: 'check: JSON object to text'
-    code: "EXPECTED = '{\"a\": 1}'\n\n\ndef on_message(msg, send):\n    got = msg.get(\"payload\")\n    ok = got == EXPECTED\n\
-      \    node.status(\"green\" if ok else \"red\", \"as expected\" if ok else f\"got {got!r}\"[:80])\n    return {\"payload\"\
-      : got, \"ok\": ok, \"expected\": EXPECTED, \"topic\": 'JSON object to text'}\n"
-  wires:
-  - - parsers-json-object-to-text-light
-    - parsers-results
+    code:
+      $file: parsers/parsers-json-object-to-text-check.py
+  wires: [[parsers-json-object-to-text-light, parsers-results]]
 - id: parsers-json-object-to-text-light
   type: ui-light
-  x: 590
-  y: 180
+  x: 810
+  y: 168
   config:
     name: JSON object to text
     group: Tests
@@ -89,36 +79,31 @@ nodes:
 - id: parsers-yaml-text-to-object-in
   type: inject
   x: 0
-  y: 270
+  y: 168
   config:
     name: YAML text to object
     payload: '"a: 1\nb: [x, y]\n"'
     once: true
-  wires:
-  - - parsers-yaml-text-to-object-0
+  wires: [[parsers-yaml-text-to-object-0]]
 - id: parsers-yaml-text-to-object-0
   type: yaml
-  x: 200
-  y: 270
+  x: 270
+  y: 168
   config: {}
-  wires:
-  - - parsers-yaml-text-to-object-check
+  wires: [[parsers-yaml-text-to-object-check]]
 - id: parsers-yaml-text-to-object-check
   type: function
-  x: 390
-  y: 270
+  x: 540
+  y: 168
   config:
     name: 'check: YAML text to object'
-    code: "EXPECTED = {'a': 1, 'b': ['x', 'y']}\n\n\ndef on_message(msg, send):\n    got = msg.get(\"payload\")\n    ok =\
-      \ got == EXPECTED\n    node.status(\"green\" if ok else \"red\", \"as expected\" if ok else f\"got {got!r}\"[:80])\n\
-      \    return {\"payload\": got, \"ok\": ok, \"expected\": EXPECTED, \"topic\": 'YAML text to object'}\n"
-  wires:
-  - - parsers-yaml-text-to-object-light
-    - parsers-results
+    code:
+      $file: parsers/parsers-yaml-text-to-object-check.py
+  wires: [[parsers-yaml-text-to-object-light, parsers-results]]
 - id: parsers-yaml-text-to-object-light
   type: ui-light
-  x: 590
-  y: 270
+  x: 810
+  y: 252
   config:
     name: YAML text to object
     group: Tests
@@ -128,36 +113,31 @@ nodes:
 - id: parsers-xml-text-to-object-in
   type: inject
   x: 0
-  y: 360
+  y: 252
   config:
     name: XML text to object
     payload: '"<a x=\"1\"><b>hi</b><b>yo</b></a>"'
     once: true
-  wires:
-  - - parsers-xml-text-to-object-0
+  wires: [[parsers-xml-text-to-object-0]]
 - id: parsers-xml-text-to-object-0
   type: xml
-  x: 200
-  y: 360
+  x: 270
+  y: 252
   config: {}
-  wires:
-  - - parsers-xml-text-to-object-check
+  wires: [[parsers-xml-text-to-object-check]]
 - id: parsers-xml-text-to-object-check
   type: function
-  x: 390
-  y: 360
+  x: 540
+  y: 252
   config:
     name: 'check: XML text to object'
-    code: "EXPECTED = {'a': {'$': {'x': '1'}, 'b': ['hi', 'yo']}}\n\n\ndef on_message(msg, send):\n    got = msg.get(\"payload\"\
-      )\n    ok = got == EXPECTED\n    node.status(\"green\" if ok else \"red\", \"as expected\" if ok else f\"got {got!r}\"\
-      [:80])\n    return {\"payload\": got, \"ok\": ok, \"expected\": EXPECTED, \"topic\": 'XML text to object'}\n"
-  wires:
-  - - parsers-xml-text-to-object-light
-    - parsers-results
+    code:
+      $file: parsers/parsers-xml-text-to-object-check.py
+  wires: [[parsers-xml-text-to-object-light, parsers-results]]
 - id: parsers-xml-text-to-object-light
   type: ui-light
-  x: 590
-  y: 360
+  x: 810
+  y: 336
   config:
     name: XML text to object
     group: Tests
@@ -167,38 +147,32 @@ nodes:
 - id: parsers-csv-text-to-rows-in
   type: inject
   x: 0
-  y: 450
+  y: 336
   config:
     name: CSV text to rows
     payload: '"room,temp\nkitchen,21\nbedroom,19.5\n"'
     once: true
-  wires:
-  - - parsers-csv-text-to-rows-0
+  wires: [[parsers-csv-text-to-rows-0]]
 - id: parsers-csv-text-to-rows-0
   type: csv
-  x: 200
-  y: 450
+  x: 270
+  y: 336
   config:
     output: a single array
-  wires:
-  - - parsers-csv-text-to-rows-check
+  wires: [[parsers-csv-text-to-rows-check]]
 - id: parsers-csv-text-to-rows-check
   type: function
-  x: 390
-  y: 450
+  x: 540
+  y: 336
   config:
     name: 'check: CSV text to rows'
-    code: "EXPECTED = [{'room': 'kitchen', 'temp': 21}, {'room': 'bedroom', 'temp': 19.5}]\n\n\ndef on_message(msg, send):\n\
-      \    got = msg.get(\"payload\")\n    ok = got == EXPECTED\n    node.status(\"green\" if ok else \"red\", \"as expected\"\
-      \ if ok else f\"got {got!r}\"[:80])\n    return {\"payload\": got, \"ok\": ok, \"expected\": EXPECTED, \"topic\": 'CSV\
-      \ text to rows'}\n"
-  wires:
-  - - parsers-csv-text-to-rows-light
-    - parsers-results
+    code:
+      $file: parsers/parsers-csv-text-to-rows-check.py
+  wires: [[parsers-csv-text-to-rows-light, parsers-results]]
 - id: parsers-csv-text-to-rows-light
   type: ui-light
-  x: 590
-  y: 450
+  x: 810
+  y: 420
   config:
     name: CSV text to rows
     group: Tests
@@ -208,37 +182,32 @@ nodes:
 - id: parsers-csv-rows-to-text-in
   type: inject
   x: 0
-  y: 540
+  y: 420
   config:
     name: CSV rows to text
     payload: '[{"room": "kitchen", "temp": 21}]'
     once: true
-  wires:
-  - - parsers-csv-rows-to-text-0
+  wires: [[parsers-csv-rows-to-text-0]]
 - id: parsers-csv-rows-to-text-0
   type: csv
-  x: 200
-  y: 540
+  x: 270
+  y: 420
   config:
     header_out: always
-  wires:
-  - - parsers-csv-rows-to-text-check
+  wires: [[parsers-csv-rows-to-text-check]]
 - id: parsers-csv-rows-to-text-check
   type: function
-  x: 390
-  y: 540
+  x: 540
+  y: 420
   config:
     name: 'check: CSV rows to text'
-    code: "EXPECTED = 'room,temp\\nkitchen,21\\n'\n\n\ndef on_message(msg, send):\n    got = msg.get(\"payload\")\n    ok\
-      \ = got == EXPECTED\n    node.status(\"green\" if ok else \"red\", \"as expected\" if ok else f\"got {got!r}\"[:80])\n\
-      \    return {\"payload\": got, \"ok\": ok, \"expected\": EXPECTED, \"topic\": 'CSV rows to text'}\n"
-  wires:
-  - - parsers-csv-rows-to-text-light
-    - parsers-results
+    code:
+      $file: parsers/parsers-csv-rows-to-text-check.py
+  wires: [[parsers-csv-rows-to-text-light, parsers-results]]
 - id: parsers-csv-rows-to-text-light
   type: ui-light
-  x: 590
-  y: 540
+  x: 810
+  y: 504
   config:
     name: CSV rows to text
     group: Tests
@@ -248,38 +217,33 @@ nodes:
 - id: parsers-html-select-text-in
   type: inject
   x: 0
-  y: 630
+  y: 504
   config:
     name: HTML select text
     payload: '"<ul><li>One</li><li class=''x''>Two <b>2</b></li></ul>"'
     once: true
-  wires:
-  - - parsers-html-select-text-0
+  wires: [[parsers-html-select-text-0]]
 - id: parsers-html-select-text-0
   type: html
-  x: 200
-  y: 630
+  x: 270
+  y: 504
   config:
     selector: li
     output: text
-  wires:
-  - - parsers-html-select-text-check
+  wires: [[parsers-html-select-text-check]]
 - id: parsers-html-select-text-check
   type: function
-  x: 390
-  y: 630
+  x: 540
+  y: 504
   config:
     name: 'check: HTML select text'
-    code: "EXPECTED = ['One', 'Two 2']\n\n\ndef on_message(msg, send):\n    got = msg.get(\"payload\")\n    ok = got == EXPECTED\n\
-      \    node.status(\"green\" if ok else \"red\", \"as expected\" if ok else f\"got {got!r}\"[:80])\n    return {\"payload\"\
-      : got, \"ok\": ok, \"expected\": EXPECTED, \"topic\": 'HTML select text'}\n"
-  wires:
-  - - parsers-html-select-text-light
-    - parsers-results
+    code:
+      $file: parsers/parsers-html-select-text-check.py
+  wires: [[parsers-html-select-text-light, parsers-results]]
 - id: parsers-html-select-text-light
   type: ui-light
-  x: 590
-  y: 630
+  x: 810
+  y: 588
   config:
     name: HTML select text
     group: Tests
