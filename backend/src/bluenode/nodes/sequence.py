@@ -157,36 +157,37 @@ class _Group:
     pieces: dict[int, tuple[Any, Any]] = field(default_factory=dict)
 
 
-def _read_parts(msg: Msg) -> _Part:
+def _read_parts(msg: Msg, who: str = "Join") -> _Part:
+    """msg.parts, checked; errors name `who` (the node reading them: Join, Sort…)."""
     parts = msg.get("parts")
     if not isinstance(parts, dict):
-        raise ValueError("Join (automatic): the message has no msg.parts; it must come from a Split node")
+        raise ValueError(f"{who}: the message has no msg.parts; it must come from a Split node (or a node that makes sequences)")
     seq_id, index, count, kind = parts.get("id"), parts.get("index"), parts.get("count"), parts.get("type")
     if not isinstance(seq_id, str):
-        raise ValueError("Join: msg.parts.id must be text")
+        raise ValueError(f"{who}: msg.parts.id must be text")
     if not _is_int(count) or count < 1:
-        raise ValueError("Join: msg.parts.count must be a whole number, 1 or more")
+        raise ValueError(f"{who}: msg.parts.count must be a whole number, 1 or more")
     if not _is_int(index) or not 0 <= index < count:
-        raise ValueError(f"Join: msg.parts.index must be a whole number from 0 to {count - 1}")
+        raise ValueError(f"{who}: msg.parts.index must be a whole number from 0 to {count - 1}")
     if kind not in KINDS:
-        raise ValueError(f"Join: msg.parts.type must be one of {', '.join(KINDS)}")
+        raise ValueError(f"{who}: msg.parts.type must be one of {', '.join(KINDS)}")
     ch = length = key = None
     if kind == "string":
         ch = parts.get("ch")
         if not isinstance(ch, str):
-            raise ValueError("Join: msg.parts.ch must be text for a string sequence")
+            raise ValueError(f"{who}: msg.parts.ch must be text for a string sequence")
     if kind == "array":
         length = parts.get("len", 1)
         if not _is_int(length) or length < 1:
-            raise ValueError("Join: msg.parts.len must be a whole number, 1 or more")
+            raise ValueError(f"{who}: msg.parts.len must be a whole number, 1 or more")
     if kind == "object":
         if "key" not in parts:
-            raise ValueError("Join: msg.parts.key is missing for an object sequence")
+            raise ValueError(f"{who}: msg.parts.key is missing for an object sequence")
         key = parts["key"]
         try:
             hash(key)
         except TypeError:
-            raise ValueError("Join: msg.parts.key must be a hashable value") from None
+            raise ValueError(f"{who}: msg.parts.key must be a hashable value") from None
     return _Part(
         seq_id=seq_id,
         index=index,

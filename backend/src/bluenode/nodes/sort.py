@@ -155,7 +155,7 @@ class Sort(Node):
             self._held = 0
             self._show_status()
             return
-        part = _read_parts(msg)
+        part = _read_parts(msg, "Sort")
         seq = self._sequences.get(part.seq_id)
         if seq is not None and seq.count != part.count:
             raise ValueError("Sort: the messages of one sequence disagree on count")
