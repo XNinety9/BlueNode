@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Search, ChevronDown, Package, Plus, Pencil, Link } from '@lucide/svelte';
+  import { Search, ChevronDown, Package, Plus, Pencil, Link, PanelLeftClose } from '@lucide/svelte';
   import { slide } from 'svelte/transition';
   import { categories, allTypes, typeOf, type NodeType } from '../catalog.svelte';
   import { canvas } from './canvas';
@@ -73,9 +73,14 @@
 </script>
 
 <aside class="palette">
-  <div class="search">
-    <Search size={14} />
-    <input placeholder="Filter nodes" bind:value={query} />
+  <div class="head">
+    <div class="search">
+      <Search size={14} />
+      <input placeholder="Filter nodes" bind:value={query} />
+    </div>
+    <button class="hide" onclick={() => (ui.paletteShown = false)} title="Hide the palette" aria-label="Hide the palette">
+      <PanelLeftClose size={15} />
+    </button>
   </div>
 
   <div class="list">
@@ -192,11 +197,33 @@
     background: color-mix(in srgb, var(--cat-subflows) 8%, transparent);
     color: var(--text);
   }
-  .search {
+  .head {
     display: flex;
     align-items: center;
+    gap: 4px;
+    margin: var(--space-3) var(--space-2) var(--space-3) var(--space-3);
+  }
+  .hide {
+    display: grid;
+    place-items: center;
+    flex: none;
+    width: 30px;
+    height: 30px;
+    border: 0;
+    border-radius: var(--radius-sm);
+    background: none;
+    color: var(--text-3);
+  }
+  .hide:hover {
+    background: var(--surface-hover);
+    color: var(--text);
+  }
+  .search {
+    display: flex;
+    flex: 1;
+    min-width: 0;
+    align-items: center;
     gap: var(--space-2);
-    margin: var(--space-3);
     padding: 0 10px;
     height: 34px;
     border: 1px solid var(--border);
