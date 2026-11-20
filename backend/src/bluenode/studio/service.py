@@ -33,8 +33,17 @@ from .worker import node_classes, typed
 log = logging.getLogger("bluenode.studio")
 
 NAME_RE = re.compile(r"^[a-z][a-z0-9_]{0,40}$")
+PACK_NAME_RE = re.compile(r"^[a-z][a-z0-9_-]{0,63}$")
 DEFAULT_TIMEOUT = 10.0
 MODULE_PREFIX = "bluenode_project_nodes"
+PACKS_MODULE_PREFIX = "bluenode_project.packs"
+
+
+def _module_name(key: str) -> str:
+    """The module name of a loaded file: a project node `name`, or a pack file `packs/<pack>/<file>`."""
+    if key.startswith("packs/"):
+        return f"{PACKS_MODULE_PREFIX}.{key.removeprefix('packs/').replace('/', '.')}"
+    return f"{MODULE_PREFIX}.{key}"
 
 
 class StudioError(ValueError):
@@ -113,6 +122,7 @@ async def call_worker(request: dict[str, Any], timeout: float = DEFAULT_TIMEOUT,
 class Studio:
     def __init__(self, project_root: Path, registry: Registry, bus: EventBus) -> None:
         self.dir = project_root / "nodes"
+        self.packs_dir = self.dir / "packs"
         self.root = project_root
         self.registry = registry
         self.bus = bus
@@ -203,7 +213,7 @@ class Studio:
         self._changed()
 
     def load_all(self) -> None:
-        """Load every project node at startup (broken files are reported, not fatal)."""
+        """Load every project node at startup (broken files are reported, not fatal), then the packs."""
         for name in self.names():
             try:
                 self._load(name)
@@ -211,6 +221,53 @@ class Studio:
             except Exception as exc:  # noqa: BLE001
                 log.warning("project node nodes/%s.py failed to load: %s", name, exc)
                 self.problems[name] = [{"message": f"{type(exc).__name__}: {exc}", "line": None, "column": None, "kind": "error"}]
+        self.load_packs()
+
+    # ---- packs: git working copies in nodes/packs/<pack>/ (see palette/)
+
+    def _pack_dir(self, pack: str) -> Path:
+        if not PACK_NAME_RE.match(pack):
+            raise StudioError("pack name: lowercase letters, digits, - and _ (e.g. my-pack), starting with a letter")
+        return self.packs_dir / pack
+
+    def pack_names(self) -> list[str]:
+        if not self.packs_dir.is_dir():
+            return []
+        return sorted(p.name for p in self.packs_dir.iterdir() if p.is_dir() and PACK_NAME_RE.match(p.name))
+
+    def pack_files(self, pack: str) -> list[str]:
+        """The node files of a pack: the `*.py` at its root whose names follow the Studio's rule."""
+        root = self._pack_dir(pack)
+        if not root.is_dir():
+            return []
+        return sorted(p.stem for p in root.glob("*.py") if NAME_RE.match(p.stem))
+
+    def pack_of(self, type_: str) -> str | None:
+        return self.registry.pack(type_)
+
+    def load_packs(self) -> None:
+        for pack in self.pack_names():
+            self.load_pack(pack)
+
+    def load_pack(self, pack: str) -> None:
+        """Load every node file of a pack (broken ones are reported, not fatal)."""
+        for stem in self.pack_files(pack):
+            key = f"packs/{pack}/{stem}"
+            try:
+                self._load_file(key, self._pack_dir(pack) / f"{stem}.py", "pack", pack)
+                self.problems[key] = []
+            except Exception as exc:  # noqa: BLE001 - validated in the worker, but stay defensive
+                log.warning("pack node nodes/%s failed to load: %s", key, exc)
+                self.problems[key] = [{"message": f"{type(exc).__name__}: {exc}", "line": None, "column": None, "kind": "error"}]
+        self._changed()
+
+    def unload_pack(self, pack: str) -> None:
+        """Unregister the nodes of a pack (its files stay on disk)."""
+        prefix = f"packs/{pack}/"
+        for key in [k for k in {*self.loaded, *self.problems} if k.startswith(prefix)]:
+            self._unload(key)
+            self.problems.pop(key, None)
+        self._changed()
 
     def _retry_failed(self) -> None:
         for other in self.names():
@@ -222,8 +279,11 @@ class Studio:
                     pass
 
     def _load(self, name: str) -> None:
-        mod_name = f"{MODULE_PREFIX}.{name}"
-        path = self.path(name)
+        self._load_file(name, self.path(name), "project")
+
+    def _load_file(self, key: str, path: Path, source: str, pack: str | None = None) -> None:
+        """Load one node file under `key` (a project node's name, or `packs/<pack>/<file>`)."""
+        mod_name = _module_name(key)
         # compile + exec ourselves: no __pycache__ in the user's project, tracebacks point at the file
         module = types.ModuleType(mod_name)
         module.__file__ = str(path)
@@ -241,18 +301,18 @@ class Studio:
             raise ValueError(f"type(s) {clash} already used by built-in or plugin nodes")
         for other, types_ in self.loaded.items():
             dup = [c.type for c in classes if c.type in types_]
-            if other != name and dup:
+            if other != key and dup:
                 raise ValueError(f"type(s) {dup} already defined in nodes/{other}.py")
-        self._unload(name)
+        self._unload(key)
         for cls in classes:
-            self.registry.register(cls, "project")
-        self.loaded[name] = [c.type for c in classes]
+            self.registry.register(cls, source, pack)
+        self.loaded[key] = [c.type for c in classes]
 
-    def _unload(self, name: str) -> None:
-        for t in self.loaded.pop(name, []):
-            if self.registry.source(t) == "project":
+    def _unload(self, key: str) -> None:
+        for t in self.loaded.pop(key, []):
+            if self.registry.source(t) in ("project", "pack"):
                 self.registry.unregister(t)
-        sys.modules.pop(f"{MODULE_PREFIX}.{name}", None)
+        sys.modules.pop(_module_name(key), None)
 
     def _changed(self) -> None:
         self.bus.emit({"t": "catalog"})
