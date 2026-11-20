@@ -1,0 +1,247 @@
+id: sortbatch
+label: Sort & Batch
+nodes:
+- id: sortbatch-results
+  type: debug
+  x: 1180
+  y: 0
+  config:
+    name: Results
+  wires: []
+- id: sortbatch-sort-a-list-in
+  type: inject
+  x: 0
+  y: 90
+  config:
+    name: Sort a list
+    payload: '[3, 1, 2]'
+    once: true
+  wires:
+  - - sortbatch-sort-a-list-0
+- id: sortbatch-sort-a-list-0
+  type: sort
+  x: 200
+  y: 90
+  config: {}
+  wires:
+  - - sortbatch-sort-a-list-check
+- id: sortbatch-sort-a-list-check
+  type: function
+  x: 390
+  y: 90
+  config:
+    name: 'check: Sort a list'
+    code: "EXPECTED = [1, 2, 3]\n\n\ndef on_message(msg, send):\n    got = msg.get(\"payload\")\n    ok = got == EXPECTED\n\
+      \    node.status(\"green\" if ok else \"red\", \"as expected\" if ok else f\"got {got!r}\"[:80])\n    return {\"payload\"\
+      : got, \"ok\": ok, \"expected\": EXPECTED, \"topic\": 'Sort a list'}\n"
+  wires:
+  - - sortbatch-sort-a-list-light
+    - sortbatch-results
+- id: sortbatch-sort-a-list-light
+  type: ui-light
+  x: 590
+  y: 90
+  config:
+    name: Sort a list
+    group: Tests
+    label: Sort & Batch · Sort a list
+    property: ok
+  wires: []
+- id: sortbatch-sort-by-key-descending-in
+  type: inject
+  x: 0
+  y: 180
+  config:
+    name: Sort by key, descending
+    payload: '[{"t": 1}, {"t": 3}, {"t": 2}]'
+    once: true
+  wires:
+  - - sortbatch-sort-by-key-descending-0
+- id: sortbatch-sort-by-key-descending-0
+  type: sort
+  x: 200
+  y: 180
+  config:
+    key: t
+    order: descending
+  wires:
+  - - sortbatch-sort-by-key-descending-check
+- id: sortbatch-sort-by-key-descending-check
+  type: function
+  x: 390
+  y: 180
+  config:
+    name: 'check: Sort by key, descending'
+    code: "EXPECTED = [{'t': 3}, {'t': 2}, {'t': 1}]\n\n\ndef on_message(msg, send):\n    got = msg.get(\"payload\")\n   \
+      \ ok = got == EXPECTED\n    node.status(\"green\" if ok else \"red\", \"as expected\" if ok else f\"got {got!r}\"[:80])\n\
+      \    return {\"payload\": got, \"ok\": ok, \"expected\": EXPECTED, \"topic\": 'Sort by key, descending'}\n"
+  wires:
+  - - sortbatch-sort-by-key-descending-light
+    - sortbatch-results
+- id: sortbatch-sort-by-key-descending-light
+  type: ui-light
+  x: 590
+  y: 180
+  config:
+    name: Sort by key, descending
+    group: Tests
+    label: Sort & Batch · Sort by key, descending
+    property: ok
+  wires: []
+- id: sortbatch-sort-as-numbers-in
+  type: inject
+  x: 0
+  y: 270
+  config:
+    name: Sort as numbers
+    payload: '["10", "9", "1"]'
+    once: true
+  wires:
+  - - sortbatch-sort-as-numbers-0
+- id: sortbatch-sort-as-numbers-0
+  type: sort
+  x: 200
+  y: 270
+  config:
+    as_numbers: true
+  wires:
+  - - sortbatch-sort-as-numbers-check
+- id: sortbatch-sort-as-numbers-check
+  type: function
+  x: 390
+  y: 270
+  config:
+    name: 'check: Sort as numbers'
+    code: "EXPECTED = ['1', '9', '10']\n\n\ndef on_message(msg, send):\n    got = msg.get(\"payload\")\n    ok = got == EXPECTED\n\
+      \    node.status(\"green\" if ok else \"red\", \"as expected\" if ok else f\"got {got!r}\"[:80])\n    return {\"payload\"\
+      : got, \"ok\": ok, \"expected\": EXPECTED, \"topic\": 'Sort as numbers'}\n"
+  wires:
+  - - sortbatch-sort-as-numbers-light
+    - sortbatch-results
+- id: sortbatch-sort-as-numbers-light
+  type: ui-light
+  x: 590
+  y: 270
+  config:
+    name: Sort as numbers
+    group: Tests
+    label: Sort & Batch · Sort as numbers
+    property: ok
+  wires: []
+- id: sortbatch-sort-a-sequence-in
+  type: inject
+  x: 0
+  y: 360
+  config:
+    name: Sort a sequence
+    payload: '[3, 1, 2]'
+    once: true
+  wires:
+  - - sortbatch-sort-a-sequence-0
+- id: sortbatch-sort-a-sequence-0
+  type: split
+  x: 200
+  y: 360
+  config: {}
+  wires:
+  - - sortbatch-sort-a-sequence-1
+- id: sortbatch-sort-a-sequence-1
+  type: sort
+  x: 390
+  y: 360
+  config:
+    target: a sequence of messages
+  wires:
+  - - sortbatch-sort-a-sequence-2
+- id: sortbatch-sort-a-sequence-2
+  type: join
+  x: 580
+  y: 360
+  config: {}
+  wires:
+  - - sortbatch-sort-a-sequence-check
+- id: sortbatch-sort-a-sequence-check
+  type: function
+  x: 770
+  y: 360
+  config:
+    name: 'check: Sort a sequence'
+    code: "EXPECTED = [1, 2, 3]\n\n\ndef on_message(msg, send):\n    got = msg.get(\"payload\")\n    ok = got == EXPECTED\n\
+      \    node.status(\"green\" if ok else \"red\", \"as expected\" if ok else f\"got {got!r}\"[:80])\n    return {\"payload\"\
+      : got, \"ok\": ok, \"expected\": EXPECTED, \"topic\": 'Sort a sequence'}\n"
+  wires:
+  - - sortbatch-sort-a-sequence-light
+    - sortbatch-results
+- id: sortbatch-sort-a-sequence-light
+  type: ui-light
+  x: 970
+  y: 360
+  config:
+    name: Sort a sequence
+    group: Tests
+    label: Sort & Batch · Sort a sequence
+    property: ok
+  wires: []
+- id: sortbatch-batch-by-2-in
+  type: inject
+  x: 0
+  y: 450
+  config:
+    name: Batch by 2
+    payload: '[1, 2, 3, 4]'
+    once: true
+  wires:
+  - - sortbatch-batch-by-2-0
+- id: sortbatch-batch-by-2-0
+  type: split
+  x: 200
+  y: 450
+  config: {}
+  wires:
+  - - sortbatch-batch-by-2-1
+- id: sortbatch-batch-by-2-1
+  type: batch
+  x: 390
+  y: 450
+  config:
+    count: 2
+  wires:
+  - - sortbatch-batch-by-2-2
+- id: sortbatch-batch-by-2-2
+  type: join
+  x: 580
+  y: 450
+  config: {}
+  wires:
+  - - sortbatch-batch-by-2-3
+- id: sortbatch-batch-by-2-3
+  type: join
+  x: 770
+  y: 450
+  config:
+    mode: manual
+    count: 2
+  wires:
+  - - sortbatch-batch-by-2-check
+- id: sortbatch-batch-by-2-check
+  type: function
+  x: 960
+  y: 450
+  config:
+    name: 'check: Batch by 2'
+    code: "EXPECTED = [[1, 2], [3, 4]]\n\n\ndef on_message(msg, send):\n    got = msg.get(\"payload\")\n    ok = got == EXPECTED\n\
+      \    node.status(\"green\" if ok else \"red\", \"as expected\" if ok else f\"got {got!r}\"[:80])\n    return {\"payload\"\
+      : got, \"ok\": ok, \"expected\": EXPECTED, \"topic\": 'Batch by 2'}\n"
+  wires:
+  - - sortbatch-batch-by-2-light
+    - sortbatch-results
+- id: sortbatch-batch-by-2-light
+  type: ui-light
+  x: 1160
+  y: 450
+  config:
+    name: Batch by 2
+    group: Tests
+    label: Sort & Batch · Batch by 2
+    property: ok
+  wires: []

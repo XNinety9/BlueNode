@@ -1,0 +1,64 @@
+id: links2
+label: Links (other tab)
+nodes:
+- id: links2-results
+  type: debug
+  x: 1180
+  y: 0
+  config:
+    name: Results
+  wires: []
+- id: links2-recv-in
+  type: link-in
+  x: 0
+  y: 90
+  config:
+    channel: test-cross-tab
+  wires:
+  - - links2-recv-check
+- id: links2-recv-check
+  type: function
+  x: 200
+  y: 90
+  config:
+    name: 'check: Link to another tab'
+    code: "EXPECTED = 'hello'\n\n\ndef on_message(msg, send):\n    got = msg.get(\"payload\")\n    ok = got == EXPECTED\n\
+      \    node.status(\"green\" if ok else \"red\", \"as expected\" if ok else f\"got {got!r}\"[:80])\n    return {\"payload\"\
+      : got, \"ok\": ok, \"expected\": EXPECTED, \"topic\": 'Link to another tab'}\n"
+  wires:
+  - - links2-recv-light
+    - links2-results
+- id: links2-recv-light
+  type: ui-light
+  x: 400
+  y: 90
+  config:
+    name: Link to another tab
+    group: Tests
+    label: Links · Link to another tab
+    property: ok
+  wires: []
+- id: links2-svc-in
+  type: link-in
+  x: 0
+  y: 180
+  config:
+    channel: test-double
+  wires:
+  - - links2-svc-double
+- id: links2-svc-double
+  type: function
+  x: 200
+  y: 180
+  config:
+    name: double
+    code: "def on_message(msg, send):\n    msg['payload'] = msg['payload'] * 2\n    return msg\n"
+  wires:
+  - - links2-svc-ret
+- id: links2-svc-ret
+  type: link-out
+  x: 400
+  y: 180
+  config:
+    mode: return
+  wires: []

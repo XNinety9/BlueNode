@@ -1,0 +1,105 @@
+id: light
+label: Light
+nodes:
+- id: light-results
+  type: debug
+  x: 1180
+  y: 0
+  config:
+    name: Results
+  wires: []
+- id: light-show-0-in
+  type: inject
+  x: 0
+  y: 90
+  config:
+    name: ok → green
+    payload: '"ok"'
+    once: true
+  wires:
+  - - light-show-0
+- id: light-show-0
+  type: ui-light
+  x: 200
+  y: 90
+  config:
+    name: ok → green
+    group: Light colours
+    label: ok → green
+  wires: []
+- id: light-show-1-in
+  type: inject
+  x: 0
+  y: 180
+  config:
+    name: ko → red
+    payload: '"ko"'
+    once: true
+  wires:
+  - - light-show-1
+- id: light-show-1
+  type: ui-light
+  x: 200
+  y: 180
+  config:
+    name: ko → red
+    group: Light colours
+    label: ko → red
+  wires: []
+- id: light-show-2-in
+  type: inject
+  x: 0
+  y: 270
+  config:
+    name: orange
+    payload: '"orange"'
+    once: true
+  wires:
+  - - light-show-2
+- id: light-show-2
+  type: ui-light
+  x: 200
+  y: 270
+  config:
+    name: orange
+    group: Light colours
+    label: orange
+  wires: []
+- id: light-show-3-in
+  type: inject
+  x: 0
+  y: 360
+  config:
+    name: '#3b7bff'
+    payload: '"#3b7bff"'
+    once: true
+  wires:
+  - - light-show-3
+- id: light-show-3
+  type: ui-light
+  x: 200
+  y: 360
+  config:
+    name: '#3b7bff'
+    group: Light colours
+    label: '#3b7bff'
+  wires: []
+- id: light-show-4-in
+  type: inject
+  x: 0
+  y: 450
+  config:
+    name: null → off
+    payload: 'null'
+    once: true
+  wires:
+  - - light-show-4
+- id: light-show-4
+  type: ui-light
+  x: 200
+  y: 450
+  config:
+    name: null → off
+    group: Light colours
+    label: null → off
+  wires: []

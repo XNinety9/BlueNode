@@ -1,0 +1,68 @@
+id: links
+label: Links
+nodes:
+- id: links-results
+  type: debug
+  x: 1180
+  y: 0
+  config:
+    name: Results
+  wires: []
+- id: links-send-in
+  type: inject
+  x: 0
+  y: 90
+  config:
+    name: Link to another tab
+    payload: '"hello"'
+    once: true
+  wires:
+  - - links-send-out
+- id: links-send-out
+  type: link-out
+  x: 200
+  y: 90
+  config:
+    channel: test-cross-tab
+  wires: []
+- id: links-link-call-answers-in
+  type: inject
+  x: 0
+  y: 180
+  config:
+    name: Link call answers
+    payload: '21'
+    once: true
+  wires:
+  - - links-link-call-answers-0
+- id: links-link-call-answers-0
+  type: link-call
+  x: 200
+  y: 180
+  config:
+    channel: test-double
+    timeout: 5
+  wires:
+  - - links-link-call-answers-check
+- id: links-link-call-answers-check
+  type: function
+  x: 390
+  y: 180
+  config:
+    name: 'check: Link call answers'
+    code: "EXPECTED = 42\n\n\ndef on_message(msg, send):\n    got = msg.get(\"payload\")\n    ok = got == EXPECTED\n    node.status(\"\
+      green\" if ok else \"red\", \"as expected\" if ok else f\"got {got!r}\"[:80])\n    return {\"payload\": got, \"ok\"\
+      : ok, \"expected\": EXPECTED, \"topic\": 'Link call answers'}\n"
+  wires:
+  - - links-link-call-answers-light
+    - links-results
+- id: links-link-call-answers-light
+  type: ui-light
+  x: 590
+  y: 180
+  config:
+    name: Link call answers
+    group: Tests
+    label: Links · Link call answers
+    property: ok
+  wires: []

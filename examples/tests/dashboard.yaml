@@ -1,0 +1,141 @@
+pages:
+- Tests
+- Light colours
+layouts:
+  Tests:
+  - id: parsers-json-text-to-object-light
+    x: 0
+    y: 0
+    w: 4
+    h: 1
+  - id: parsers-json-object-to-text-light
+    x: 4
+    y: 0
+    w: 4
+    h: 1
+  - id: parsers-yaml-text-to-object-light
+    x: 8
+    y: 0
+    w: 4
+    h: 1
+  - id: parsers-xml-text-to-object-light
+    x: 0
+    y: 1
+    w: 4
+    h: 1
+  - id: parsers-csv-text-to-rows-light
+    x: 4
+    y: 1
+    w: 4
+    h: 1
+  - id: parsers-csv-rows-to-text-light
+    x: 8
+    y: 1
+    w: 4
+    h: 1
+  - id: parsers-html-select-text-light
+    x: 0
+    y: 2
+    w: 4
+    h: 1
+  - id: splitjoin-text-split-then-joined-light
+    x: 4
+    y: 2
+    w: 4
+    h: 1
+  - id: splitjoin-array-split-then-joined-light
+    x: 8
+    y: 2
+    w: 4
+    h: 1
+  - id: splitjoin-object-split-then-joined-light
+    x: 0
+    y: 3
+    w: 4
+    h: 1
+  - id: splitjoin-manual-join-of-3-light
+    x: 4
+    y: 3
+    w: 4
+    h: 1
+  - id: splitjoin-manual-join-as-text-light
+    x: 8
+    y: 3
+    w: 4
+    h: 1
+  - id: sortbatch-sort-a-list-light
+    x: 0
+    y: 4
+    w: 4
+    h: 1
+  - id: sortbatch-sort-by-key-descending-light
+    x: 4
+    y: 4
+    w: 4
+    h: 1
+  - id: sortbatch-sort-as-numbers-light
+    x: 8
+    y: 4
+    w: 4
+    h: 1
+  - id: sortbatch-sort-a-sequence-light
+    x: 0
+    y: 5
+    w: 4
+    h: 1
+  - id: sortbatch-batch-by-2-light
+    x: 4
+    y: 5
+    w: 4
+    h: 1
+  - id: links2-recv-light
+    x: 8
+    y: 5
+    w: 4
+    h: 1
+  - id: links-link-call-answers-light
+    x: 0
+    y: 6
+    w: 4
+    h: 1
+  - id: complete-done-light
+    x: 4
+    y: 6
+    w: 4
+    h: 1
+  - id: ping-ping-localhost-answers-light
+    x: 8
+    y: 6
+    w: 4
+    h: 1
+  - id: ping-ping-a-dead-address-times-out-light
+    x: 0
+    y: 7
+    w: 4
+    h: 1
+  Light colours:
+  - id: light-show-0
+    x: 0
+    y: 0
+    w: 2
+    h: 1
+  - id: light-show-1
+    x: 2
+    y: 0
+    w: 2
+    h: 1
+  - id: light-show-2
+    x: 4
+    y: 0
+    w: 2
+    h: 1
+  - id: light-show-3
+    x: 6
+    y: 0
+    w: 2
+    h: 1
+  - id: light-show-4
+    x: 8
+    y: 0
+    w: 2
+    h: 1
