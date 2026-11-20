@@ -157,3 +157,11 @@ async def test_token_is_required_when_set(tmp_path: Path, monkeypatch: pytest.Mo
         right = {**MCP_HEADERS, "Authorization": "Bearer s3cret"}
         assert (await client.post("/mcp", json=INITIALIZE, headers=right)).status_code == 200
         assert (await client.get("/api/info")).status_code == 200  # the REST API is not affected
+
+
+async def test_other_websites_cannot_call_it(tmp_path: Path) -> None:
+    """A page of another site, in the user's browser, cannot drive the MCP server (as for the REST API)."""
+    async with running(tmp_path) as app, http(app) as client:
+        evil = {**MCP_HEADERS, "Origin": "https://evil.example"}
+        assert (await client.post("/mcp", json=INITIALIZE, headers=evil)).status_code == 403
+        assert (await client.post("/mcp/", json=INITIALIZE, headers=evil)).status_code == 403

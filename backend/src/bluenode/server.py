@@ -384,9 +384,10 @@ def create_app(project_dir: Path, ui_dir: Path | None = None, registry: Registry
     async def http_in_nodes(request: Request, call_next):  # noqa: ANN001, ANN202
         table = runtime.services.get("http")
         path = request.url.path
-        if path.startswith("/api/") and not same_origin(request.headers):
+        ours = path.startswith("/api/") or path == "/mcp" or path.startswith("/mcp/")  # not HTTP-in endpoints
+        if ours and not same_origin(request.headers):
             return JSONResponse({"detail": "cross-site request refused"}, 403)
-        node = table.match(request.method, path) if table and not path.startswith("/api/") else None
+        node = table.match(request.method, path) if table and not ours else None
         if node is None:
             return await call_next(request)
         body = await request.body()

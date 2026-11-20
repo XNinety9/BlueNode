@@ -41,6 +41,8 @@ network you trust (or behind a reverse proxy that authenticates). Two protection
 - requests to the API and its WebSocket that come from **another website** are refused (a page you
   visit cannot drive the BlueNode running on your machine). Behind a reverse proxy that changes
   the `Host` header, list the public address: `BLUENODE_ALLOWED_ORIGINS=https://home.example.org`;
+- the same goes for the **MCP server** at `/mcp` (see below); set `BLUENODE_MCP_TOKEN` to also
+  require a token from AI clients;
 - endpoints you create with **HTTP in** and **WebSocket** nodes are yours and stay open to other sites.
 
 Project files are written atomically (a power cut during a save leaves the previous version).
@@ -169,6 +171,29 @@ subflow; changes apply to every instance.
 - Saved as `subflows/<id>.yaml` in the project. At deploy, instances are expanded into their inner
   nodes (ids `<instance>~<node>`), so subflows cost nothing at run time.
 
+## Ask an AI to build flows (MCP)
+
+BlueNode serves an [MCP](https://modelcontextprotocol.io) server at `/mcp`. Connect an AI client to it
+and ask, in your words: *"make me a flow that reads the living room temperature from MQTT and warns me
+above 26 °C"*. The AI reads the node help, builds the flow, deploys it, sends it a test message and
+reads the Debug output to fix what does not work.
+
+```bash
+# Claude Code
+claude mcp add --transport http bluenode http://<host>:1890/mcp
+# with BLUENODE_MCP_TOKEN set on the server
+claude mcp add --transport http bluenode http://<host>:1890/mcp --header "Authorization: Bearer <token>"
+```
+
+- **The AI works in its own tabs**, marked **AI** in the editor. It can read all your tabs (to reuse
+  your MQTT broker, for instance, through a shortcut node), but it cannot change, delete or trigger
+  anything in them.
+- **Every AI change can be undone**: the editor shows a notification with **Undo**. Undo goes back one
+  change at a time, and is refused when you edited the tab since (your edits are kept).
+- **Right-click an AI tab → Keep as my flow** to take it over: the AI can no longer change it.
+- An AI change never overwrites what you are editing: with nothing edited, the editor reloads at once;
+  otherwise it tells you the flows changed, as for a deploy from another window.
+
 ## Importing from Node-RED
 
 In Node-RED, **Menu → Export → JSON**; in BlueNode, the import button next to the flow tabs (or
@@ -181,8 +206,8 @@ then Deploy.
   implementing the same rules.
 - **Function nodes keep their JavaScript as a comment**: port it to Python. Until then they drop
   messages and show a yellow status.
-- Link and junction nodes disappear: their wires are connected directly (links *between* tabs
-  cannot be represented and are reported).
+- Link in / link out / link call become BlueNode's Link nodes, joined by a channel name, across tabs.
+  Junctions disappear: their wires are connected directly.
 - Node-RED subflows become BlueNode subflows (ports, parameters, instances).
 - Anything without an equivalent becomes a placeholder Function node keeping its original settings
   as a comment. Every approximation is listed in the report.
