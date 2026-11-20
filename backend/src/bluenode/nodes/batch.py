@@ -56,13 +56,14 @@ class Batch(Node):
 
     class Config(Node.Config):
         mode: Literal["count", "interval"] = Field(default="count", title="Mode")
-        count: int = Field(default=10, ge=1, title="Messages per group", json_schema_extra=show_if(mode="count"))
+        # at most MAX_WAITING: a bigger group could never be sent (the waiting messages are bounded)
+        count: int = Field(default=10, ge=1, le=MAX_WAITING, title="Messages per group", json_schema_extra=show_if(mode="count"))
         overlap: int = Field(default=0, ge=0, title="Overlap", json_schema_extra=show_if(mode="count"))
         interval: float = Field(default=10.0, gt=0, title="Interval (s)", json_schema_extra=show_if(mode="interval"))
 
         @model_validator(mode="after")
         def _overlap_smaller(self) -> Self:
-            if self.overlap >= self.count:
+            if self.mode == "count" and self.overlap >= self.count:  # hidden in interval mode: not checked there
                 raise ValueError("Overlap must be smaller than Messages per group")
             return self
 

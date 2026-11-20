@@ -146,3 +146,14 @@ async def test_batch_join_round_trip():
     [done] = await collect(Join, {}, batched)
     assert done["payload"] == ["a", "b", "c"]
     assert "parts" not in done
+
+
+def test_batch_overlap_only_checked_in_count_mode() -> None:
+    """Overlap is hidden in interval mode: a value left from count mode must not block the node."""
+    assert validate_config(Batch, {"mode": "interval", "count": 3, "overlap": 5}) == []
+
+
+def test_batch_count_is_bounded_by_the_waiting_limit() -> None:
+    Batch.Config.model_validate({"count": MAX_WAITING})
+    with pytest.raises(ValidationError):
+        Batch.Config.model_validate({"count": MAX_WAITING + 1})
