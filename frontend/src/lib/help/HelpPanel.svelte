@@ -1,9 +1,10 @@
 <script lang="ts">
-  import { BookOpen } from '@lucide/svelte';
+  import { BookOpen, Copy } from '@lucide/svelte';
   import { typeOf, findType, catalog } from '../catalog.svelte';
   import { flows } from '../stores/flows.svelte';
   import { ui } from '../stores/ui.svelte';
   import Markdown from './Markdown.svelte';
+  import DuplicateForm from '../editor/DuplicateForm.svelte';
 
   // a type picked in the palette ("?"), otherwise the selected node's type
   const type = $derived(ui.helpType ?? flows.selected?.data.type ?? null);
@@ -12,6 +13,7 @@
     return type && findType(type) ? typeOf(type) : null;
   });
   const sourceLabel = { builtin: 'Built-in', plugin: 'Plugin', project: 'Project node', subflow: 'Subflow' } as const;
+  let dupOpen = $state(false);
 </script>
 
 {#if t}
@@ -22,7 +24,7 @@
         <h2>{t.label}</h2>
         <span class="sub">
           <span class="mono">{t.type}</span> · {t.category}
-          {#if t.source}· {sourceLabel[t.source]}{/if}
+          {#if t.source}· {t.source === 'pack' ? `Pack ${t.pack ?? ''}`.trim() : sourceLabel[t.source]}{/if}
         </span>
       </div>
     </header>
@@ -30,6 +32,19 @@
       <Markdown source={t.help} />
     {:else}
       <p class="none">This node has no help yet. Its author can add one as the class docstring, in Markdown.</p>
+    {/if}
+    {#if t.source !== 'subflow'}
+      {#key t.type}
+        <div class="dupbox">
+          {#if dupOpen}
+            <DuplicateForm type={t.type} label={t.label} onclose={() => (dupOpen = false)} />
+          {:else}
+            <button class="btn btn-ghost btn-sm" onclick={() => (dupOpen = true)}>
+              <Copy size={13} /> Duplicate to customise
+            </button>
+          {/if}
+        </div>
+      {/key}
     {/if}
   </div>
 {:else}
@@ -43,6 +58,9 @@
 <style>
   .help {
     padding: var(--space-4);
+  }
+  .dupbox {
+    margin-top: var(--space-4);
   }
   header {
     display: flex;

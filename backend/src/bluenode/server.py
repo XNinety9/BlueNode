@@ -30,6 +30,7 @@ from .events import sanitize
 from .fields import FieldError, validate_config
 from .importers.nodered import convert as convert_node_red
 from .jsonutil import jsonable
+from .palette.routes import register as palette_register
 from .project import ID_PATTERN, Project
 from .registry import Registry, default_registry
 from .runtime import FlowDef, NodeDef, Runtime
@@ -630,6 +631,9 @@ def create_app(project_dir: Path, ui_dir: Path | None = None, registry: Registry
             media_type="application/zip",
             headers={"Content-Disposition": f'attachment; filename="bluenode-{name.replace("_", "-")}.zip"'},
         )
+
+    # ---- Manage palette: install nodes from a file or git, packs ----------
+    palette_register(app, studio, registry)
 
     # ---- endpoints created by "WebSocket" nodes in server mode --------------
     @app.websocket("/{path:path}")

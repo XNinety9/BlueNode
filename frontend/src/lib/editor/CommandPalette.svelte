@@ -23,6 +23,7 @@
   import { flows } from '../stores/flows.svelte';
   import { ui } from '../stores/ui.svelte';
   import { canvas } from './canvas';
+  import { visibleTypes } from './palettefilter';
 
   let { onclose, ondeploy }: { onclose: () => void; ondeploy: () => void } = $props();
 
@@ -93,7 +94,7 @@
     })),
     { id: 'undo', group: 'Actions', label: 'Undo', hint: 'Ctrl Z', icon: Undo2, run: inEditor(() => flows.undo()) },
     { id: 'redo', group: 'Actions', label: 'Redo', hint: 'Ctrl Shift Z', icon: Redo2, run: inEditor(() => flows.redo()) },
-    ...allTypes().filter((t) => !t.type.startsWith('subflow-') && !(flows.subflowOfType(t.type) && !flows.canPlace(t.type.slice(8)))).map<Cmd>((t) => ({
+    ...visibleTypes(allTypes(), ui.hiddenCategories).filter((t) => !t.type.startsWith('subflow-') && !(flows.subflowOfType(t.type) && !flows.canPlace(t.type.slice(8)))).map<Cmd>((t) => ({
       id: `add-${t.type}`,
       group: 'Add node',
       label: t.label,
