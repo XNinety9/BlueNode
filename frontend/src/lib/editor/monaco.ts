@@ -131,6 +131,10 @@ export function loadMonaco(): Promise<typeof Monaco> {
       import('monaco-editor/editor/editor.api'),
       import('monaco-editor/editor/editor.worker?worker'),
       import('monaco-editor/languages/definitions/python/register'),
+      // the compact fields: values coloured as JSON (with the JavaScript tokenizer: no worker), templates, commands
+      import('monaco-editor/languages/definitions/javascript/register'),
+      import('monaco-editor/languages/definitions/handlebars/register'),
+      import('monaco-editor/languages/definitions/shell/register'),
     ]);
     self.MonacoEnvironment = { getWorker: () => new EditorWorker() };
     const monaco = m as unknown as typeof Monaco;

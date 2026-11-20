@@ -150,6 +150,8 @@
           <p class="help">{selected.length} selected</p>
         {:else if p.format === 'code'}
           <CodeEditor value={String(v ?? '')} onchange={(s) => onchange(key, s)} height={300} />
+        {:else if p.format === 'value' || p.format === 'template' || p.format === 'shell'}
+          <CodeEditor value={String(v ?? '')} onchange={(s) => onchange(key, s)} format={p.format} compact />
         {:else if p.format === 'server-ref'}
           <select id="f-{key}" class="input" value={String(v ?? '')} onchange={(e) => onchange(key, e.currentTarget.value)}>
             {#each flows.tabs as tab (tab.id)}

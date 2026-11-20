@@ -78,7 +78,7 @@ class UiButton(Node):
     class Config(Node.Config):
         group: str = page_field()
         label: str = Field(default="Press me", title="Label")
-        payload: str = Field(default="toggle", title="Payload")
+        payload: str = Field(default="toggle", title="Payload", json_schema_extra={"format": "value"})
         color: str = Field(default="#3b7bff", title="Color", json_schema_extra={"format": "color"})
 
     async def on_widget(self, value: Any, send: SendFn) -> None:
@@ -122,8 +122,8 @@ class UiSwitch(Node):
     class Config(Node.Config):
         group: str = page_field()
         label: str = Field(default="Lights", title="Label")
-        on: str = Field(default="ON", title="On payload")
-        off: str = Field(default="OFF", title="Off payload")
+        on: str = Field(default="ON", title="On payload", json_schema_extra={"format": "value"})
+        off: str = Field(default="OFF", title="Off payload", json_schema_extra={"format": "value"})
 
     async def on_start(self) -> None:
         self.ui.set(False)
@@ -228,7 +228,7 @@ class UiText(Node):
     class Config(Node.Config):
         group: str = page_field()
         label: str = Field(default="Status", title="Label")
-        format: str = Field(default="{{ payload }}", title="Format")
+        format: str = Field(default="{{ payload }}", title="Format", json_schema_extra={"format": "template"})
 
     async def on_start(self) -> None:
         self._tpl = jinja2.Environment(autoescape=False, undefined=jinja2.ChainableUndefined).from_string(self.config.format)

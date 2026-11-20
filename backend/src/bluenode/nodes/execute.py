@@ -78,7 +78,7 @@ class Exec(Node):
     output_labels = ["stdout", "stderr", "exit code"]
 
     class Config(Node.Config):
-        command: str = Field(default="echo", title="Command", max_length=10000)
+        command: str = Field(default="echo", title="Command", max_length=10000, json_schema_extra={"format": "shell"})
         append_payload: bool = Field(default=True, title="Append payload")
         shell: bool = Field(default=False, title="Use shell")
         mode: Literal["wait", "stream"] = Field(default="wait", title="Output")

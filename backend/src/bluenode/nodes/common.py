@@ -56,7 +56,7 @@ class Inject(Node):
     outputs = 1
 
     class Config(Node.Config):
-        payload: str = Field(default="timestamp", title="Payload")
+        payload: str = Field(default="timestamp", title="Payload", json_schema_extra={"format": "value"})
         topic: str = Field(default="", title="Topic")
         repeat: Literal["none", "interval", "cron"] = Field(default="none", title="Repeat")
         interval: float = Field(default=60, title="Interval (s)", ge=0.1, json_schema_extra=show_if(repeat="interval"))
