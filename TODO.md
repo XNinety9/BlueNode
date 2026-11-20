@@ -15,6 +15,6 @@
 - [x] **Masquer la palette** : bouton à côté du filtre ; une poignée au bord gauche du canevas la rouvre.
 - [x] **Colonne de droite masquée complètement** : au bord droit du canevas restent Inspector, Console
       (avec le nombre de messages non lus) et Help. L'état des deux colonnes est retenu.
-- [ ] **Manage palette** : installer un nœud (.py) ou plusieurs (dépôt git), dupliquer un nœud existant
+- [x] **Manage palette** : installer un nœud (.py) ou plusieurs (dépôt git), dupliquer un nœud existant
       pour le personnaliser, afficher / cacher des catégories.
 

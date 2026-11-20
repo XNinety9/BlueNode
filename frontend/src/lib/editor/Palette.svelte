@@ -208,9 +208,11 @@
   {/if}
 </aside>
 
-<!-- a click outside the menu closes it (a click inside, the Duplicate form included, does not) -->
+<!-- a click outside the menu closes it (a click inside, the Duplicate form included, does not). The path is
+     the one at the time of the click: "Duplicate to customise…" replaces itself with the form, so the clicked
+     button is no longer in the page when the click reaches the window. -->
 <svelte:window
-  onclick={(e) => menu && !(e.target as Element).closest?.('.menu') && (menu = null)}
+  onclick={(e) => menu && !e.composedPath().some((el) => el instanceof Element && el.classList.contains('menu')) && (menu = null)}
   onkeydown={(e) => e.key === 'Escape' && (menu = null)}
 />
 

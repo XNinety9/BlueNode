@@ -171,6 +171,26 @@ subflow; changes apply to every instance.
 - Saved as `subflows/<id>.yaml` in the project. At deploy, instances are expanded into their inner
   nodes (ids `<instance>~<node>`), so subflows cost nothing at run time.
 
+## Manage palette
+
+The **Manage palette** button under the palette opens a dialog to get more nodes and shape the palette.
+
+- **Install a node from a `.py` file** (a Node Studio file shared by someone): it goes to the project's
+  `nodes/` folder, like the nodes you write in the Studio.
+- **Install a pack from a git repository** (an `https://` or `ssh://` URL, optionally a branch or tag):
+  the node files at the root of the repository go to `nodes/packs/<pack>/`. **Update** fetches the new
+  commit and shows what changes, including the node types it removes; **Remove** takes the pack away.
+  The server needs `git` (the Docker image has it).
+- **Duplicate a node** (right-click it in the palette, or its Help panel): any node, built-in included,
+  becomes a project node with a new name, opened in the Node Studio to be changed. The original stays
+  as it is.
+- **Show or hide categories** of the palette (remembered by your browser). Nodes of a hidden category
+  keep working in your flows.
+
+Installed nodes live in the project: copy the project and they follow. Before any install or update you
+see the code and the nodes it holds: **that code runs on the BlueNode server with the server's rights**,
+so install only what you trust.
+
 ## Ask an AI to build flows (MCP)
 
 BlueNode serves an [MCP](https://modelcontextprotocol.io) server at `/mcp`. Connect an AI client to it
