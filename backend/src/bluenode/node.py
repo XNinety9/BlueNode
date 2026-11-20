@@ -38,7 +38,7 @@ if TYPE_CHECKING:
 Msg = dict[str, Any]
 SendFn = Callable[..., Awaitable[None]]
 StatusColor = Literal["green", "blue", "yellow", "red", "grey"]
-Category = Literal["common", "function", "logic", "network", "dashboard", "storage", "desktop", "servers"]
+Category = Literal["common", "function", "logic", "network", "parser", "sequence", "dashboard", "storage", "desktop", "servers"]
 
 log = logging.getLogger("bluenode.node")
 
@@ -142,6 +142,8 @@ class Node:
     outputs: ClassVar[int] = 1
     output_labels: ClassVar[list[str]] = []
     widget: ClassVar[str | None] = None  # dashboard widget kind, e.g. "gauge"
+    # a node that keeps messages for later (Delay, Link call) reports completion itself, with complete()
+    defers_completion: ClassVar[bool] = False
     # servers the node needs, wired to its service ports: slot -> kind, e.g. {"broker": "mqtt"}
     uses: ClassVar[dict[str, str]] = {}
     # Markdown help shown in the editor. By default: the class docstring (its first line is
@@ -223,6 +225,14 @@ class Node:
         """Show a status under the node in the editor."""
         self._rt.set_status(self.id, {"color": color, "text": text})
 
+    def complete(self, msg: Msg) -> None:
+        """Tell the runtime this node has finished with `msg` (feeds the Complete nodes watching it).
+
+        Called for you when on_message returns; a node with `defers_completion = True` calls it when it
+        is really done, for example once the message it held back is sent.
+        """
+        self._rt.completed(self, msg)
+
     def clear_status(self) -> None:
         self._rt.set_status(self.id, None)
 
@@ -267,6 +277,9 @@ class Node:
                 raise
             except NODE_FAILURES as exc:
                 self._rt.report_error(self, exc, msg)
+            else:
+                if not type(self).defers_completion:
+                    self._rt.completed(self, msg)
 
     async def _start(self) -> None:
         await self.on_start()

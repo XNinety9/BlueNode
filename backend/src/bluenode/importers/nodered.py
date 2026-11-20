@@ -7,8 +7,10 @@ Conversion rules:
   Python code implements the rules — readable, and editable afterwards.
 - Function nodes keep their JavaScript as a comment: they must be ported by hand. Until then they
   drop messages and show a yellow status.
-- Link and junction nodes disappear: what was wired to them is wired directly to where they led
-  (within a tab; links between tabs cannot be represented and are reported).
+- Junction nodes disappear: what was wired to them is wired directly to where they led.
+- Link in, link out and link call become BlueNode's Link nodes: a channel name per link in joins
+  them, across tabs. A link out that reaches several link ins becomes one Link out per link in.
+- Complete becomes the Complete node, watching the same nodes.
 - Node-RED subflows become BlueNode subflows (ports, parameters, instances).
 - Anything else becomes a placeholder Function node (drops messages, yellow status) keeping the
   original settings as a comment, so the flow's shape is preserved.
@@ -28,7 +30,9 @@ from typing import Any
 
 import regex
 
+from ..nodes._seq import unescape
 from ..nodes.mqtt import check_broker
+from ..nodes.sequence import MAX_WAITING
 from ..project import ID_PATTERN
 
 _ID_RE = re.compile(ID_PATTERN)
@@ -48,7 +52,7 @@ def _pos(item: dict[str, Any], dx: float = NODE_W / 2, dy: float = NODE_H / 2) -
     return round(num(item.get("x")) * SCALE_X - dx), round(num(item.get("y")) * SCALE_Y - dy)
 
 MAX_FN_OUTPUTS = 10  # Function node limit
-DISSOLVED = {"link in", "link out", "junction"}
+DISSOLVED = {"junction"}
 CONFIG_TYPES = {
     "mqtt-broker", "ui_group", "ui_tab", "ui_base", "ui_spacer", "tls-config", "http proxy",
     "websocket-listener", "websocket-client", "group", "global-config",
@@ -157,11 +161,21 @@ def _units(value: Any, unit: str | None) -> float:
         return 0.0
 
 
+def _flag(value: Any, default: bool) -> bool:
+    """A Node-RED checkbox: `true` (or "true") is on; a missing value takes `default`."""
+    if value is None:
+        return default
+    return value is True or str(value).lower() == "true"
+
+
 def _prop(p: Any) -> str:
     """Node-RED property path → dotted path without the `msg.` prefix ("payload['a']" → "payload.a")."""
     text = str(p or "payload")
     text = re.sub(r"\[['\"]?([^\]'\"]+)['\"]?\]", r".\1", text)
     return text.removeprefix("msg.").strip(".") or "payload"
+
+
+_PLAIN_PATH = re.compile(r"[A-Za-z_$][\w$]*(\.[A-Za-z_$][\w$]*)*")  # a dotted property name, as a Sort key
 
 
 def _json_text(value: Any) -> str:
@@ -215,6 +229,11 @@ def _dicts(value: Any) -> list[dict[str, Any]]:
 def _first(value: Any) -> list[Any]:
     wires = _items(value)
     return _items(wires[0]) if wires else []
+
+
+def _is_return(m: dict[str, Any]) -> bool:
+    """A Node-RED link out in return mode (it answers a link call); absent or "link" is a link out to link ins."""
+    return m.get("mode") == "return"
 
 
 def _compiles(pattern: str, engine: Any) -> bool:
@@ -317,6 +336,9 @@ class Converter:
         self.broker_options: dict[str, dict[str, Any]] = {}  # Node-RED broker id -> name, client id, TLS…
         self.broker_of: dict[str, str] = {}  # converted MQTT node id -> its Node-RED broker id
         self._by_z: dict[str, list[dict[str, Any]]] | None = None  # built on first use (see members())
+        self._containers: set[str] = set()  # ids of the imported tabs and subflows (see _index_links())
+        self.link_channels: dict[str, str] = {}  # converted link in (Node-RED id) → its channel
+        self._link_plans: dict[str, list[tuple[str, str]]] = {}  # link out (Node-RED id) → [(new id, channel)]
 
     # ---- ids
 
@@ -336,6 +358,7 @@ class Converter:
     # ---- top level
 
     def run(self) -> dict[str, Any]:
+        self._index_links()
         tabs = [i for i in self.items if i["type"] == "tab"]
         subflows = [i for i in self.items if i["type"] == "subflow"]
         out_tabs = []
@@ -409,6 +432,8 @@ class Converter:
             if converted is None:
                 continue
             nodes.append(converted)
+            if m["type"] == "link out" and not _is_return(m):
+                nodes += self._link_copies(m, converted)
             wires = [list(_items(w)) for w in _items(m.get("wires"))]
             for out, extra in (extra_wires or {}).get(str(m["id"]), {}).items():
                 while len(wires) <= out:
@@ -419,16 +444,17 @@ class Converter:
                 self.report.add("warning", m, f"wires from output {dropped[0] + 1} on dropped: BlueNode allows {MAX_FN_OUTPUTS} outputs")
             for out, targets in enumerate(wires[:MAX_FN_OUTPUTS]):
                 seen: set[str] = set()
-                for t in self.resolve(targets, z, m):
+                for t in self.resolve(targets, m):
                     if t not in seen:
                         seen.add(t)
                         edges.append({"source": converted["id"], "output": out, "target": t})
         return nodes, edges
 
-    def resolve(self, targets: list[Any], z: str, src: dict[str, Any]) -> list[str]:
-        """New ids of the nodes `targets` lead to, going through links and junctions.
+    def resolve(self, targets: list[Any], src: dict[str, Any]) -> list[str]:
+        """New ids of the nodes `targets` lead to, going through junctions.
 
-        Iterative, and each node is expanded once per call: fan-out loops and long chains stay linear.
+        Iterative, and each node is expanded once per call: long junction chains stay linear. A link out that
+        reaches several link ins leads to all of the Link out nodes it became.
         """
         out: list[str] = []
         seen: set[str] = set()
@@ -444,23 +470,111 @@ class Converter:
             node = self.by_id.get(t)
             if node is None or node.get("d"):
                 continue
-            if str(node.get("z")) != z:
-                self.report.add("warning", src, "a link to another flow tab cannot be represented: wire dropped")
-                continue
-            if node["type"] not in DISSOLVED:
-                out.append(self.nid(t))
+            if not self._live(node):
+                self.report.add("warning", src, "a wire to a node that is not imported (disabled tab, or no flow): dropped")
                 continue
             if node["type"] == "junction":
-                onward = _first(node.get("wires"))
-            elif node["type"] == "link out":
-                if node.get("mode") == "return":
-                    self.report.add("warning", node, "“link out” in return mode (link call) is not supported")
-                    continue
-                onward = _items(node.get("links"))
-            else:  # link in
-                onward = _first(node.get("wires"))
-            stack += [str(x) for x in reversed(onward)]
+                stack += [str(x) for x in reversed(_first(node.get("wires")))]
+            elif node["type"] == "link out" and not _is_return(node):
+                out += [new for new, _ in self._link_plan(node)]
+            else:
+                out.append(self.nid(t))
         return out
+
+    def _live(self, node: dict[str, Any]) -> bool:
+        """True when the node is converted: enabled, not a configuration node, in an imported tab or subflow."""
+        return not node.get("d") and node["type"] not in CONFIG_TYPES and node["type"] != "tab" and str(node.get("z")) in self._containers
+
+    def _index_links(self) -> None:
+        """The imported tabs and subflows, and the channel of each link in that is imported.
+
+        Channels follow export order: a name is kept as it is by its first link in, the other ones with the
+        same name get `name-2`, `name-3`…; unnamed link ins get `link-1`, `link-2`… Taken names are skipped.
+        """
+        disabled = {str(i["id"]) for i in self.items if i["type"] == "tab" and i.get("disabled")}
+        self._containers = {str(i["id"]) for i in self.items if i["type"] in ("tab", "subflow")} - disabled
+        names = [
+            (str(i["id"]), i.get("name").strip() if isinstance(i.get("name"), str) else "")
+            for i in self.items
+            if i["type"] == "link in" and self._live(i)
+        ]
+        taken: set[str] = set()
+
+        def claim(channel: str) -> str:
+            taken.add(channel)
+            return channel
+
+        for old, name in names:  # first, each name as it is
+            if name and name not in taken:
+                self.link_channels[old] = claim(name)
+        for old, name in names:  # then the repeated names, with a suffix
+            if name and old not in self.link_channels:
+                k = 2
+                while f"{name}-{k}" in taken:
+                    k += 1
+                self.link_channels[old] = claim(f"{name}-{k}")
+        for old, _ in names:  # then the unnamed ones
+            if old not in self.link_channels:
+                k = 1
+                while f"link-{k}" in taken:
+                    k += 1
+                self.link_channels[old] = claim(f"link-{k}")
+
+    def _known_links(self, m: dict[str, Any], what: str) -> list[str]:
+        """The link ins a link out or link call names (Node-RED ids), in order, without repeats; the others are reported."""
+        found: list[str] = []
+        seen: set[str] = set()
+        for raw in _items(m.get("links")):
+            t = str(raw)
+            if t in self.link_channels:
+                if t not in seen:
+                    seen.add(t)
+                    found.append(t)
+                continue
+            node = self.by_id.get(t)
+            if node is not None and node["type"] == "link in":
+                self.report.add("warning", m, f"{what} to {t!r} ignored: that link in is not imported (disabled tab or node)")
+            else:
+                self.report.add("warning", m, f"{what} to {t!r} ignored: it is not a link in of this project")
+        return found
+
+    def _link_plan(self, m: dict[str, Any]) -> list[tuple[str, str]]:
+        """The Link out nodes one Node-RED link out becomes, as (new id, channel): one for each link in it reaches.
+
+        The first keeps the converted id, the others get `<id>-2`, `<id>-3`… A link out that reaches none keeps an
+        empty channel. Computed once, whichever of the link out and of the wires into it is converted first.
+        """
+        old = str(m["id"])
+        if old not in self._link_plans:
+            found = self._known_links(m, "link out")
+            first = self.nid(old)
+            if not found:
+                self.report.add("warning", m, "no link in is reached: the Link out keeps an empty channel")
+                plan = [(first, "")]
+            else:
+                plan = [(first, self.link_channels[found[0]])]
+                for k, target in enumerate(found[1:], start=2):
+                    plan.append((self._fresh_id(first, k), self.link_channels[target]))
+                if len(found) > 1:
+                    self.report.add("info", m, f'"link out" to {len(found)} link in nodes: one Link out per target')
+            self._link_plans[old] = plan
+        return self._link_plans[old]
+
+    def _fresh_id(self, base: str, k: int) -> str:
+        """`<base>-<k>`, or the next free suffix when that id is taken; reserved for the node that gets it."""
+        new = f"{base}-{k}"
+        while new in self._used:
+            k += 1
+            new = f"{base}-{k}"
+        self._used.add(new)
+        return new
+
+    def _link_copies(self, m: dict[str, Any], converted: dict[str, Any]) -> list[dict[str, Any]]:
+        """The extra Link out nodes of a link out that reaches several link ins: same settings, one per target, 30 px apart."""
+        return [
+            {**converted, "id": new, "y": converted["y"] + 30 * n, "config": {**converted["config"], "channel": channel}}
+            for n, (new, channel) in enumerate(self._link_plan(m)[1:], start=1)
+        ]
 
     # ---- subflows
 
@@ -504,7 +618,7 @@ class Converter:
         nodes, edges = self.graph(sid, extra)
         if _dicts(sf.get("in")):
             in_id = self.nid(f"{sid}-in")
-            for t in self.resolve(in_targets, sid, sf):
+            for t in self.resolve(in_targets, sf):
                 edges.append({"source": in_id, "output": 0, "target": t})
         params = []
         names = self.param_names(sf)
@@ -655,6 +769,51 @@ class Converter:
         if scope == "group":
             self.report.add("warning", m, "group scope is not supported: watches all nodes")
         return {}
+
+    # links and complete
+
+    def _link_in(self, m: dict[str, Any]) -> tuple[str, dict[str, Any]]:
+        return "link-in", {"channel": self.link_channels.get(str(m["id"]), "")}
+
+    def _link_out(self, m: dict[str, Any]) -> tuple[str, dict[str, Any]]:
+        if _is_return(m):
+            return "link-out", {"mode": "return"}
+        if m.get("mode") not in (None, "link"):
+            self.report.add("warning", m, f"link mode {m.get('mode')!r} is not supported: sent like a link")
+        return "link-out", {"mode": "send", "channel": self._link_plan(m)[0][1]}
+
+    def _link_call(self, m: dict[str, Any]) -> tuple[str, dict[str, Any]]:
+        if m.get("linkType") == "dynamic":
+            channel = ""  # the channel comes from msg.target
+        else:
+            found = self._known_links(m, "link call")
+            if found:
+                channel = self.link_channels[found[0]]
+                if len(found) > 1:
+                    self.report.add("warning", m, f"a link call reaches one link in: the first ({channel!r}) is used")
+            else:
+                channel = ""
+                self.report.add("warning", m, "no link in is reached: the Link call takes its channel from msg.target")
+        timeout = self._number_field(m, "timeout", 30.0)
+        if timeout <= 0:
+            self.report.add("warning", m, f"timeout {m.get('timeout')!r} is not above 0: 30 s instead")
+            timeout = 30.0
+        return "link-call", {"channel": channel, "timeout": timeout}
+
+    def _complete(self, m: dict[str, Any]) -> tuple[str, dict[str, Any]]:
+        watched: list[str] = []
+        for raw in _items(m.get("scope")):
+            t = str(raw)
+            if t in watched:
+                continue
+            node = self.by_id.get(t)
+            if node is None or node["type"] in DISSOLVED or not self._live(node) or str(node.get("z")) != str(m.get("z")):
+                self.report.add("warning", m, f"watched node {t!r} is not an active node of this flow: ignored")
+                continue
+            watched.append(t)
+        if not watched:
+            self.report.add("warning", m, "watches nothing: its scope has no active node of this flow")
+        return "complete", {"nodes": [self.nid(t) for t in watched]}
 
     def param_names(self, sf: dict[str, Any]) -> list[str]:
         """Parameter names of a Node-RED subflow, valid and unique once sanitized ("a b" and "a_b"…)."""
@@ -983,25 +1142,202 @@ class Converter:
             band = abs(band)
         return "filter", {"mode": "deadband", "band": band}
 
+    # field helpers of the parsers and sequence nodes: each returns a valid value, warns when it had to replace one
+
+    def _text_field(self, m: dict[str, Any], key: str, default: str) -> str:
+        """A text field: missing takes `default`; a number is written as text; anything else is reported."""
+        value = m.get(key)
+        if value is None:
+            return default
+        if isinstance(value, (str, int, float)) and not isinstance(value, bool):
+            return str(value)
+        self.report.add("warning", m, f"invalid {key} {value!r}: {default!r} instead")
+        return default
+
+    def _choice(self, m: dict[str, Any], key: str, options: dict[str, str], default: str) -> str:
+        """A Node-RED choice mapped to BlueNode's value; a missing one takes `default`, an unknown one is reported."""
+        value = m.get(key)
+        if value is None:
+            return default
+        if isinstance(value, str) and value in options:
+            return options[value]
+        self.report.add("warning", m, f"{key} {value!r} is not supported: {default!r} is used instead")
+        return default
+
+    def _amount(self, m: dict[str, Any], key: str, default: float, cast: Any, least: float) -> Any:
+        """A number Node-RED keeps as text (`"5"`, `""`): below `least` it is raised to `least`, with a warning."""
+        value = self._number_field(m, key, float(default))
+        if value < least:
+            self.report.add("warning", m, f"{key} {m.get(key)!r} is below {least:g}: {least:g} instead")
+            value = least
+        return cast(value)
+
     def _json(self, m: dict[str, Any]) -> tuple[str, dict[str, Any]]:
-        prop = _prop(m.get("property"))
-        action = m.get("action") or ""
-        if m.get("pretty") in (True, "true"):
-            self.report.add("warning", m, "pretty output is not supported: the JSON text is compact")
-        body = [f"value = _get(msg, {prop!r})"]
-        if action == "obj":
-            body += ["if isinstance(value, (str, bytes)):", f"    _set(msg, {prop!r}, json.loads(value))"]
-        elif action == "str":
-            body += ["if not isinstance(value, str):", f"    _set(msg, {prop!r}, json.dumps(value))"]
+        if m.get("schema") not in (None, ""):
+            self.report.add("warning", m, "schema is not supported: the JSON is not checked against it")
+        action = self._choice(m, "action", {"": "auto", "obj": "to object", "str": "to text"}, "auto")
+        return "json", {
+            "property": _prop(m.get("property")),
+            "action": action,
+            "pretty": _flag(m.get("pretty"), False),
+        }
+
+    def _yaml(self, m: dict[str, Any]) -> tuple[str, dict[str, Any]]:
+        return "yaml", {"property": _prop(m.get("property")), "action": "auto"}
+
+    def _xml(self, m: dict[str, Any]) -> tuple[str, dict[str, Any]]:
+        return "xml", {
+            "property": _prop(m.get("property")),
+            "action": "auto",
+            "attr_key": self._text_field(m, "attr", "$") or "$",
+            "text_key": self._text_field(m, "chr", "_") or "_",
+        }
+
+    def _csv_separator(self, m: dict[str, Any]) -> str:
+        sep = self._text_field(m, "sep", ",")
+        if sep == "\t":  # a real tab, as Node-RED stores the choice: BlueNode reads the escape \t
+            return "\\t"
+        if len(unescape(sep)) == 1:
+            return sep
+        self.report.add("warning", m, f"separator {sep!r} is not one character: ',' instead")
+        return ","
+
+    def _csv(self, m: dict[str, Any]) -> tuple[str, dict[str, Any]]:
+        if m.get("quo") not in (None, '"'):
+            self.report.add("warning", m, f"quote character {m.get('quo')!r} is not supported: '\"' is used")
+        if m.get("ret") not in (None, "\n", "\\n"):  # Node-RED exports the escape, backslash + n
+            self.report.add("warning", m, f"line ending {m.get('ret')!r} is not supported: a line feed is used")
+        if _flag(m.get("include_null_values"), False):
+            self.report.add("warning", m, "include null values is not supported: the option is ignored")
+        if _flag(m.get("strict"), False):
+            self.report.add("warning", m, "strict is not supported: the option is ignored")
+        return "csv", {
+            "columns": self._text_field(m, "temp", ""),
+            "separator": self._csv_separator(m),
+            "header_in": _flag(m.get("hdrin"), False),
+            "skip": self._amount(m, "skip", 0, int, 0),
+            "parse_numbers": _flag(m.get("strings"), True),
+            "keep_empty": _flag(m.get("include_empty_strings"), False),
+            "output": self._choice(m, "multi", {"one": "one message per row", "mult": "a single array"}, "one message per row"),
+            "header_out": self._choice(m, "hdrout", {"none": "never", "all": "always", "once": "first message only"}, "never"),
+        }
+
+    def _html(self, m: dict[str, Any]) -> tuple[str, dict[str, Any]]:
+        if m.get("outproperty") not in (None, "payload"):
+            self.report.add("warning", m, f"outproperty {m.get('outproperty')!r} is not supported: the result is written to msg.payload")
+        return "html", {
+            "property": _prop(m.get("property")),
+            "selector": self._text_field(m, "tag", ""),
+            "output": self._choice(m, "ret", {"html": "html", "text": "text", "attr": "attributes"}, "html"),
+            "send": self._choice(m, "as", {"single": "a single array", "multi": "one message per element"}, "a single array"),
+        }
+
+    def _split(self, m: dict[str, Any]) -> tuple[str, dict[str, Any]]:
+        kind = m.get("spltType")
+        if _flag(m.get("stream"), False):
+            self.report.add("warning", m, "stream is not supported: the whole message is split at once")
+        out: dict[str, Any] = {}
+        if kind == "len":
+            out["text_by"] = "length"
+            out["text_length"] = self._amount(m, "splt", 1, int, 1)
         else:
-            body += [
-                "if isinstance(value, (str, bytes)):",
-                f"    _set(msg, {prop!r}, json.loads(value))",
-                "else:",
-                f"    _set(msg, {prop!r}, json.dumps(value))",
-            ]
-        body.append("return msg")
-        return self._python(m, "a JSON node, converted to Python", body, {"json"}, 1)
+            out["text_by"] = "separator"
+            if kind == "bin":
+                self.report.add("warning", m, "spltType 'bin' (binary) is not supported: split at each line feed instead")
+                out["separator"] = "\\n"
+            elif kind not in (None, "str"):
+                self.report.add("warning", m, f"spltType {kind!r} is not supported: split by the separator instead")
+                out["separator"] = "\\n"
+            else:
+                splt = self._text_field(m, "splt", "\\n")
+                if not splt:
+                    self.report.add("warning", m, "splt is empty: a split needs a separator: a line feed instead")
+                    splt = "\\n"
+                out["separator"] = splt
+        out["array_length"] = self._amount(m, "arraySplt", 1, int, 1)
+        out["key_to"] = self._text_field(m, "addname", "")
+        return "split", out
+
+    def _join(self, m: dict[str, Any]) -> tuple[str, dict[str, Any]]:
+        if m.get("key") not in (None, "topic"):
+            self.report.add("warning", m, f"key {m.get('key')!r} is not supported: messages are joined by their msg.parts")
+        if _flag(m.get("accumulate"), False):
+            self.report.add("warning", m, "accumulate is not supported: the joined message is sent once complete")
+        if m.get("mode") == "reduce":
+            self.report.add("warning", m, "mode 'reduce' is not supported: the messages are joined as an array")
+        mode = self._choice(m, "mode", {"auto": "automatic", "custom": "manual", "reduce": "manual"}, "automatic")
+        if mode == "automatic":
+            return "join", {"mode": "automatic"}
+        if m.get("build") == "buffer":
+            self.report.add("warning", m, "build 'buffer' is not supported: an array is created instead")
+        build = self._choice(
+            m,
+            "build",
+            {"array": "an array", "string": "a text", "object": "an object", "merged": "a merged object", "buffer": "an array"},
+            "an array",
+        )
+        out: dict[str, Any] = {
+            "mode": "manual",
+            "property": "" if m.get("propertyType") == "full" else _prop(m.get("property")),
+            "build": build,
+        }
+        if build == "a text":
+            out["joiner"] = self._text_field(m, "joiner", "\\n")
+        out["count"] = self._amount(m, "count", 0, int, 0)
+        out["timeout"] = self._amount(m, "timeout", 0.0, float, 0.0)
+        return "join", out
+
+    def _jsonata_key(self, m: dict[str, Any], field: str, fallback: str) -> str:
+        """A Sort key written in JSONata: a plain property path ("$.t" → "t") is kept, any other expression is refused."""
+        expr = self._text_field(m, field, "").strip().removeprefix("$.")
+        if expr in ("", "$"):
+            return ""
+        if _PLAIN_PATH.fullmatch(expr):
+            return expr
+        self.report.add("warning", m, f"{field} {expr!r} is a JSONata expression, not a plain property path: {fallback} is used instead")
+        return ""
+
+    def _sort(self, m: dict[str, Any]) -> tuple[str, dict[str, Any]]:
+        order = self._choice(m, "order", {"ascending": "ascending", "descending": "descending"}, "ascending")
+        as_numbers = _flag(m.get("as_num"), False)
+        if self._choice(m, "targetType", {"msg": "msg", "seq": "seq"}, "msg") == "seq":
+            if self._choice(m, "seqKeyType", {"msg": "msg", "jsonata": "jsonata"}, "msg") == "jsonata":
+                key = self._jsonata_key(m, "seqKey", "msg.payload")
+            else:
+                key = _prop(m.get("seqKey"))
+            return "sort", {"target": "a sequence of messages", "key": key, "order": order, "as_numbers": as_numbers}
+        if self._choice(m, "msgKeyType", {"elem": "elem", "jsonata": "jsonata"}, "elem") == "jsonata":
+            key = self._jsonata_key(m, "msgKey", "the item itself")
+        else:
+            key = ""
+        return "sort", {
+            "target": "a list in the message", "property": _prop(m.get("target")), "key": key,
+            "order": order, "as_numbers": as_numbers,
+        }  # fmt: skip
+
+    def _batch(self, m: dict[str, Any]) -> tuple[str, dict[str, Any]]:
+        if m.get("mode") == "concat":
+            self.report.add("warning", m, "mode 'concat' (concatenate) is not supported: messages are grouped by count instead")
+            mode = "count"
+        else:
+            mode = self._choice(m, "mode", {"count": "count", "interval": "interval"}, "count")
+        if mode == "interval":
+            seconds = self._number_field(m, "interval", 10.0)
+            if seconds <= 0:
+                self.report.add("warning", m, f"interval {m.get('interval')!r} is not above 0: 10 s instead")
+                seconds = 10.0
+            if _flag(m.get("allowEmptySequence"), False):
+                self.report.add("warning", m, "allow empty sequence is not supported: nothing is sent for a period without messages")
+            return "batch", {"mode": "interval", "interval": seconds}
+        count = self._amount(m, "count", 10, int, 1)
+        if count > MAX_WAITING:
+            self.report.add("warning", m, f"count {m.get('count')!r} is above {MAX_WAITING}: {MAX_WAITING} messages per group instead")
+            count = MAX_WAITING
+        overlap = self._amount(m, "overlap", 0, int, 0)
+        if overlap >= count:
+            self.report.add("warning", m, f"overlap {m.get('overlap')!r} is not below {count} messages per group: {count - 1} instead")
+            overlap = count - 1
+        return "batch", {"mode": "count", "count": count, "overlap": overlap}
 
     # network
 
@@ -1263,11 +1599,13 @@ HANDLERS = {
     "inject": "_inject", "debug": "_debug", "comment": "_comment", "catch": "_catch", "status": "_status",
     "function": "_function", "template": "_template", "switch": "_switch", "change": "_change",
     "range": "_range", "delay": "_delay", "trigger": "_trigger", "rbe": "_rbe", "filter": "_rbe", "json": "_json",
-    "mqtt in": "_mqtt_in", "mqtt out": "_mqtt_out", "http in": "_http_in", "http response": "_http_response",
+    "yaml": "_yaml", "xml": "_xml", "csv": "_csv", "html": "_html", "split": "_split", "join": "_join",
+    "sort": "_sort", "batch": "_batch", "mqtt in": "_mqtt_in", "mqtt out": "_mqtt_out", "http in": "_http_in", "http response": "_http_response",
     "http request": "_http_request", "websocket in": "_websocket", "websocket out": "_websocket",
     "ui_gauge": "_ui_gauge", "ui_chart": "_ui_chart", "ui_switch": "_ui_switch", "ui_slider": "_ui_slider",
     "ui_button": "_ui_button", "ui_text": "_ui_text", "ui_toast": "_ui_toast", "file": "_file", "file in": "_file_in",
     "exec": "_exec", "watch": "_watch",
+    "link in": "_link_in", "link out": "_link_out", "link call": "_link_call", "complete": "_complete",
 }  # fmt: skip
 
 

@@ -1,3 +1,5 @@
+import { SIDE_DEFAULT } from '../editor/sidewidth';
+
 export type View = 'editor' | 'dashboard' | 'studio';
 export type Theme = 'light' | 'dark';
 
@@ -13,6 +15,43 @@ function readTheme(): Theme {
 function readQuery(): URLSearchParams {
   const q = location.hash.indexOf('?');
   return new URLSearchParams(q >= 0 ? location.hash.slice(q + 1) : '');
+}
+
+function readSideWidth(): number {
+  try {
+    const w = Number(localStorage.getItem('bn-side-width'));
+    if (w > 0) return w;
+  } catch {}
+  return SIDE_DEFAULT;
+}
+
+function readFlag(key: string, fallback: boolean): boolean {
+  try {
+    const v = localStorage.getItem(key);
+    if (v === '1' || v === '0') return v === '1';
+  } catch {}
+  return fallback;
+}
+
+function writeFlag(key: string, value: boolean) {
+  try {
+    localStorage.setItem(key, value ? '1' : '0');
+  } catch {}
+}
+
+/** a JSON list of strings stored under `key`; [] when missing or not a list */
+function readList(key: string): string[] {
+  try {
+    const v: unknown = JSON.parse(localStorage.getItem(key) ?? 'null');
+    if (Array.isArray(v)) return v.filter((x): x is string => typeof x === 'string');
+  } catch {}
+  return [];
+}
+
+function writeList(key: string, value: string[]) {
+  try {
+    localStorage.setItem(key, JSON.stringify(value));
+  } catch {}
 }
 
 function readView(): View {
@@ -39,7 +78,42 @@ class UI {
     this.sideTab = 'help';
     this.sideOpen = true;
   }
-  sideOpen = $state(true);
+  /** the editor's right column (Inspector, Console, Help): hidden entirely when closed; remembered */
+  #sideOpen = $state(readFlag('bn-side-open', true));
+  get sideOpen(): boolean {
+    return this.#sideOpen;
+  }
+  set sideOpen(open: boolean) {
+    this.#sideOpen = open;
+    writeFlag('bn-side-open', open);
+  }
+  /** the editor's left column (the palette of nodes); remembered */
+  #paletteShown = $state(readFlag('bn-palette-shown', true));
+  get paletteShown(): boolean {
+    return this.#paletteShown;
+  }
+  set paletteShown(shown: boolean) {
+    this.#paletteShown = shown;
+    writeFlag('bn-palette-shown', shown);
+  }
+  /** ids of the palette categories the user hid (left out of the palette and Ctrl+K); remembered */
+  #hiddenCategories = $state(readList('bn-hidden-categories'));
+  get hiddenCategories(): string[] {
+    return this.#hiddenCategories;
+  }
+  set hiddenCategories(ids: string[]) {
+    this.#hiddenCategories = ids;
+    writeList('bn-hidden-categories', ids);
+  }
+  /** width of the editor's right column as the user dragged it (clamped to the window when shown) */
+  sideWidth = $state(readSideWidth());
+
+  setSideWidth(width: number) {
+    this.sideWidth = width;
+    try {
+      localStorage.setItem('bn-side-width', String(width));
+    } catch {}
+  }
 
   constructor() {
     window.addEventListener('hashchange', () => {

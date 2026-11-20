@@ -7,6 +7,7 @@ import json
 import logging
 import math
 import os
+import secrets
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Annotated, Any, Literal
@@ -29,6 +30,7 @@ from .events import sanitize
 from .fields import FieldError, validate_config
 from .importers.nodered import convert as convert_node_red
 from .jsonutil import jsonable
+from .palette.routes import register as palette_register
 from .project import ID_PATTERN, Project
 from .registry import Registry, default_registry
 from .runtime import FlowDef, NodeDef, Runtime
@@ -77,6 +79,7 @@ class ApiEdge(BaseModel):
 class ApiTab(BaseModel):
     id: ID
     label: str = Field(max_length=200)
+    owner: Literal["", "ai"] = ""  # "ai": a tab an AI client made through /mcp
     nodes: list[ApiNode] = Field(default_factory=list, max_length=5000)
     edges: list[ApiEdge] = Field(default_factory=list, max_length=20000)
 
@@ -221,7 +224,7 @@ def flows_to_api(flows: list[FlowDef], subflows: list[SubflowDef] | None = None)
     tabs = []
     for f in flows:
         nodes, edges = _graph_api(f.nodes)
-        tabs.append(ApiTab(id=f.id, label=f.label, nodes=nodes, edges=edges))
+        tabs.append(ApiTab(id=f.id, label=f.label, owner=f.owner, nodes=nodes, edges=edges))
     subs = []
     for sf in subflows or []:
         nodes, edges = _graph_api(sf.nodes)
@@ -263,7 +266,7 @@ def _graph_defs(tab: ApiTab, registry: Registry | None) -> list[NodeDef]:
 
 
 def api_to_flows(data: ApiFlows, registry: Registry) -> list[FlowDef]:
-    return [FlowDef(id=tab.id, label=tab.label, nodes=_graph_defs(tab, registry)) for tab in data.tabs]
+    return [FlowDef(id=tab.id, label=tab.label, nodes=_graph_defs(tab, registry), owner=tab.owner) for tab in data.tabs]
 
 
 def api_to_subflows(data: ApiFlows, registry: Registry) -> list[SubflowDef]:
@@ -318,6 +321,27 @@ def same_origin(headers: Any) -> bool:
 # ----------------------------------------------------------------- the app
 
 
+class _McpEndpoint:
+    """ASGI wrapper of the MCP app: one endpoint at /mcp (with or without the trailing slash), and the
+    optional bearer token."""
+
+    def __init__(self, inner: Any, token: str | None) -> None:
+        self.inner = inner
+        self.token = token
+
+    async def __call__(self, scope: Any, receive: Any, send: Any) -> None:
+        if scope["type"] == "http":
+            if self.token is not None:
+                auth = dict(scope.get("headers") or []).get(b"authorization", b"").decode("latin-1")
+                if not secrets.compare_digest(auth, f"Bearer {self.token}"):
+                    body = b'{"detail": "missing or wrong MCP token"}'
+                    await send({"type": "http.response.start", "status": 401, "headers": [(b"content-type", b"application/json")]})
+                    await send({"type": "http.response.body", "body": body})
+                    return
+            scope = {**scope, "path": "/", "raw_path": b"/", "root_path": ""}
+        await self.inner(scope, receive, send)
+
+
 def create_app(project_dir: Path, ui_dir: Path | None = None, registry: Registry | None = None) -> FastAPI:
     registry = registry or default_registry()
     runtime = Runtime(registry)
@@ -336,7 +360,8 @@ def create_app(project_dir: Path, ui_dir: Path | None = None, registry: Registry
         sync_types(registry, subflows)
         await runtime.deploy(flows, subflows)
         await watchdog.start()
-        yield
+        async with app.state.mcp.session_manager.run():
+            yield
         await watchdog.stop()
         await runtime.stop()
 
@@ -360,9 +385,10 @@ def create_app(project_dir: Path, ui_dir: Path | None = None, registry: Registry
     async def http_in_nodes(request: Request, call_next):  # noqa: ANN001, ANN202
         table = runtime.services.get("http")
         path = request.url.path
-        if path.startswith("/api/") and not same_origin(request.headers):
+        ours = path.startswith("/api/") or path == "/mcp" or path.startswith("/mcp/")  # not HTTP-in endpoints
+        if ours and not same_origin(request.headers):
             return JSONResponse({"detail": "cross-site request refused"}, 403)
-        node = table.match(request.method, path) if table and not path.startswith("/api/") else None
+        node = table.match(request.method, path) if table and not ours else None
         if node is None:
             return await call_next(request)
         body = await request.body()
@@ -416,26 +442,68 @@ def create_app(project_dir: Path, ui_dir: Path | None = None, registry: Registry
 
     deploying = asyncio.Lock()  # two editors deploying at once: what runs and what is saved must match
 
+    async def deploy_locked(data: ApiFlows) -> dict[str, Any]:
+        """Deploy and save. The caller holds `deploying`."""
+        subflows = api_to_subflows(data, registry)
+        # instance node types follow their subflow (palette, outputs, parameter form)
+        if sync_types(registry, subflows):
+            runtime.bus.emit({"t": "catalog"})
+        flows = api_to_flows(data, registry)
+        res = await runtime.deploy(flows, subflows)
+        await asyncio.to_thread(project.save_flows, flows, subflows)
+        return {
+            "rev": runtime.rev,
+            "started": res.started,
+            "stopped": res.stopped,
+            "errors": res.errors,
+            "field_errors": res.field_errors,
+        }
+
+    # the AI's changes to its own tabs (imported here: the workspace module imports this one)
+    from .ai.workspace import AiConflict, AiWorkspace
+
+    def current_flows() -> ApiFlows:
+        return flows_to_api(runtime.flows, runtime.subflows)
+
+    # the same lock as the editor's deploy: an AI change reads what is deployed and applies it in one go
+    ai = AiWorkspace(current=current_flows, apply=deploy_locked, bus=runtime.bus, lock=deploying)
+    app.state.ai = ai
+
+    # the MCP server, at /mcp: an AI client builds and runs flows in its own tabs through the workspace
+    from mcp.server.transport_security import TransportSecuritySettings
+
+    from .ai.mcp_server import build_mcp
+
+    mcp = build_mcp(ai, runtime, registry, current_flows)
+    app.state.mcp = mcp
+    mcp_http = mcp.streamable_http_app(
+        streamable_http_path="/",
+        json_response=True,
+        stateless_http=True,
+        # like the REST API, any host may call it (a LAN server, a desktop app); BLUENODE_MCP_TOKEN guards it
+        transport_security=TransportSecuritySettings(enable_dns_rebinding_protection=False),
+    )
+    mcp_endpoint = _McpEndpoint(mcp_http, os.environ.get("BLUENODE_MCP_TOKEN") or None)
+    app.add_route("/mcp", mcp_endpoint, methods=["GET", "POST", "DELETE"])  # exact: no redirect to /mcp/
+    app.mount("/mcp", mcp_endpoint)
+
     @app.put("/api/flows")
     async def deploy(data: ApiFlows, base: int | None = None) -> dict[str, Any]:
         """Deploy. `base`: the deploy the editor started from — refused (409) if another editor deployed since."""
         async with deploying:
             if base is not None and base != runtime.rev:
                 raise HTTPException(409, f"the flows were deployed from another editor (rev {runtime.rev}, yours {base})")
-            subflows = api_to_subflows(data, registry)
-            # instance node types follow their subflow (palette, outputs, parameter form)
-            if sync_types(registry, subflows):
-                runtime.bus.emit({"t": "catalog"})
-            flows = api_to_flows(data, registry)
-            res = await runtime.deploy(flows, subflows)
-            await asyncio.to_thread(project.save_flows, flows, subflows)
-            return {
-                "rev": runtime.rev,
-                "started": res.started,
-                "stopped": res.stopped,
-                "errors": res.errors,
-                "field_errors": res.field_errors,
-            }
+            return await deploy_locked(data)
+
+    @app.post("/api/ai/undo/{change_id}")
+    async def ai_undo(change_id: str) -> dict[str, int]:
+        try:
+            rev = await ai.undo(change_id)
+        except KeyError as exc:
+            raise HTTPException(404, f"no AI change {change_id!r} to undo (only the last 50 are kept)") from exc
+        except AiConflict as exc:
+            raise HTTPException(409, str(exc)) from exc
+        return {"rev": rev}
 
     @app.post("/api/import/node-red")
     async def import_node_red(body: NodeRedImport) -> dict[str, Any]:
@@ -563,6 +631,9 @@ def create_app(project_dir: Path, ui_dir: Path | None = None, registry: Registry
             media_type="application/zip",
             headers={"Content-Disposition": f'attachment; filename="bluenode-{name.replace("_", "-")}.zip"'},
         )
+
+    # ---- Manage palette: install nodes from a file or git, packs ----------
+    palette_register(app, studio, registry)
 
     # ---- endpoints created by "WebSocket" nodes in server mode --------------
     @app.websocket("/{path:path}")

@@ -1,6 +1,6 @@
 <script lang="ts">
   import { SvelteFlowProvider } from '@xyflow/svelte';
-  import { SlidersVertical, Bug, PanelRightClose, PanelRightOpen, BookOpen } from '@lucide/svelte';
+  import { SlidersVertical, Bug, PanelRightClose, PanelLeftOpen, BookOpen } from '@lucide/svelte';
   import Palette from './Palette.svelte';
   import FlowCanvas from './FlowCanvas.svelte';
   import Inspector from './Inspector.svelte';
@@ -9,6 +9,7 @@
   import { live } from '../stores/live.svelte';
   import { flows } from '../stores/flows.svelte';
   import { ui } from '../stores/ui.svelte';
+  import { SIDE_DEFAULT, clampSideWidth } from './sidewidth';
 
   // ids are monotonic, so this stays correct once the console buffer is capped
   const lastId = $derived(live.debug.at(-1)?.id ?? 0);
@@ -17,10 +18,79 @@
   $effect(() => {
     if (ui.sideTab === 'debug') seen = lastId;
   });
+
+  // the right column is resized by dragging its left border (double-click: back to the default)
+  let innerWidth = $state(window.innerWidth);
+  let editorEl: HTMLDivElement | undefined = $state();
+  let dragging = $state(false);
+  const sideWidth = $derived(clampSideWidth(ui.sideWidth, innerWidth));
+
+  function startResize(e: PointerEvent) {
+    if (e.button !== 0 || !editorEl) return;
+    e.preventDefault();
+    const handle = e.currentTarget as HTMLElement;
+    handle.setPointerCapture(e.pointerId);
+    const right = editorEl.getBoundingClientRect().right;
+    dragging = true;
+    const move = (ev: PointerEvent) => ui.setSideWidth(clampSideWidth(right - ev.clientX, innerWidth));
+    const stop = () => {
+      dragging = false;
+      handle.removeEventListener('pointermove', move);
+      handle.removeEventListener('pointerup', stop);
+      handle.removeEventListener('pointercancel', stop);
+    };
+    handle.addEventListener('pointermove', move);
+    handle.addEventListener('pointerup', stop);
+    handle.addEventListener('pointercancel', stop);
+  }
+
+  function openSide(tab: 'inspector' | 'debug' | 'help') {
+    ui.sideTab = tab;
+    ui.sideOpen = true;
+  }
+
+  function resizeByKey(e: KeyboardEvent) {
+    const step = e.shiftKey ? 64 : 16;
+    if (e.key === 'ArrowLeft') ui.setSideWidth(clampSideWidth(sideWidth + step, innerWidth));
+    else if (e.key === 'ArrowRight') ui.setSideWidth(clampSideWidth(sideWidth - step, innerWidth));
+    else return;
+    e.preventDefault();
+  }
 </script>
 
-<div class="editor" class:closed={!ui.sideOpen}>
+<svelte:window bind:innerWidth />
+
+<div
+  class="editor"
+  class:closed={!ui.sideOpen}
+  class:no-palette={!ui.paletteShown}
+  class:dragging
+  style:--side-w="{sideWidth}px"
+  bind:this={editorEl}
+>
   <Palette />
+
+  <!-- a hidden column leaves only a small handle on the edge of the canvas, to bring it back -->
+  {#if !ui.paletteShown}
+    <button class="edge left" onclick={() => (ui.paletteShown = true)} title="Show the palette" aria-label="Show the palette">
+      <PanelLeftOpen size={15} />
+    </button>
+  {/if}
+  {#if !ui.sideOpen}
+    <div class="edge right" role="toolbar" aria-label="Side panel">
+      <button onclick={() => openSide('inspector')} title="Inspector" aria-label="Inspector">
+        <SlidersVertical size={15} />
+        {#if flows.selected}<span class="dot"></span>{/if}
+      </button>
+      <button onclick={() => openSide('debug')} title="Console" aria-label="Console">
+        <Bug size={15} />
+        {#if unread}<span class="count">{unread > 99 ? '99+' : unread}</span>{/if}
+      </button>
+      <button onclick={() => openSide('help')} title="Help" aria-label="Help">
+        <BookOpen size={15} />
+      </button>
+    </div>
+  {/if}
 
   <SvelteFlowProvider>
     <FlowCanvas
@@ -34,6 +104,22 @@
   </SvelteFlowProvider>
 
   <aside class="side">
+    {#if ui.sideOpen}
+      <!-- a focusable separator is a widget (ARIA), which Svelte does not know: -->
+      <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
+      <div
+        class="resizer"
+        role="separator"
+        aria-orientation="vertical"
+        aria-label="Resize the side panel"
+        aria-valuenow={sideWidth}
+        tabindex="0"
+        title="Drag to resize · double-click to reset"
+        onpointerdown={startResize}
+        ondblclick={() => ui.setSideWidth(SIDE_DEFAULT)}
+        onkeydown={resizeByKey}
+      ></div>
+    {/if}
     <div class="side-tabs">
       <button class:active={ui.sideTab === 'inspector'} onclick={() => ((ui.sideTab = 'inspector'), (ui.sideOpen = true))}>
         <SlidersVertical size={14} /> Inspector
@@ -46,8 +132,8 @@
       <button class:active={ui.sideTab === 'help'} onclick={() => ((ui.sideTab = 'help'), (ui.sideOpen = true))}>
         <BookOpen size={14} /> Help
       </button>
-      <button class="collapse" onclick={() => (ui.sideOpen = !ui.sideOpen)} title={ui.sideOpen ? 'Collapse' : 'Expand'}>
-        {#if ui.sideOpen}<PanelRightClose size={15} />{:else}<PanelRightOpen size={15} />{/if}
+      <button class="collapse" onclick={() => (ui.sideOpen = false)} title="Hide the side panel" aria-label="Hide the side panel">
+        <PanelRightClose size={15} />
       </button>
     </div>
     {#if ui.sideOpen}
@@ -67,20 +153,120 @@
 <style>
   .editor {
     display: grid;
-    grid-template-columns: 232px minmax(0, 1fr) 380px;
+    --pal-w: 232px;
+    position: relative;
+    grid-template-columns: var(--pal-w) minmax(0, 1fr) var(--side-w, 380px);
     height: 100%;
     transition: grid-template-columns 260ms var(--ease);
   }
+  .editor.dragging {
+    transition: none;
+    cursor: col-resize;
+    user-select: none;
+  }
+  .editor.no-palette {
+    --pal-w: 0px;
+  }
   .editor.closed {
-    grid-template-columns: 232px minmax(0, 1fr) 52px;
+    grid-template-columns: var(--pal-w) minmax(0, 1fr) 0px;
+  }
+  /* a hidden column keeps its grid cell (0 wide), so the canvas stays in the middle one */
+  .editor.no-palette :global(.palette),
+  .editor.closed .side {
+    visibility: hidden;
+    overflow: hidden;
+    border: 0;
+  }
+  .edge {
+    position: absolute;
+    top: 50%;
+    translate: 0 -50%;
+    z-index: 6;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    padding: 4px;
+    border: 1px solid var(--border);
+    background: var(--surface);
+    box-shadow: var(--shadow-sm, 0 1px 3px rgb(0 0 0 / 0.08));
+    color: var(--text-2);
+  }
+  .edge.left {
+    left: var(--pal-w);
+    border-left: 0;
+    border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
+    padding: 10px 4px;
+  }
+  .edge.right {
+    right: 0;
+    border-right: 0;
+    border-radius: var(--radius-sm) 0 0 var(--radius-sm);
+  }
+  .edge.left:hover,
+  .edge.right button:hover {
+    color: var(--text);
+    background: var(--surface-hover);
+  }
+  .edge.right button {
+    position: relative;
+    display: grid;
+    place-items: center;
+    width: 30px;
+    height: 30px;
+    border: 0;
+    border-radius: var(--radius-sm);
+    background: none;
+    color: inherit;
+  }
+  .edge .dot {
+    position: absolute;
+    top: 5px;
+    right: 5px;
+  }
+  .edge .count {
+    position: absolute;
+    top: -4px;
+    right: -6px;
+    padding: 0 4px;
+    line-height: 14px;
+    font-size: 9px;
   }
   .side {
+    position: relative;
     display: flex;
     flex-direction: column;
     min-height: 0;
     min-width: 0;
     background: var(--surface);
     border-left: 1px solid var(--border);
+  }
+  .resizer {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: -4px;
+    width: 8px;
+    cursor: col-resize;
+    z-index: 5;
+    touch-action: none;
+  }
+  .resizer::after {
+    content: '';
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: 3px;
+    width: 2px;
+    background: transparent;
+    transition: background 150ms var(--ease);
+  }
+  .resizer:hover::after,
+  .resizer:focus-visible::after,
+  .dragging .resizer::after {
+    background: var(--accent);
+  }
+  .resizer:focus-visible {
+    outline: none;
   }
   .side-tabs {
     display: flex;
@@ -89,15 +275,6 @@
     height: 40px;
     padding: 0 var(--space-2);
     border-bottom: 1px solid var(--border);
-  }
-  .closed .side-tabs {
-    flex-direction: column;
-    height: auto;
-    padding: var(--space-2) 0;
-    border: 0;
-  }
-  .closed .side-tabs button:not(.collapse) {
-    display: none;
   }
   .side-tabs button {
     display: flex;
@@ -125,9 +302,6 @@
     width: 32px;
     justify-content: center;
     padding: 0 !important;
-  }
-  .closed .collapse {
-    margin: 0;
   }
   .dot {
     width: 6px;
@@ -157,10 +331,13 @@
      no column, and the canvas would otherwise land in the palette's empty one */
   @media (max-width: 900px) {
     .editor {
-      grid-template-columns: minmax(0, 1fr) 320px;
+      grid-template-columns: minmax(0, 1fr) var(--side-w, 320px);
     }
     .editor.closed {
-      grid-template-columns: minmax(0, 1fr) 52px;
+      grid-template-columns: minmax(0, 1fr) 0px;
+    }
+    .edge.left {
+      display: none; /* no palette at this width anyway */
     }
     .editor :global(.palette) {
       display: none;

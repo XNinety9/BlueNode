@@ -41,6 +41,8 @@ network you trust (or behind a reverse proxy that authenticates). Two protection
 - requests to the API and its WebSocket that come from **another website** are refused (a page you
   visit cannot drive the BlueNode running on your machine). Behind a reverse proxy that changes
   the `Host` header, list the public address: `BLUENODE_ALLOWED_ORIGINS=https://home.example.org`;
+- the same goes for the **MCP server** at `/mcp` (see below); set `BLUENODE_MCP_TOKEN` to also
+  require a token from AI clients;
 - endpoints you create with **HTTP in** and **WebSocket** nodes are yours and stay open to other sites.
 
 Project files are written atomically (a power cut during a save leaves the previous version).
@@ -55,8 +57,12 @@ cd frontend && npm run dev   # http://localhost:5173 — API calls are proxied t
 
 ### Tests
 
-CI (GitHub Actions) runs both on every push, builds the multi-arch Docker image (amd64 + arm64,
-pushed to `ghcr.io` from `main` and `v*` tags) and runs a deep fuzzing campaign every night.
+Branches follow git flow: work happens on `feature/*` branches off `develop`, and `main` only moves
+on releases (tagged `vX.Y.Z`).
+
+CI (GitHub Actions) runs both on every push to `main` and `develop` and on pull requests, builds the
+multi-arch Docker image (amd64 + arm64; pushed to `ghcr.io` only from `main` and `v*` tags) and runs a
+deep fuzzing campaign every night.
 
 ```bash
 cd backend && uv run pytest        # runtime + every node (see backend/tests/README.md)
@@ -165,6 +171,49 @@ subflow; changes apply to every instance.
 - Saved as `subflows/<id>.yaml` in the project. At deploy, instances are expanded into their inner
   nodes (ids `<instance>~<node>`), so subflows cost nothing at run time.
 
+## Manage palette
+
+The **Manage palette** button under the palette opens a dialog to get more nodes and shape the palette.
+
+- **Install a node from a `.py` file** (a Node Studio file shared by someone): it goes to the project's
+  `nodes/` folder, like the nodes you write in the Studio.
+- **Install a pack from a git repository** (an `https://` or `ssh://` URL, optionally a branch or tag):
+  the node files at the root of the repository go to `nodes/packs/<pack>/`. **Update** fetches the new
+  commit and shows what changes, including the node types it removes; **Remove** takes the pack away.
+  The server needs `git` (the Docker image has it).
+- **Duplicate a node** (right-click it in the palette, or its Help panel): any node, built-in included,
+  becomes a project node with a new name, opened in the Node Studio to be changed. The original stays
+  as it is.
+- **Show or hide categories** of the palette (remembered by your browser). Nodes of a hidden category
+  keep working in your flows.
+
+Installed nodes live in the project: copy the project and they follow. Before any install or update you
+see the code and the nodes it holds: **that code runs on the BlueNode server with the server's rights**,
+so install only what you trust.
+
+## Ask an AI to build flows (MCP)
+
+BlueNode serves an [MCP](https://modelcontextprotocol.io) server at `/mcp`. Connect an AI client to it
+and ask, in your words: *"make me a flow that reads the living room temperature from MQTT and warns me
+above 26 °C"*. The AI reads the node help, builds the flow, deploys it, sends it a test message and
+reads the Debug output to fix what does not work.
+
+```bash
+# Claude Code
+claude mcp add --transport http bluenode http://<host>:1890/mcp
+# with BLUENODE_MCP_TOKEN set on the server
+claude mcp add --transport http bluenode http://<host>:1890/mcp --header "Authorization: Bearer <token>"
+```
+
+- **The AI works in its own tabs**, marked **AI** in the editor. It can read all your tabs (to reuse
+  your MQTT broker, for instance, through a shortcut node), but it cannot change, delete or trigger
+  anything in them.
+- **Every AI change can be undone**: the editor shows a notification with **Undo**. Undo goes back one
+  change at a time, and is refused when you edited the tab since (your edits are kept).
+- **Right-click an AI tab → Keep as my flow** to take it over: the AI can no longer change it.
+- An AI change never overwrites what you are editing: with nothing edited, the editor reloads at once;
+  otherwise it tells you the flows changed, as for a deploy from another window.
+
 ## Importing from Node-RED
 
 In Node-RED, **Menu → Export → JSON**; in BlueNode, the import button next to the flow tabs (or
@@ -177,8 +226,8 @@ then Deploy.
   implementing the same rules.
 - **Function nodes keep their JavaScript as a comment**: port it to Python. Until then they drop
   messages and show a yellow status.
-- Link and junction nodes disappear: their wires are connected directly (links *between* tabs
-  cannot be represented and are reported).
+- Link in / link out / link call become BlueNode's Link nodes, joined by a channel name, across tabs.
+  Junctions disappear: their wires are connected directly.
 - Node-RED subflows become BlueNode subflows (ports, parameters, instances).
 - Anything without an equivalent becomes a placeholder Function node keeping its original settings
   as a comment. Every approximation is listed in the report.
@@ -255,4 +304,5 @@ Python and the browser agree: no named groups, lookbehind, back-references, inli
 | `backend/tests/` | Tests — every node is tested against the checklist in `tests/README.md` |
 | `frontend/` | Editor + dashboard (Svelte 5, Svelte Flow) |
 | `examples/home/` | Example project (flows as YAML, function code as `.py`) |
+| `examples/tests/` | Test project: one self-checking flow per node behaviour, all green on its **Tests** dashboard page (`backend/tests/test_example_tests.py` runs it) |
 | `docs/` | Specification |

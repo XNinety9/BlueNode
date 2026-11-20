@@ -41,6 +41,11 @@ def _short(value: Any, limit: int = MAX_STATUS) -> str:
     return text if len(text) <= limit else text[: limit - 1] + "…"
 
 
+def _is_link_entry(entry: Any) -> bool:
+    """One step of msg._linkSource: {"node": <link call id>, "id": <pending call id>}."""
+    return isinstance(entry, dict) and isinstance(entry.get("node"), str) and isinstance(entry.get("id"), str)
+
+
 def _config_summary(errors: list[FieldError]) -> str:
     """The first config error as "<field>: <message>" (just the message if no field), plus " (+N more)"."""
     first = errors[0]
@@ -114,6 +119,7 @@ class FlowDef:
     id: str
     label: str
     nodes: list[NodeDef] = field(default_factory=list)
+    owner: str = ""  # "" the user's tab, "ai" a tab an AI client made (it may only change those)
 
 
 @dataclass
@@ -470,6 +476,51 @@ class Runtime:
             if catchers or scope not in self.scope_parents:
                 break
             scope, source = self.scope_parents[scope]
+
+    def completed(self, node: Node, msg: Msg) -> None:
+        """`node` has finished with `msg`: feed the Complete nodes of its flow that watch it."""
+        for c in self._nodes_of_type("complete", node.flow_id):
+            if c is not node and self._watches(c, node.id):
+                c._deliver(copy.deepcopy(msg))
+
+    # ------------------------------------------------------------ link API
+
+    def _link_scope(self, flow_id: str) -> str:
+        """Where links reach: "" (every top-level tab) or the subflow instance the flow belongs to."""
+        return flow_id if flow_id in self.scope_parents else ""
+
+    def link_targets(self, node: Node, channel: str) -> list[Node]:
+        """The running link in nodes of the same link scope as `node` whose channel is `channel`."""
+        name = channel.strip()
+        if not name:
+            return []
+        scope = self._link_scope(node.flow_id)
+        return [
+            n
+            for n in self.nodes.values()
+            if n.type == "link-in"
+            and self._link_scope(n.flow_id) == scope
+            and str(getattr(n.config, "channel", "")).strip() == name
+        ]
+
+    def link_deliver(self, src: Node, target: Node, msg: Msg) -> None:
+        """Queue `msg` into a link in. Queued, not called: a link loop must not recurse."""
+        target._deliver(msg)
+        self.bus.emit({"t": "wire", "edge": f"link:{src.id}->{target.id}", "msg": sanitize(msg)})
+
+    def link_return(self, src: Node, msg: Msg) -> None:
+        """Send `msg` back to the link call it came from (the last step of msg._linkSource)."""
+        stack = msg.get("_linkSource")
+        if not isinstance(stack, list) or not stack or not all(_is_link_entry(e) for e in stack):
+            raise ValueError("a link out in return mode needs a message that came from a link call (msg._linkSource)")
+        entry = stack.pop()
+        if not stack:
+            del msg["_linkSource"]
+        call = self.nodes.get(entry["node"])
+        if call is None or call.type != "link-call":
+            raise ValueError(f'the link call "{entry["node"]}" is gone')
+        self.bus.emit({"t": "wire", "edge": f"link:{src.id}->{call.id}", "msg": sanitize(msg)})
+        call.answer(entry["id"], msg)  # only link-call nodes have answer()
 
     def debug(self, node: Node, value: Any) -> None:
         """Used by Debug nodes."""

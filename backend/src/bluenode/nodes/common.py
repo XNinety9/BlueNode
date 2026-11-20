@@ -1,4 +1,4 @@
-"""Common nodes: inject, debug, comment, catch, status."""
+"""Common nodes: inject, debug, comment, catch, status, complete."""
 
 from __future__ import annotations
 
@@ -56,7 +56,7 @@ class Inject(Node):
     outputs = 1
 
     class Config(Node.Config):
-        payload: str = Field(default="timestamp", title="Payload")
+        payload: str = Field(default="timestamp", title="Payload", json_schema_extra={"format": "value"})
         topic: str = Field(default="", title="Topic")
         repeat: Literal["none", "interval", "cron"] = Field(default="none", title="Repeat")
         interval: float = Field(default=60, title="Interval (s)", ge=0.1, json_schema_extra=show_if(repeat="interval"))
@@ -259,4 +259,47 @@ class Status(Node):
         return {**super().describe(), "inputs": 0}
 
 
-NODES = [Inject, Debug, Comment, Catch, Status]
+class Complete(Node):
+    """Sends a message when one of the watched nodes has finished with it.
+
+    Use it to go on once a node is done: start the next step after a file is written, count the requests
+    sent, or log that a message has been handled. Node-RED's Complete node does the same.
+
+    ### Outputs
+    - **Output** — a copy of the message the watched node has finished with, as it was at that moment.
+
+    ### Configuration
+    - **Complete from** — the nodes of this flow to watch. A node that is not listed is ignored.
+
+    ### Details
+    - A node has finished with a message when it has handled it without error: most nodes as soon as
+      they have sent it on (or decided not to). A node that keeps messages for later finishes when it
+      lets them go: **Delay** when it sends the message on, **Link call** when the answer comes back.
+    - A message that ends in an error does not reach this node: a **Catch** node gets the error instead.
+    - Only nodes of the same flow (or of the same subflow instance) can be watched; a Complete node never
+      watches itself.
+    - Example: watch a **File out** node, and wire this node to a **Debug** to see each file written.
+    """
+
+    type = "complete"
+    label = "Complete"
+    category = "common"
+    icon = "circle-check"
+    inputs = 1  # fed by the runtime, not by wires
+    outputs = 1
+
+    class Config(Node.Config):
+        nodes: list[str] = node_list_field("Complete from")
+
+    def watches(self, node_id: str) -> bool:
+        return node_id in self.config.nodes
+
+    async def on_message(self, msg: Msg, send: SendFn) -> None:
+        await send(msg)
+
+    @classmethod
+    def describe(cls) -> dict[str, Any]:
+        return {**super().describe(), "inputs": 0}
+
+
+NODES = [Inject, Debug, Comment, Catch, Status, Complete]

@@ -106,7 +106,8 @@ class Project:
 
     def _load_flow(self, path: Path) -> FlowDef:
         data = yaml.safe_load(path.read_text()) or {}
-        flow = FlowDef(id=str(data.get("id", path.stem)), label=str(data.get("label", path.stem)))
+        owner = "ai" if data.get("owner") == "ai" else ""
+        flow = FlowDef(id=str(data.get("id", path.stem)), label=str(data.get("label", path.stem)), owner=owner)
         flow.nodes = self._load_nodes(data, flow.id, self.flows_dir)
         return flow
 
@@ -149,7 +150,8 @@ class Project:
                 safe_id(flow.id)
                 nodes = self._dump_nodes(flow.id, flow.nodes, self.flows_dir, keep)
                 path = self.flows_dir / f"{flow.id}.yaml"
-                write_file(path, _dump({"id": flow.id, "label": flow.label, "nodes": nodes}))
+                head = {"id": flow.id, "label": flow.label, **({"owner": flow.owner} if flow.owner else {})}
+                write_file(path, _dump({**head, "nodes": nodes}))
                 keep.add(path)
             self._prune(self.flows_dir, keep)
             if subflows is not None:

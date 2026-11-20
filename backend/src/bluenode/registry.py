@@ -23,22 +23,32 @@ ENTRY_POINT_GROUP = "bluenode.nodes"
 class Registry:
     def __init__(self) -> None:
         self._types: dict[str, type[Node]] = {}
-        self._sources: dict[str, str] = {}  # type -> "builtin" | "plugin" | "project"
+        self._sources: dict[str, str] = {}  # type -> "builtin" | "plugin" | "project" | "pack" | "subflow"
+        self._packs: dict[str, str] = {}  # type -> pack name, for the nodes of a git pack
 
-    def register(self, cls: type[Node], source: str = "builtin") -> None:
+    def register(self, cls: type[Node], source: str = "builtin", pack: str | None = None) -> None:
         if not cls.type:
             raise ValueError(f"{cls.__name__} has no `type`")
         if cls.type in self._types and self._types[cls.type] is not cls:
             log.warning("node type %r redefined by %s", cls.type, cls.__module__)
         self._types[cls.type] = cls
         self._sources[cls.type] = source
+        if pack is not None:
+            self._packs[cls.type] = pack
+        else:
+            self._packs.pop(cls.type, None)
 
     def unregister(self, type_: str) -> None:
         self._types.pop(type_, None)
         self._sources.pop(type_, None)
+        self._packs.pop(type_, None)
 
     def source(self, type_: str) -> str | None:
         return self._sources.get(type_)
+
+    def pack(self, type_: str) -> str | None:
+        """The pack a node type comes from, or None."""
+        return self._packs.get(type_)
 
     def register_all(self, classes: Iterable[type[Node]], source: str = "builtin") -> None:
         for cls in classes:
@@ -48,7 +58,13 @@ class Registry:
         return self._types.get(type_)
 
     def describe(self) -> list[dict[str, Any]]:
-        return [{**cls.describe(), "source": self._sources.get(t, "builtin")} for t, cls in self._types.items()]
+        out = []
+        for t, cls in self._types.items():
+            entry = {**cls.describe(), "source": self._sources.get(t, "builtin")}
+            if t in self._packs:
+                entry["pack"] = self._packs[t]
+            out.append(entry)
+        return out
 
     def __contains__(self, type_: str) -> bool:
         return type_ in self._types

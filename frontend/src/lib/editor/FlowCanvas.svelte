@@ -5,17 +5,22 @@
     BackgroundVariant,
     MiniMap,
     Panel,
-    useSvelteFlow,
     type NodeTypes,
     type EdgeTypes,
     type Node,
   } from '@xyflow/svelte';
-  import { Plus, ZoomIn, ZoomOut, Maximize, Wand2, Map as MapIcon, Undo2, Redo2, Boxes, X, FileUp } from '@lucide/svelte';
+  import { Plus, ZoomIn, ZoomOut, Maximize, Wand2, Map as MapIcon, Undo2, Redo2, Boxes, X, FileUp, Pencil, Trash2, UserCheck } from '@lucide/svelte';
   import { live } from '../stores/live.svelte';
   import type { ClipboardData } from '../stores/flows.svelte';
   import BlueNode from './BlueNode.svelte';
+  import DeleteFlowDialog from './DeleteFlowDialog.svelte';
+  import CanvasApi, { type FlowApi } from './CanvasApi.svelte';
+  import { nodeCornerAt } from './dropposition';
+  import { wireFor } from './connection';
+  import { selectionTracker } from './selection';
   import PulseEdge from './PulseEdge.svelte';
   import ServiceEdge from './ServiceEdge.svelte';
+  import LinkLines from './LinkLines.svelte';
   import { flows } from '../stores/flows.svelte';
   import { ui } from '../stores/ui.svelte';
   import { findType } from '../catalog.svelte';
@@ -27,6 +32,7 @@
   import { peek } from './peek.svelte';
 
   let { onselect }: { onselect: () => void } = $props();
+  const selectionChanged = selectionTracker();
 
   /** the kind of service a node provides: its own, or (a shortcut) its server's */
   function provided(nodeId: string): string | null {
@@ -53,7 +59,22 @@
   const nodeTypes: NodeTypes = { bn: BlueNode as NodeTypes[string] };
   const edgeTypes: EdgeTypes = { pulse: PulseEdge, service: ServiceEdge };
 
-  const { screenToFlowPosition, fitView, zoomIn, zoomOut, setCenter, getViewport } = useSvelteFlow();
+  // The helpers of the <SvelteFlow> on screen, handed over by <CanvasApi> from inside it (see there
+  // why they can't be taken here). The canvas is re-created on each tab change: the new instance
+  // registers before the old one leaves, so only the registered one may unregister.
+  let flowApi: FlowApi | null = null;
+  const registerFlow = (api: FlowApi) => (flowApi = api);
+  const unregisterFlow = (api: FlowApi) => {
+    if (flowApi === api) flowApi = null;
+  };
+  const GRID = 10;
+  /** A screen point (mouse, viewport center) in flow units, unsnapped. */
+  const toFlow = (p: { x: number; y: number }) => flowApi?.screenToFlowPosition(p, { snapToGrid: false }) ?? null;
+  const fitView: FlowApi['fitView'] = (o) => flowApi?.fitView(o) ?? Promise.resolve(false);
+  const zoomIn: FlowApi['zoomIn'] = (o) => flowApi?.zoomIn(o) ?? Promise.resolve(false);
+  const zoomOut: FlowApi['zoomOut'] = (o) => flowApi?.zoomOut(o) ?? Promise.resolve(false);
+  const setCenter: FlowApi['setCenter'] = (x, y, o) => flowApi?.setCenter(x, y, o) ?? Promise.resolve(false);
+  const currentZoom = () => flowApi?.getViewport().zoom ?? 1;
   let wrapper: HTMLDivElement;
   let showMinimap = $state(true);
   let dragOver = $state(false);
@@ -67,7 +88,20 @@
     return !!el?.closest?.('input, textarea, select, [contenteditable="true"], .monaco-editor, [role="dialog"]');
   }
 
+  /** The right-click menu of a flow tab (Rename / Delete…), at the mouse. */
+  let tabMenu = $state<{ id: string; x: number; y: number } | null>(null);
+
+  /** The tab's name field gets the focus with its text selected: typing replaces the name. */
+  function focusSelect(el: HTMLInputElement) {
+    el.focus();
+    el.select();
+  }
+
   function onkeydown(e: KeyboardEvent) {
+    if (e.key === 'Escape' && tabMenu) {
+      tabMenu = null;
+      return;
+    }
     if (typingIn(e.target) || !(e.ctrlKey || e.metaKey)) return;
     const k = e.key.toLowerCase();
     if (k === 'z' && !e.shiftKey) {
@@ -121,7 +155,7 @@
       data = { ...data, nodes: data.nodes.filter((n) => !ids.has(n.id)) };
       live.toast('A subflow cannot contain itself: its instance was not pasted', 'warning', 4);
     }
-    const at = pointer ? screenToFlowPosition(pointer) : undefined;
+    const at = (pointer && toFlow(pointer)) || undefined;
     flows.paste(data, at);
   }
 
@@ -132,8 +166,9 @@
       return;
     }
     const r = wrapper.getBoundingClientRect();
-    const p = screenToFlowPosition({ x: r.left + r.width / 2 - 85, y: r.top + r.height / 2 - 24 });
-    flows.addNode(type, p, config);
+    const center = toFlow({ x: r.left + r.width / 2, y: r.top + r.height / 2 });
+    if (!center) return;
+    flows.addNode(type, nodeCornerAt(center, GRID), config);
     onselect();
   };
   canvas.fitView = () => fitView({ padding: 0.2, maxZoom: 1.2, duration: 400 });
@@ -154,7 +189,7 @@
     tab.nodes = tab.nodes.map((n) => ({ ...n, selected: n.id === id }));
     setTimeout(() => {
       const n = tab.nodes.find((x) => x.id === id);
-      if (n) setCenter(n.position.x + 90, n.position.y + 24, { zoom: Math.max(getViewport().zoom, 1.1), duration: 500 });
+      if (n) setCenter(n.position.x + 90, n.position.y + 24, { zoom: Math.max(currentZoom(), 1.1), duration: 500 });
     }, 60);
     onselect();
   };
@@ -184,7 +219,10 @@
       live.toast(`A subflow cannot contain itself`, 'warning', 3);
       return;
     }
-    const p = screenToFlowPosition({ x: e.clientX - 85, y: e.clientY - 24 });
+    // the node's center lands under the mouse, whatever the zoom
+    const center = toFlow({ x: e.clientX, y: e.clientY });
+    if (!center) return;
+    const p = nodeCornerAt(center, GRID);
     let config: Record<string, unknown> | undefined;
     try {
       config = JSON.parse(e.dataTransfer?.getData('application/bluenode-config') || 'null') ?? undefined;
@@ -210,17 +248,65 @@
 <svelte:window {onkeydown} />
 <svelte:document oncopy={(e) => oncopy(e)} oncut={(e) => oncopy(e, true)} {onpaste} />
 
+{#if tabMenu}
+  {@const menu = tabMenu}
+  <div class="menu-catcher" role="presentation" onclick={() => (tabMenu = null)} oncontextmenu={(e) => (e.preventDefault(), (tabMenu = null))}></div>
+  <div class="tab-menu" role="menu" style:left="{menu.x}px" style:top="{menu.y}px">
+    <button role="menuitem" onclick={() => ((flows.activeId = menu.id), (flows.renamingId = menu.id), (tabMenu = null))}>
+      <Pencil size={14} /> Rename
+    </button>
+    {#if flows.tabs.find((t) => t.id === menu.id)?.owner === 'ai'}
+      <button role="menuitem" onclick={() => (flows.keepTab(menu.id), (tabMenu = null))}>
+        <UserCheck size={14} /> Keep as my flow
+      </button>
+    {/if}
+    <button role="menuitem" class="danger" onclick={() => ((flows.deletingId = menu.id), (tabMenu = null))}>
+      <Trash2 size={14} /> Delete…
+    </button>
+  </div>
+{/if}
+{#if flows.deletingId}
+  <DeleteFlowDialog id={flows.deletingId} onclose={() => (flows.deletingId = null)} />
+{/if}
+
 <div class="canvas-wrap">
   <div class="tabs">
     {#each flows.tabs as tab (tab.id)}
-      <button
-        class="tab"
-        class:active={tab.id === flows.activeId}
-        onclick={() => ((flows.activeId = tab.id), (peek.edgeId = null))}
-      >
-        {tab.label}
-        <span class="n">{tab.nodes.length}</span>
-      </button>
+      {#if flows.renamingId === tab.id}
+        <input
+          class="tab rename"
+          class:active={tab.id === flows.activeId}
+          value={tab.label}
+          aria-label="Flow name"
+          maxlength="80"
+          use:focusSelect
+          onkeydown={(e) => {
+            e.stopPropagation(); // no canvas shortcut (Delete, Ctrl+Z…) while typing a name
+            if (e.key === 'Enter') e.currentTarget.blur();
+            if (e.key === 'Escape') flows.renamingId = null;
+          }}
+          onblur={(e) => {
+            if (flows.renamingId === tab.id) flows.renameTab(tab.id, e.currentTarget.value);
+            flows.renamingId = null;
+          }}
+        />
+      {:else}
+        <button
+          class="tab"
+          class:active={tab.id === flows.activeId}
+          title="Double-click to rename"
+          onclick={() => ((flows.activeId = tab.id), (peek.edgeId = null))}
+          ondblclick={() => ((flows.activeId = tab.id), (flows.renamingId = tab.id))}
+          oncontextmenu={(e) => {
+            e.preventDefault();
+            tabMenu = { id: tab.id, x: e.clientX, y: e.clientY };
+          }}
+        >
+          {tab.label}
+          {#if tab.owner === 'ai'}<span class="ai" title="Made by an AI client: it may change this tab. Right-click → Keep as my flow to take it back.">AI</span>{/if}
+          <span class="n">{tab.nodes.length}</span>
+        </button>
+      {/if}
     {/each}
     <button class="tab add" onclick={() => flows.addTab()} aria-label="Add flow" title="New flow"><Plus size={14} /></button>
     <button class="tab add" onclick={() => (ui.importOpen = true)} aria-label="Import Node-RED flows" title="Import Node-RED flows">
@@ -270,7 +356,7 @@
         fitView
         fitViewOptions={{ padding: 0.25, maxZoom: 1 }}
         initialViewport={{ x: 80, y: 80, zoom: 1 }}
-        snapGrid={[10, 10]}
+        snapGrid={[GRID, GRID]}
         minZoom={0.2}
         maxZoom={2.5}
         deleteKey={['Backspace', 'Delete']}
@@ -279,13 +365,14 @@
         {isValidConnection}
         onbeforeconnect={(connection) => {
           flows.checkpoint();
-          const slot = slotOf(connection.targetHandle);
-          if (connection.sourceHandle !== SERVICE_OUT || !slot) return connection;
-          // one server per service port: a new wire replaces the old one
-          flows.active.edges = flows.active.edges.filter(
-            (e) => !(e.target === connection.target && e.targetHandle === connection.targetHandle),
-          );
-          return { ...connection, id: `${connection.source}=>${connection.target}.${slot}`, type: 'service' };
+          const wire = wireFor(connection);
+          if (wire.type === 'service') {
+            // one server per service port: a new wire replaces the old one
+            flows.active.edges = flows.active.edges.filter(
+              (e) => !(e.target === connection.target && e.targetHandle === connection.targetHandle),
+            );
+          }
+          return wire;
         }}
         onbeforedelete={async () => {
           flows.checkpoint();
@@ -300,10 +387,13 @@
           if (moved) nodes.forEach((n) => flows.changed.add(n.id));
         }}
         onselectionchange={({ nodes }) => {
+          if (!selectionChanged(nodes)) return; // the same selection, sent again because the nodes changed
           flows.selectedId = nodes[0]?.id ?? null;
           if (nodes.length) onselect();
         }}
       >
+        <CanvasApi register={registerFlow} unregister={unregisterFlow} />
+        <LinkLines />
         <Background variant={BackgroundVariant.Dots} gap={22} size={1.6} />
         {#if showMinimap}
           <MiniMap
@@ -389,6 +479,50 @@
     color: var(--text);
     background: var(--surface-hover);
   }
+  .menu-catcher {
+    position: fixed;
+    inset: 0;
+    z-index: 40;
+  }
+  .tab-menu {
+    position: fixed;
+    z-index: 41;
+    min-width: 150px;
+    padding: 4px;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    background: var(--surface);
+    box-shadow: var(--shadow-lg);
+  }
+  .tab-menu button {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    width: 100%;
+    padding: 6px 10px;
+    border: 0;
+    border-radius: 6px;
+    background: none;
+    color: var(--text);
+    font-size: var(--text-sm);
+    text-align: left;
+  }
+  .tab-menu button:hover {
+    background: var(--surface-hover);
+  }
+  .tab-menu button.danger {
+    color: var(--danger);
+  }
+  .tab.rename {
+    width: 16ch;
+    color: var(--text);
+    background: var(--surface);
+    outline: 2px solid var(--accent);
+    outline-offset: -2px;
+    font: inherit;
+    font-size: var(--text-sm);
+    font-weight: 500;
+  }
   .tab.active {
     color: var(--text);
   }
@@ -408,6 +542,15 @@
     background: var(--surface-3);
     color: var(--text-3);
     font-size: 10.5px;
+  }
+  .tab .ai {
+    padding: 0 5px;
+    border-radius: 4px;
+    background: var(--accent-soft);
+    color: var(--accent);
+    font-size: 9.5px;
+    font-weight: 700;
+    letter-spacing: 0.04em;
   }
   .tab.subflow {
     cursor: pointer;

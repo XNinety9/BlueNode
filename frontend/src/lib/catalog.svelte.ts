@@ -47,6 +47,18 @@ import {
   CirclePlay,
   Music,
   Workflow,
+  Braces,
+  LogIn,
+  LogOut,
+  PhoneOutgoing,
+  CircleCheck,
+  FileCode,
+  Table,
+  CodeXml,
+  Split,
+  Merge,
+  ArrowDownWideNarrow,
+  Layers,
 } from '@lucide/svelte';
 import { api } from './api';
 
@@ -55,6 +67,8 @@ export type Category =
   | 'function'
   | 'logic'
   | 'network'
+  | 'parser'
+  | 'sequence'
   | 'dashboard'
   | 'storage'
   | 'desktop'
@@ -85,7 +99,7 @@ export interface JsonSchemaProp {
   'x-regex'?: string;
   /** the author's `hint=`, or the shortcut phrases when there is none */
   'x-hint'?: string;
-  format?: 'code' | 'password' | 'textarea' | 'color' | 'dashboard-page' | 'flow-tab' | 'server-ref' | 'node-list';
+  format?: 'code' | 'value' | 'template' | 'shell' | 'password' | 'textarea' | 'color' | 'dashboard-page' | 'flow-tab' | 'server-ref' | 'node-list' | 'link-channel';
   /** Show the field only when other fields have these values (a list = any of them). */
   'x-show-if'?: Record<string, unknown>;
   items?: { type?: string };
@@ -120,7 +134,9 @@ export interface NodeType {
   provides?: string | null;
   description: string;
   config: JsonSchema;
-  source?: 'builtin' | 'plugin' | 'project' | 'subflow';
+  source?: 'builtin' | 'plugin' | 'project' | 'subflow' | 'pack';
+  /** the pack a pack node comes from (source 'pack') */
+  pack?: string;
   /** markdown help (the node class docstring) */
   help?: string;
 }
@@ -174,6 +190,18 @@ const icons: Record<string, Component> = {
   'circle-play': CirclePlay,
   music: Music,
   workflow: Workflow,
+  braces: Braces,
+  'log-in': LogIn,
+  'log-out': LogOut,
+  'phone-outgoing': PhoneOutgoing,
+  'circle-check': CircleCheck,
+  'file-code': FileCode,
+  table: Table,
+  'code-xml': CodeXml,
+  split: Split,
+  merge: Merge,
+  'arrow-down-wide-narrow': ArrowDownWideNarrow,
+  layers: Layers,
 };
 
 export const categories: { id: Category; label: string }[] = [
@@ -181,6 +209,8 @@ export const categories: { id: Category; label: string }[] = [
   { id: 'function', label: 'Function' },
   { id: 'logic', label: 'Logic' },
   { id: 'network', label: 'Network' },
+  { id: 'parser', label: 'Parser' },
+  { id: 'sequence', label: 'Sequence' },
   { id: 'dashboard', label: 'Dashboard' },
   { id: 'storage', label: 'Storage' },
   { id: 'desktop', label: 'Desktop' },

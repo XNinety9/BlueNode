@@ -1,9 +1,10 @@
 // Live state of the runtime, streamed over the WebSocket (/api/ws):
 // messages travelling on wires, node statuses, console entries, widget values.
 import { SvelteMap } from 'svelte/reactivity';
-import { api } from '../api';
+import { api, ApiError } from '../api';
 import { flows } from './flows.svelte';
 import { loadCatalog } from '../catalog.svelte';
+import { aiChangeText } from './aichange';
 
 export type Msg = Record<string, unknown> & { payload?: unknown; topic?: string; _msgid?: string };
 
@@ -27,6 +28,8 @@ export interface Toast {
   id: number;
   text: string;
   level: 'info' | 'success' | 'warning' | 'error';
+  /** a button after the text; clicking it runs the action and dismisses the toast */
+  action?: { label: string; run: () => void };
 }
 
 export interface NodeStatus {
@@ -45,6 +48,7 @@ type Event =
   | { t: 'point'; node: string; point: { t: number; v: number }; keep: number }
   | { t: 'toast'; text: string; level: Toast['level']; duration?: number }
   | { t: 'deployed'; rev: number }
+  | { t: 'ai-change'; id: string; tab: string; label: string; action: 'created' | 'updated' | 'deleted'; undo?: boolean }
   | { t: 'dashboard'; data: unknown }
   | { t: 'catalog' };
 
@@ -134,6 +138,25 @@ class Live {
       case 'toast':
         this.toast(ev.text, ev.level, ev.duration);
         break;
+      case 'ai-change': {
+        if (ev.undo) break; // an undo: the window that asked says "Undone", and nothing more is undoable
+        const changeId = ev.id;
+        this.toast(aiChangeText(ev), 'success', undefined, {
+          label: 'Undo',
+          run: () => this.undoAiChange(changeId),
+        });
+        break;
+      }
+    }
+  }
+
+  private async undoAiChange(changeId: string) {
+    try {
+      await api.post(`/api/ai/undo/${encodeURIComponent(changeId)}`);
+      this.toast('Undone', 'success');
+    } catch (e) {
+      if (e instanceof ApiError && e.status === 409) this.toast("Can't undo: the tab changed since", 'warning');
+      else this.toast(`Undo failed: ${e instanceof Error ? e.message : e}`, 'error');
     }
   }
 
@@ -155,10 +178,16 @@ class Live {
     api.post(`/api/nodes/${nodeId}/inject`).catch(() => this.toast('Deploy the flow first to inject', 'warning'));
   }
 
-  toast(text: string, level: Toast['level'] = 'info', seconds = 4.2) {
-    const t = { id: toastSeq++, text, level };
+  /** A toast with an action stays 10 s (unless `seconds` says otherwise) so there is time to click it. */
+  toast(text: string, level: Toast['level'] = 'info', seconds?: number, action?: Toast['action']) {
+    const t: Toast = { id: toastSeq++, text, level, action };
     this.toasts = [...this.toasts, t];
-    setTimeout(() => (this.toasts = this.toasts.filter((x) => x.id !== t.id)), seconds * 1000);
+    const ms = (seconds ?? (action ? 10 : 4.2)) * 1000;
+    setTimeout(() => this.dismiss(t.id), ms);
+  }
+
+  dismiss(id: number) {
+    this.toasts = this.toasts.filter((x) => x.id !== id);
   }
 
   clearDebug() {

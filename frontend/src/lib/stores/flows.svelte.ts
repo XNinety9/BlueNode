@@ -14,6 +14,8 @@ import type { Component } from 'svelte';
 import { dashboard } from './dashboard.svelte';
 import { changedConfigIds, editorConfigErrors, mergeConfigErrors, withoutEntries } from './configerrors';
 import { fieldtexts, fill } from '../editor/fieldtexts';
+import { cleanTabLabel } from '../editor/tablabel';
+import { tabDeletion } from '../editor/tabdeletion';
 import {
   edgeId,
   edgeFromApi,
@@ -47,6 +49,8 @@ export class FlowTab {
   id: string;
   kind: 'flow' | 'subflow' = 'flow';
   label = $state('');
+  /** 'ai': made by an AI client through /mcp; '' the user's (Keep as my flow) */
+  owner = $state<'' | 'ai'>('');
   nodes = $state.raw<BNNode[]>([]);
   edges = $state.raw<BNEdge[]>([]);
   // subflows only
@@ -159,6 +163,7 @@ function fromApi(t: ApiTab, kind: 'flow' | 'subflow' = 'flow'): FlowTab {
   }));
   const edges: BNEdge[] = t.edges.map(edgeFromApi);
   const tab = new FlowTab(t.id, t.label, nodes, edges, kind);
+  if (kind === 'flow') tab.owner = t.owner === 'ai' ? 'ai' : '';
   if (kind === 'subflow') {
     const sf = t as ApiSubflow;
     tab.description = sf.description ?? '';
@@ -181,6 +186,7 @@ function toApi(tab: FlowTab): ApiTab {
   return {
     id: tab.id,
     label: tab.label,
+    ...(tab.kind === 'flow' ? { owner: tab.owner } : {}),
     nodes: tab.nodes.map((n) => ({
       id: n.id,
       type: n.data.type,
@@ -311,10 +317,24 @@ class FlowStore {
     }
   }
 
-  /** Another editor deployed (seen on the live connection): this one is now out of date. */
+  /**
+   * Another editor (or an AI client) deployed, seen on the live connection. With nothing edited here, the
+   * flows are reloaded at once, staying on the same tab; otherwise this editor is out of date, and says so
+   * instead of throwing the edits away.
+   */
   deployedElsewhere(rev: number) {
     if (this.deploying || this.baseRev === null || rev <= this.baseRev) return;
-    this.outOfDate = true;
+    if (this.dirty) this.outOfDate = true;
+    else void this.reload();
+  }
+
+  /** Load the deployed flows again, keeping the tab shown when it still exists. */
+  async reload() {
+    const active = this.activeId;
+    await this.load();
+    if ([...this.tabs, ...this.subflows].some((t) => t.id === active)) this.activeId = active;
+    this.history.clear();
+    this.historyRev++;
   }
   outOfDate = $state(false);
 
@@ -714,6 +734,47 @@ class FlowStore {
     const id = uid('flow');
     this.tabs.push(new FlowTab(id, `Flow ${this.tabs.length + 1}`, [], []));
     this.activeId = id;
+    this.structureDirty = true;
+  }
+
+  /** The flow tab whose name is being edited in the tab bar (double-click, or Ctrl+K → Rename). */
+  renamingId = $state<string | null>(null);
+
+  /** The flow tab whose deletion waits for confirmation (tab menu, or Ctrl+K → Delete). */
+  deletingId = $state<string | null>(null);
+
+  /** Delete a flow tab and its nodes; the last tab is kept. Saved at the next deploy. */
+  deleteTab(id: string): boolean {
+    const i = this.tabs.findIndex((t) => t.id === id);
+    if (i < 0 || !tabDeletion(this.tabs[i], this.tabs).allowed) return false;
+    const gone = new Set(this.tabs[i].nodes.map((n) => n.id));
+    this.tabs = this.tabs.filter((t) => t.id !== id);
+    if (this.activeId === id) this.activeId = this.tabs[Math.min(i, this.tabs.length - 1)].id;
+    if (this.selectedId && gone.has(this.selectedId)) this.selectedId = null;
+    this.history.delete(id);
+    for (const n of gone) this.changed.delete(n);
+    this.liveErrors = withoutEntries(this.liveErrors, [...gone]);
+    this.deployErrors = withoutEntries(this.deployErrors, [...gone]);
+    this.structureDirty = true;
+    this.historyRev++;
+    return true;
+  }
+
+  /** Rename a flow tab; a blank or unchanged name changes nothing. Saved at the next deploy. */
+  renameTab(id: string, raw: string): boolean {
+    const tab = this.tabs.find((t) => t.id === id);
+    const label = tab ? cleanTabLabel(raw, tab.label) : null;
+    if (!tab || label === null) return false;
+    tab.label = label;
+    this.structureDirty = true;
+    return true;
+  }
+
+  /** Take an AI tab back: it becomes the user's, and the AI can no longer change it (at the next Deploy). */
+  keepTab(id: string): void {
+    const tab = this.tabs.find((t) => t.id === id);
+    if (!tab || tab.owner !== 'ai') return;
+    tab.owner = '';
     this.structureDirty = true;
   }
 

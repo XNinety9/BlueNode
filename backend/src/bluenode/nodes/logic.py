@@ -126,7 +126,7 @@ class Switch(Node):
         model_config = ConfigDict(coerce_numbers_to_str=True)
         property: str = Field(default="msg.payload", title="Property")
         operator: Literal[">", ">=", "<", "<=", "==", "!=", "contains", "regex"] = Field(default=">", title="Rule")
-        value: str = Field(default="24", title="Value")
+        value: str = Field(default="24", title="Value", json_schema_extra={"format": "value"})
         otherwise: bool = Field(default=True, title='Add "otherwise" output')
 
         @model_validator(mode="after")
@@ -198,7 +198,7 @@ class Change(Node):
             description="Text replaced by “To” in the property.",
             json_schema_extra=show_if(action="change"),
         )
-        to: str = Field(default="", title="To")
+        to: str = Field(default="", title="To", json_schema_extra={"format": "value"})
 
     async def on_message(self, msg: Msg, send: SendFn) -> None:
         cfg = self.config
@@ -310,6 +310,7 @@ class Delay(Node):
     - In rate-limit mode at most 1000 messages wait in memory; when the queue is full, a new message is
       dropped with an error (a Catch node gets it).
     - Waiting messages are lost when the node is removed or the flow is redeployed.
+    - A **Complete** node watching this one gets each message when it is sent on, not when it arrives.
     - Example: rate limit with **Seconds** `2`; five messages arriving together go out at 0, 2, 4, 6 and 8 seconds.
     """
 
@@ -320,6 +321,7 @@ class Delay(Node):
     description = "Delays or rate-limits messages."
     inputs = 1
     outputs = 1
+    defers_completion = True  # a Complete node hears of a message once it is sent on, not when it arrives
 
     class Config(Node.Config):
         mode: Literal["delay", "rate limit"] = Field(default="delay", title="Mode")
@@ -348,10 +350,13 @@ class Delay(Node):
         self._pending -= 1
         self._show_pending()
         await send(msg)
+        self.complete(msg)
 
     async def _drain(self, send: SendFn) -> None:
         while self._backlog:
-            await send(self._backlog.popleft())
+            msg = self._backlog.popleft()
+            await send(msg)
+            self.complete(msg)
             self._show_backlog()
             await asyncio.sleep(self.config.seconds)
 
@@ -406,8 +411,8 @@ class Trigger(Node):
     outputs = 1
 
     class Config(Node.Config):
-        first: str = Field(default="1", title="Send")
-        then: str = Field(default="0", title="Then send")
+        first: str = Field(default="1", title="Send", json_schema_extra={"format": "value"})
+        then: str = Field(default="0", title="Then send", json_schema_extra={"format": "value"})
         after: float = Field(default=5.0, ge=0, title="After (s)")
 
     async def on_start(self) -> None:
