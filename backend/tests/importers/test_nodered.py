@@ -629,6 +629,135 @@ def test_parser_and_sequence_junk_values_convert_to_their_own_type(node, type_):
     valid(converted)
 
 
+# ------------------------------------------------------------------ handlers: sort and batch
+
+
+@pytest.mark.parametrize(
+    "node, config",
+    [
+        pytest.param(
+            N("sort", target="payload", targetType="msg", msgKey="payload", msgKeyType="elem", seqKey="payload", seqKeyType="msg", order="ascending", as_num=False),
+            {"target": "a list in the message", "property": "payload", "key": "", "order": "ascending", "as_numbers": False},
+            id="list-elem",
+        ),
+        pytest.param(
+            N("sort", target="payload", targetType="msg", msgKey="$.t", msgKeyType="jsonata", order="ascending", as_num=False),
+            {"target": "a list in the message", "property": "payload", "key": "t", "order": "ascending", "as_numbers": False},
+            id="list-jsonata-path",
+        ),
+        pytest.param(
+            N("sort", target="payload", targetType="msg", msgKeyType="elem", order="descending", as_num=True),
+            {"target": "a list in the message", "property": "payload", "key": "", "order": "descending", "as_numbers": True},
+            id="list-elem-descending-as-numbers",
+        ),
+        pytest.param(
+            N("sort", targetType="seq", seqKey="payload", seqKeyType="msg", order="ascending", as_num=False),
+            {"target": "a sequence of messages", "key": "payload", "order": "ascending", "as_numbers": False},
+            id="seq-msg",
+        ),
+        pytest.param(
+            N("sort", targetType="seq", seqKey="$.topic", seqKeyType="jsonata", order="descending", as_num=True),
+            {"target": "a sequence of messages", "key": "topic", "order": "descending", "as_numbers": True},
+            id="seq-jsonata-path-descending-as-numbers",
+        ),
+    ],
+)
+def test_sort_node_converts(node, config):
+    converted = one(node)
+    assert converted["type"] == "sort"
+    assert converted["config"] == config
+
+
+@pytest.mark.parametrize(
+    "node, config",
+    [
+        pytest.param(
+            N("batch", mode="count", count="10", overlap="0", interval="10", allowEmptySequence=False, topics=[]),
+            {"mode": "count", "count": 10, "overlap": 0},
+            id="count",
+        ),
+        pytest.param(N("batch", mode="count", count=5, overlap="3"), {"mode": "count", "count": 5, "overlap": 3}, id="count-overlap"),
+        pytest.param(
+            N("batch", mode="interval", interval="2.5", count="10", overlap="0", allowEmptySequence=False, topics=[]),
+            {"mode": "interval", "interval": 2.5},
+            id="interval",
+        ),
+    ],
+)
+def test_batch_node_converts(node, config):
+    converted = one(node)
+    assert converted["type"] == "batch"
+    assert converted["config"] == config
+
+
+@pytest.mark.parametrize(
+    "node, word",
+    [
+        (N("sort", targetType="msg", msgKeyType="jsonata", msgKey="$sum(items)"), "JSONata"),
+        (N("sort", targetType="seq", seqKeyType="jsonata", seqKey="payload.a + 1"), "JSONata"),
+        (N("sort", order="shuffle"), "order"),
+        (N("batch", mode="count", count="3", overlap="3"), "overlap"),
+        (N("batch", mode="count", count="5000", overlap="0"), "count"),
+        (N("batch", mode="count", count="4", overlap="-2"), "overlap"),
+        (N("batch", mode="interval", interval="0"), "interval"),
+        (N("batch", mode="interval", interval="5", allowEmptySequence=True), "empty"),
+        (N("batch", mode="concat", count="4", overlap="0"), "concat"),
+    ],
+    ids=["sort-list-jsonata", "sort-seq-jsonata", "sort-shuffle", "batch-overlap", "batch-count", "batch-overlap-negative", "batch-interval", "batch-allow-empty", "batch-concat"],
+)  # fmt: skip
+def test_sort_and_batch_unsupported_options_are_reported(node, word):
+    r = convert_nodes(node)
+    assert any(word in w for w in warnings(r))
+    for n in tab_of(r, "Test")["nodes"]:
+        valid(n)
+
+
+def test_sort_jsonata_expression_that_is_not_a_path_becomes_the_item_itself():
+    assert one(N("sort", targetType="msg", msgKeyType="jsonata", msgKey="$sum(items)"))["config"]["key"] == ""
+    assert one(N("sort", targetType="seq", seqKeyType="jsonata", seqKey="$"))["config"]["key"] == ""
+
+
+def test_batch_values_are_clamped_with_their_warnings():
+    assert one(N("batch", mode="count", count="3", overlap="3"))["config"] == {"mode": "count", "count": 3, "overlap": 2}
+    assert one(N("batch", mode="count", count="5000", overlap="0"))["config"] == {"mode": "count", "count": 1000, "overlap": 0}
+    assert one(N("batch", mode="interval", interval="0"))["config"] == {"mode": "interval", "interval": 10.0}
+    assert one(N("batch", mode="concat", count="4", overlap="1"))["config"] == {"mode": "count", "count": 4, "overlap": 1}
+
+
+SORT_BATCH_JUNK = [
+    pytest.param(
+        N("sort", target=None, targetType=None, msgKey=None, msgKeyType=None, seqKey=None, seqKeyType=None, order=None, as_num=None),
+        "sort", id="sort",
+    ),  # fmt: skip
+    pytest.param(
+        N("sort", target=["x"], targetType=7, msgKey=5, msgKeyType=["jsonata"], seqKey=[None], seqKeyType={}, order={}, as_num="maybe"),
+        "sort", id="sort-wrong-types",
+    ),  # fmt: skip
+    pytest.param(N("sort", targetType="seq", seqKey=None, seqKeyType="jsonata"), "sort", id="sort-seq-jsonata-missing"),
+    pytest.param(N("sort", targetType="msg", msgKey=float("nan"), msgKeyType="jsonata"), "sort", id="sort-jsonata-nan"),
+    pytest.param(
+        N("batch", mode=None, count=None, overlap=None, interval=None, allowEmptySequence=None, topics=None),
+        "batch", id="batch",
+    ),  # fmt: skip
+    pytest.param(
+        N("batch", mode=["count"], count="abc", overlap="x", interval="NaN", allowEmptySequence={}, topics="oops"),
+        "batch", id="batch-wrong-types",
+    ),  # fmt: skip
+    pytest.param(N("batch", mode="count", count=float("inf"), overlap=-5), "batch", id="batch-infinite-count"),
+    pytest.param(N("batch", mode="count", count=True, overlap=True), "batch", id="batch-bool-count"),
+    pytest.param(N("batch", mode="interval", interval=-3), "batch", id="batch-negative-interval"),
+    pytest.param(N("batch", mode="count", count="1e999", overlap="1e999"), "batch", id="batch-huge-text"),
+]  # fmt: skip
+
+
+@pytest.mark.parametrize("node, type_", SORT_BATCH_JUNK)
+def test_sort_and_batch_junk_values_convert_to_their_own_type(node, type_):
+    r = convert_nodes(node)
+    [converted] = tab_of(r, "Test")["nodes"]
+    assert converted["type"] == type_
+    valid(converted)
+
+
 # ------------------------------------------------------------------ handlers: mqtt
 
 
