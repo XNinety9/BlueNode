@@ -134,7 +134,10 @@ class AiWorkspace:
             else:
                 action = "updated"
             label = change.before.label if change.before is not None else change.label
-            self._bus.emit({"t": "ai-change", "id": change.id, "tab": change.tab_id, "label": label, "action": action})
+            # undo: true, so editors reload without offering to undo the undo
+            self._bus.emit(
+                {"t": "ai-change", "id": change.id, "tab": change.tab_id, "label": label, "action": action, "undo": True}
+            )
             return int(res["rev"])
 
     def ai_tab(self, tab_id: str) -> ApiTab:
@@ -162,7 +165,7 @@ class AiWorkspace:
         )
         self._history.append(change)
         del self._history[:-MAX_HISTORY]
-        self._bus.emit({"t": "ai-change", "id": change.id, "tab": tab_id, "label": label, "action": action})
+        self._bus.emit({"t": "ai-change", "id": change.id, "tab": tab_id, "label": label, "action": action, "undo": False})
         return ChangeResult(
             tab_id=tab_id,
             change_id=change.id,

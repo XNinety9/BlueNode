@@ -48,7 +48,7 @@ type Event =
   | { t: 'point'; node: string; point: { t: number; v: number }; keep: number }
   | { t: 'toast'; text: string; level: Toast['level']; duration?: number }
   | { t: 'deployed'; rev: number }
-  | { t: 'ai-change'; id: string; tab: string; label: string; action: 'created' | 'updated' | 'deleted' }
+  | { t: 'ai-change'; id: string; tab: string; label: string; action: 'created' | 'updated' | 'deleted'; undo?: boolean }
   | { t: 'dashboard'; data: unknown }
   | { t: 'catalog' };
 
@@ -139,6 +139,7 @@ class Live {
         this.toast(ev.text, ev.level, ev.duration);
         break;
       case 'ai-change': {
+        if (ev.undo) break; // an undo: the window that asked says "Undone", and nothing more is undoable
         const changeId = ev.id;
         this.toast(aiChangeText(ev), 'success', undefined, {
           label: 'Undo',

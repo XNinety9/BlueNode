@@ -291,12 +291,12 @@ def test_bus_event_on_each_change(tmp_path: Path) -> None:
             event = queue.get_nowait()
             if event["t"] == "ai-change":
                 events.append(event)
-        assert [(e["action"], e["id"], e["tab"], e["label"]) for e in events] == [
-            ("created", c1.change_id, c1.tab_id, "Blink"),
-            ("updated", c2.change_id, c1.tab_id, "Blink"),
-            ("updated", c2.change_id, c1.tab_id, "Blink"),  # the undo of the update
-            ("deleted", c3.change_id, c1.tab_id, "Blink"),
-            ("created", c3.change_id, c1.tab_id, "Blink"),  # the undo of the delete
+        assert [(e["action"], e["id"], e["tab"], e["label"], e["undo"]) for e in events] == [
+            ("created", c1.change_id, c1.tab_id, "Blink", False),
+            ("updated", c2.change_id, c1.tab_id, "Blink", False),
+            ("updated", c2.change_id, c1.tab_id, "Blink", True),  # the undo of the update
+            ("deleted", c3.change_id, c1.tab_id, "Blink", False),
+            ("created", c3.change_id, c1.tab_id, "Blink", True),  # the undo of the delete
         ]
 
 
