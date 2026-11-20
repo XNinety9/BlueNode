@@ -25,6 +25,20 @@ function readSideWidth(): number {
   return SIDE_DEFAULT;
 }
 
+function readFlag(key: string, fallback: boolean): boolean {
+  try {
+    const v = localStorage.getItem(key);
+    if (v === '1' || v === '0') return v === '1';
+  } catch {}
+  return fallback;
+}
+
+function writeFlag(key: string, value: boolean) {
+  try {
+    localStorage.setItem(key, value ? '1' : '0');
+  } catch {}
+}
+
 function readView(): View {
   if (location.hash.startsWith('#/dashboard')) return 'dashboard';
   if (location.hash.startsWith('#/studio')) return 'studio';
@@ -49,7 +63,24 @@ class UI {
     this.sideTab = 'help';
     this.sideOpen = true;
   }
-  sideOpen = $state(true);
+  /** the editor's right column (Inspector, Console, Help): hidden entirely when closed; remembered */
+  #sideOpen = $state(readFlag('bn-side-open', true));
+  get sideOpen(): boolean {
+    return this.#sideOpen;
+  }
+  set sideOpen(open: boolean) {
+    this.#sideOpen = open;
+    writeFlag('bn-side-open', open);
+  }
+  /** the editor's left column (the palette of nodes); remembered */
+  #paletteShown = $state(readFlag('bn-palette-shown', true));
+  get paletteShown(): boolean {
+    return this.#paletteShown;
+  }
+  set paletteShown(shown: boolean) {
+    this.#paletteShown = shown;
+    writeFlag('bn-palette-shown', shown);
+  }
   /** width of the editor's right column as the user dragged it (clamped to the window when shown) */
   sideWidth = $state(readSideWidth());
 
