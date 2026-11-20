@@ -7,6 +7,7 @@ import json
 import logging
 import math
 import os
+import secrets
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Annotated, Any, Literal
@@ -319,6 +320,27 @@ def same_origin(headers: Any) -> bool:
 # ----------------------------------------------------------------- the app
 
 
+class _McpEndpoint:
+    """ASGI wrapper of the MCP app: one endpoint at /mcp (with or without the trailing slash), and the
+    optional bearer token."""
+
+    def __init__(self, inner: Any, token: str | None) -> None:
+        self.inner = inner
+        self.token = token
+
+    async def __call__(self, scope: Any, receive: Any, send: Any) -> None:
+        if scope["type"] == "http":
+            if self.token is not None:
+                auth = dict(scope.get("headers") or []).get(b"authorization", b"").decode("latin-1")
+                if not secrets.compare_digest(auth, f"Bearer {self.token}"):
+                    body = b'{"detail": "missing or wrong MCP token"}'
+                    await send({"type": "http.response.start", "status": 401, "headers": [(b"content-type", b"application/json")]})
+                    await send({"type": "http.response.body", "body": body})
+                    return
+            scope = {**scope, "path": "/", "raw_path": b"/", "root_path": ""}
+        await self.inner(scope, receive, send)
+
+
 def create_app(project_dir: Path, ui_dir: Path | None = None, registry: Registry | None = None) -> FastAPI:
     registry = registry or default_registry()
     runtime = Runtime(registry)
@@ -337,7 +359,8 @@ def create_app(project_dir: Path, ui_dir: Path | None = None, registry: Registry
         sync_types(registry, subflows)
         await runtime.deploy(flows, subflows)
         await watchdog.start()
-        yield
+        async with app.state.mcp.session_manager.run():
+            yield
         await watchdog.stop()
         await runtime.stop()
 
@@ -443,6 +466,24 @@ def create_app(project_dir: Path, ui_dir: Path | None = None, registry: Registry
     # the same lock as the editor's deploy: an AI change reads what is deployed and applies it in one go
     ai = AiWorkspace(current=current_flows, apply=deploy_locked, bus=runtime.bus, lock=deploying)
     app.state.ai = ai
+
+    # the MCP server, at /mcp: an AI client builds and runs flows in its own tabs through the workspace
+    from mcp.server.transport_security import TransportSecuritySettings
+
+    from .ai.mcp_server import build_mcp
+
+    mcp = build_mcp(ai, runtime, registry, current_flows)
+    app.state.mcp = mcp
+    mcp_http = mcp.streamable_http_app(
+        streamable_http_path="/",
+        json_response=True,
+        stateless_http=True,
+        # like the REST API, any host may call it (a LAN server, a desktop app); BLUENODE_MCP_TOKEN guards it
+        transport_security=TransportSecuritySettings(enable_dns_rebinding_protection=False),
+    )
+    mcp_endpoint = _McpEndpoint(mcp_http, os.environ.get("BLUENODE_MCP_TOKEN") or None)
+    app.add_route("/mcp", mcp_endpoint, methods=["GET", "POST", "DELETE"])  # exact: no redirect to /mcp/
+    app.mount("/mcp", mcp_endpoint)
 
     @app.put("/api/flows")
     async def deploy(data: ApiFlows, base: int | None = None) -> dict[str, Any]:
