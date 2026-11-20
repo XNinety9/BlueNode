@@ -84,7 +84,16 @@
     title={sub ? 'Double-click to edit the subflow' : undefined}
   >
     {#if data.type === 'inject'}
-      <button class="inject nodrag" title="Inject now" onclick={() => live.inject(id)}>
+      <!-- the click stops here: injecting must not select the node (the Console stays open on its messages) -->
+      <button
+        class="inject nodrag"
+        title="Inject now"
+        onclick={(e) => {
+          e.stopPropagation();
+          live.inject(id);
+        }}
+        ondblclick={(e) => e.stopPropagation()}
+      >
         <Play size={10} fill="currentColor" />
       </button>
     {/if}
