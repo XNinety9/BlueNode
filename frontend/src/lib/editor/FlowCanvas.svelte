@@ -17,6 +17,7 @@
   import CanvasApi, { type FlowApi } from './CanvasApi.svelte';
   import { nodeCornerAt } from './dropposition';
   import { wireFor } from './connection';
+  import { selectionTracker } from './selection';
   import PulseEdge from './PulseEdge.svelte';
   import ServiceEdge from './ServiceEdge.svelte';
   import LinkLines from './LinkLines.svelte';
@@ -31,6 +32,7 @@
   import { peek } from './peek.svelte';
 
   let { onselect }: { onselect: () => void } = $props();
+  const selectionChanged = selectionTracker();
 
   /** the kind of service a node provides: its own, or (a shortcut) its server's */
   function provided(nodeId: string): string | null {
@@ -385,6 +387,7 @@
           if (moved) nodes.forEach((n) => flows.changed.add(n.id));
         }}
         onselectionchange={({ nodes }) => {
+          if (!selectionChanged(nodes)) return; // the same selection, sent again because the nodes changed
           flows.selectedId = nodes[0]?.id ?? null;
           if (nodes.length) onselect();
         }}
