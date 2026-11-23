@@ -8,6 +8,8 @@ Requests:
     {"action": "describe", "code": "...", "filename": "my_node.py"}
     {"action": "run", "code": "...", "filename": "...", "type": "my-node",
      "config": {...}, "steps": [{"input": {...}} | {"wait": 0.5} | {"widget": value}]}
+
+Both may carry "paths": folders appended to sys.path first (packs' packages and dependencies).
 """
 
 from __future__ import annotations
@@ -266,6 +268,9 @@ def main() -> None:
     out = os.fdopen(os.dup(1), "w")
     os.dup2(2, 1)
     sys.stdout = io.StringIO()
+    for path in req.get("paths") or []:  # appended: BlueNode's own packages always win
+        if isinstance(path, str) and path not in sys.path:
+            sys.path.append(path)
     try:
         if req.get("action") == "describe":
             report = describe(req["code"], req.get("filename", "node.py"))

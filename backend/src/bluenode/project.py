@@ -336,10 +336,7 @@ class Project:
         self._ignore_in_git(SECRETS_FILE)
 
     def _ignore_in_git(self, name: str) -> None:
-        gitignore = self.root / ".gitignore"
-        lines = gitignore.read_text().splitlines() if gitignore.exists() else []
-        if name not in (line.strip() for line in lines):
-            write_file(gitignore, "\n".join([*lines, name]) + "\n")
+        ignore_in_git(self.root, name)
 
     def _is_code(self, type_: str, key: str) -> bool:
         cls = self.registry.get(type_)
@@ -358,3 +355,28 @@ class Project:
     def save_dashboard(self, data: dict[str, Any]) -> None:
         self.root.mkdir(parents=True, exist_ok=True)
         write_file(self.root / "dashboard.yaml", _dump({"pages": data.get("pages", []), "layouts": data.get("layouts", {})}))
+
+
+def ignore_in_git(root: Path, name: str) -> None:
+    """Add `name` to the project's .gitignore (once)."""
+    gitignore = root / ".gitignore"
+    lines = gitignore.read_text().splitlines() if gitignore.exists() else []
+    if name not in (line.strip() for line in lines):
+        write_file(gitignore, "\n".join([*lines, name]) + "\n")
+
+
+DATA_NAME_RE = re.compile(r"^[a-z][a-z0-9_-]{0,63}$")
+RESERVED_DATA_NAMES = {"nodes", "flows", "subflows"}
+
+
+def data_dir(root: Path, name: str) -> Path:
+    """`<root>/<name>/`, created and kept out of git: a folder for nodes' own files (Node.data_dir)."""
+    if not DATA_NAME_RE.match(name) or name in RESERVED_DATA_NAMES:
+        raise ValueError(
+            f"data folder {name!r}: lowercase letters, digits, - and _, starting with a letter, not one of the project's own folders"
+        )
+    folder = root / name
+    folder.mkdir(parents=True, exist_ok=True)
+    ignore_in_git(root, f"{name}/")
+    return folder
+

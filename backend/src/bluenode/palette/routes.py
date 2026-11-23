@@ -6,6 +6,7 @@ Errors: 400 bad input, 404 unknown pack, 409 clash or stale / reused token, 422 
 from __future__ import annotations
 
 import tempfile
+from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Any
 
@@ -17,7 +18,9 @@ from ..registry import Registry
 from ..studio.service import Studio
 from .duplicate import duplicate_source
 from .files import install_file, preview_file
+from .deps import DepsUnavailable
 from .git import GitError, GitMissing, discard, install_git, list_packs, preview_git, preview_update, install_update, remove_pack
+from .startup import ensure_deps
 from .tokens import PreviewStore
 
 
@@ -44,15 +47,30 @@ async def _git_missing(_request: Request, exc: GitMissing) -> JSONResponse:
     return JSONResponse({"detail": str(exc)}, status_code=503)
 
 
+async def _deps_unavailable(_request: Request, exc: DepsUnavailable) -> JSONResponse:
+    return JSONResponse({"detail": str(exc)}, status_code=503)
+
+
 async def _git_error(_request: Request, exc: GitError) -> JSONResponse:
     return JSONResponse({"detail": str(exc)}, status_code=400)
 
 
-def register(app: FastAPI, studio: Studio, registry: Registry) -> None:
+async def _nothing() -> None:
+    return None
+
+
+def register(app: FastAPI, studio: Studio, registry: Registry, redeploy: Callable[[], Awaitable[None]] = _nothing) -> None:
+    """Declare the routes; `redeploy` starts the deployed nodes whose type just appeared."""
     previews = PreviewStore(on_expire=discard)
     preview_dir = Path(tempfile.gettempdir()) / "bluenode-palette"  # clones of git previews, until installed or expired
     app.add_exception_handler(GitMissing, _git_missing)
     app.add_exception_handler(GitError, _git_error)
+    app.add_exception_handler(DepsUnavailable, _deps_unavailable)
+
+    def not_installing(pack: str) -> None:
+        """An update or a removal waits for the install of the pack's dependencies (it writes their folder)."""
+        if studio.deps_state.get(pack, {}).get("state") == "installing":
+            raise HTTPException(409, f"the dependencies of {pack!r} are being installed: try again when it is done")
 
     def take(token: str, kind: str) -> dict[str, Any]:
         try:
@@ -96,8 +114,8 @@ def register(app: FastAPI, studio: Studio, registry: Registry) -> None:
             preview = await preview_git(studio, preview_dir, body.url, body.ref)
         except ValueError as exc:
             raise HTTPException(400, str(exc)) from exc
-        folder = preview.pop("dir")  # kept with the token, not shown
-        return {**preview, "token": previews.put("git", {**preview, "dir": folder})}
+        hidden = {k: preview.pop(k) for k in ("dir", "paths")}  # kept with the token, not shown
+        return {**preview, "token": previews.put("git", {**preview, **hidden})}
 
     @app.post("/api/palette/install/git")
     async def install_git_route(body: TokenIn) -> dict[str, Any]:
@@ -111,23 +129,43 @@ def register(app: FastAPI, studio: Studio, registry: Registry) -> None:
 
     @app.post("/api/palette/packs/{pack}/update/preview")
     async def update_preview(pack: str) -> dict[str, Any]:
+        not_installing(pack)
         try:
-            preview = await preview_update(studio, pack)
+            preview = await preview_update(studio, preview_dir, pack)
         except ValueError as exc:
             raise HTTPException(400, str(exc)) from exc
-        return {**preview, "token": previews.put("update", preview)}
+        hidden = {k: preview.pop(k) for k in ("dir", "paths")}  # kept with the token, not shown
+        return {**preview, "token": previews.put("update", {**preview, **hidden})}
 
     @app.post("/api/palette/packs/{pack}/update")
     async def update_install(pack: str, body: TokenIn) -> dict[str, Any]:
         data = take(body.token, "update")
         if data["name"] != pack:
+            discard(data)
             raise HTTPException(409, f"this preview is for the pack {data['name']!r}, not {pack!r}")
+        if studio.deps_state.get(pack, {}).get("state") == "installing":
+            discard(data)
+            not_installing(pack)
         return await install_update(studio, data)
+
+    @app.post("/api/palette/packs/{pack}/deps/retry")
+    async def deps_retry(pack: str) -> dict[str, Any]:
+        try:
+            if not studio.pack_path(pack).is_dir():
+                raise HTTPException(404, f"no pack {pack!r}")
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
+        if studio.deps_state.get(pack, {}).get("state") != "failed":
+            raise HTTPException(409, f"the dependencies of {pack!r} did not fail: nothing to retry")
+        if await ensure_deps(studio, pack):
+            await redeploy()
+        return next(p for p in list_packs(studio) if p["pack"] == pack)
 
     @app.delete("/api/palette/packs/{pack}")
     async def pack_remove(pack: str) -> dict[str, Any]:
+        not_installing(pack)
         try:
-            remove_pack(studio, pack)
+            restart = remove_pack(studio, pack)
         except ValueError as exc:
             raise HTTPException(400, str(exc)) from exc
-        return {"ok": True}
+        return {"ok": True, "restart": restart}

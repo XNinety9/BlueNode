@@ -11,6 +11,8 @@
 from __future__ import annotations
 
 import asyncio
+import tempfile
+from pathlib import Path
 from typing import Any
 
 from .node import Context, Msg, Node
@@ -30,6 +32,7 @@ class FakeRuntime:
         self.services: dict[str, Any] = {}
         self.error_hooks: list[Any] = []
         self.completions: list[tuple[str, Msg]] = []
+        self._data_root: Path | None = None
         self.links: list[tuple[str, str, Msg]] = []  # ("deliver", target id, msg) or ("return", "", msg)
 
     async def route(self, node: Node, msg: Msg, output: int) -> None:
@@ -65,6 +68,14 @@ class FakeRuntime:
 
     def debug(self, node: Node, value: Any) -> None:
         self.debugged.append(value if isinstance(value, dict) else {"payload": value})
+
+    def data_dir(self, name: str) -> Path:
+        """Like the runtime's, in a temporary folder of this harness."""
+        from .project import data_dir
+
+        if self._data_root is None:
+            self._data_root = Path(tempfile.mkdtemp(prefix="bluenode-data-"))
+        return data_dir(self._data_root, name)
 
     def toast(self, text: str, level: str, duration: float | None = None) -> None:
         self.toasts.append((text, level))

@@ -39,6 +39,14 @@ export interface Preview {
   /** update only: node types the update removes (flows using them will show them as unknown) */
   removed_types?: string[];
   files: PreviewFile[];
+  /** git and update: the Python packages of its requirements.txt, installed with it */
+  requirements?: string[];
+  /** git and update: the Python package the pack ships (a folder its nodes import) */
+  package?: string | null;
+  /** update only: its requirements differ from the installed ones */
+  requirements_changed?: boolean;
+  /** update only: BlueNode must restart to use the new requirements */
+  restart?: boolean;
   /** every file is ok and nothing clashes: the install may go ahead */
   ok: boolean;
   warning: string;
@@ -54,6 +62,11 @@ export interface Pack {
   files: string[];
   types: string[];
   problems: Record<string, PreviewProblem[]>;
+  /** its requirements.txt (Python packages) */
+  requirements: string[];
+  /** the state of those packages on this machine */
+  deps: 'none' | 'installed' | 'installing' | 'failed' | 'restart';
+  deps_error: string | null;
 }
 
 export interface DuplicateResult {
@@ -72,8 +85,10 @@ export const palette = {
   installGit: (token: string) => api.post<{ pack: string; types: string[] }>('/api/palette/install/git', { token }),
   packs: () => api.get<Pack[]>('/api/palette/packs'),
   previewUpdate: (pack: string) => api.post<Preview>(`/api/palette/packs/${seg(pack)}/update/preview`),
-  update: (pack: string, token: string) => api.post<{ pack: string; commit: string; types: string[] }>(`/api/palette/packs/${seg(pack)}/update`, { token }),
-  removePack: (pack: string) => api.del<{ ok: boolean }>(`/api/palette/packs/${seg(pack)}`),
+  update: (pack: string, token: string) =>
+    api.post<{ pack: string; commit: string; types: string[]; restart: boolean }>(`/api/palette/packs/${seg(pack)}/update`, { token }),
+  removePack: (pack: string) => api.del<{ ok: boolean; restart: boolean }>(`/api/palette/packs/${seg(pack)}`),
+  retryDeps: (pack: string) => api.post<Pack>(`/api/palette/packs/${seg(pack)}/deps/retry`),
   duplicate: (type: string, label: string) => api.post<DuplicateResult>('/api/palette/duplicate', { type, label }),
 };
 
