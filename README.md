@@ -187,6 +187,22 @@ The **Manage palette** button under the palette opens a dialog to get more nodes
 - **Show or hide categories** of the palette (remembered by your browser). Nodes of a hidden category
   keep working in your flows.
 
+**A pack's Python dependencies.** A pack may list the Python packages it needs in a `requirements.txt` at the
+root of its repository: named packages with versions only (`HAP-python>=4.9,<5`; no `-r`, `-e`, options, URLs or
+paths), installed as ready-made binaries only (nothing of a package runs while it is installed). They are shown
+in the preview and installed into the project, in `nodes/packs/.deps/<pack>/<machine>/` (left out of git), never
+into BlueNode's own environment, whose packages always win. A package that would clash with the version
+BlueNode or another pack uses is refused in the preview. The server needs `uv` or `pip` (the Docker image has
+`uv`; the standalone desktop build cannot install them).
+
+- **Another machine** (a project copied to a Raspberry Pi, a new Python): BlueNode installs the dependencies for
+  it in the background at start-up, then starts the nodes waiting for them. Without network, the Packs tab says
+  why, with a **Retry** button.
+- An **update** that changes the dependencies of a pack whose packages are in use, or the **removal** of such a
+  pack, finishes at the next restart of BlueNode (the dialog says so).
+- A pack may also ship **one Python package** (a folder with `__init__.py` at its root, e.g. `my_pack_lib/`): its
+  node files import it (`from my_pack_lib import …`). Its name must not be one an installed module already uses.
+
 Installed nodes live in the project: copy the project and they follow. Before any install or update you
 see the code and the nodes it holds: **that code runs on the BlueNode server with the server's rights**,
 so install only what you trust.
@@ -273,6 +289,10 @@ Package it with an entry point and `pip install` it — the runtime discovers it
 [project.entry-points."bluenode.nodes"]
 my_nodes = "my_nodes"   # a module exposing NODES = [Multiply]
 ```
+
+**Files of a node.** `self.data_dir("homekit")` returns the project folder `homekit/` (created, and added to the
+project's `.gitignore`): the place for what a node must keep across restarts, such as pairing keys. Names are
+lowercase letters, digits, `-` and `_`; in tests (`NodeHarness`) it is a temporary folder.
 
 **Field rules.** A `str` field can say what it accepts. `check=` takes a shortcut name or a list of
 them, `regex=` a regular expression the whole value must match, and `hint=` the help shown under the

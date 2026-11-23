@@ -70,6 +70,7 @@ def test_preview_lists_requirements_and_install_puts_them_in_the_project(client,
     publish(author(tmp_path, upstream), {"requirements.txt": "demo-dep==1.0\n", "n.py": node_using("n-node", "import demo_dep")})
     p = install(client, upstream)
     assert p["requirements"] == ["demo-dep==1.0"] and p["package"] is None
+    assert "Python packages it lists" in p["warning"]
     assert (deps_dir(tmp_path) / "demo_dep").is_dir()
     assert "nodes/packs/.deps/" in (tmp_path / "project" / ".gitignore").read_text()
     assert palette(client)["n-node"]["source"] == "pack"

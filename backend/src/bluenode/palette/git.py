@@ -33,6 +33,11 @@ from ..studio.service import NAME_RE, Studio, pack_package
 from . import deps
 from .files import WARNING, first_error, problems_of
 
+WARNING_DEPS = (
+    "This code, and the Python packages it lists, will run on the BlueNode server, with the server's rights. "
+    "Read it before you install it."
+)
+
 GIT_TIMEOUT = 60.0  # seconds
 PACKS_FILE = "packs.yaml"
 
@@ -311,7 +316,7 @@ async def preview_git(studio: Studio, store_dir: Path, url: str, ref: str | None
         "commit": commit,
         "files": files,
         "ok": ok,
-        "warning": WARNING,
+        "warning": WARNING_DEPS if extra["requirements"] else WARNING,
         "dir": str(folder),
     }
 
@@ -427,7 +432,7 @@ async def preview_update(studio: Studio, store_dir: Path, pack: str) -> dict[str
         "paths": extra["paths"],
         "files": files,
         "ok": ok,
-        "warning": WARNING,
+        "warning": WARNING_DEPS if extra["requirements"] else WARNING,
         "dir": str(folder),
     }
 

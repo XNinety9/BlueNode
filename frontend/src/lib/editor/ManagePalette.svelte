@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
+  import { onMount, onDestroy } from 'svelte';
   import { fade, scale } from 'svelte/transition';
   import { Package, X, Trash2, Copy, ExternalLink, FileUp, GitBranch, RefreshCw } from '@lucide/svelte';
   import { ApiError } from '../api';
@@ -10,6 +10,7 @@
   import PalettePreview from './PalettePreview.svelte';
   import DuplicateForm from './DuplicateForm.svelte';
   import { palette, afterChange, openInStudio, studioFileOf, type Pack, type Preview } from './paletteactions';
+  import { depsLabel } from './packdeps';
 
   let { onclose }: { onclose: () => void } = $props();
 
@@ -54,12 +55,35 @@
     dialogEl?.focus();
   });
 
+  // while a pack's dependencies install (at start-up, or a retry), its state is refreshed
+  let polling: ReturnType<typeof setTimeout> | null = null;
+  onDestroy(() => {
+    if (polling) clearTimeout(polling);
+  });
+
   async function loadPacks() {
     try {
+      const before = packs.filter((p) => p.deps === 'installing').length;
       packs = await palette.packs();
+      if (before && !packs.some((p) => p.deps === 'installing')) await afterChange(); // their nodes appeared
     } catch (e) {
       error = msg(e);
     }
+    if (polling) clearTimeout(polling);
+    polling = packs.some((p) => p.deps === 'installing') ? setTimeout(loadPacks, 2000) : null;
+  }
+
+  function restartToast(restart: boolean | undefined) {
+    if (restart) live.toast('Restart BlueNode to finish: dependencies in use were changed', 'warning', 6);
+  }
+
+  async function retryDeps(pack: string) {
+    await run(async () => {
+      const p = await palette.retryDeps(pack);
+      await afterChange();
+      if (p.deps === 'installed') live.toast(`Dependencies of “${pack}” installed`, 'success', 3);
+      await loadPacks();
+    });
   }
 
   function setTab(t: Tab) {
@@ -142,6 +166,7 @@
           const r = await palette.update(updatePack, p.token);
           await afterChange();
           live.toast(`Pack “${r.pack}” updated to ${r.commit.slice(0, 7)}`, 'success', 4);
+          restartToast(r.restart);
         }
         preview = null;
         gitUrl = '';
@@ -157,10 +182,11 @@
 
   async function removePack(pack: string) {
     await run(async () => {
-      await palette.removePack(pack);
+      const r = await palette.removePack(pack);
       await afterChange();
       confirming = null;
       live.toast(`Pack “${pack}” removed`, 'success', 3);
+      restartToast(r.restart);
       await loadPacks();
     });
   }
@@ -297,7 +323,17 @@
             <div class="types">
               {#each p.types as ty (ty)}<span class="chip mono">{ty}</span>{:else}<span class="muted">no node</span>{/each}
             </div>
-            {#if problemCount(p)}
+            {#if depsLabel(p)}
+              {@const d = depsLabel(p)!}
+              <div class="deps">
+                <span class="dep-state {d.tone}">{d.text}</span>
+                {#if p.requirements.length}<span class="mono muted">{p.requirements.join(' · ')}</span>{/if}
+                {#if p.deps === 'failed'}
+                  <button class="btn btn-ghost btn-sm" disabled={busy} onclick={() => retryDeps(p.pack)}><RefreshCw size={13} /> Retry</button>
+                {/if}
+              </div>
+            {/if}
+            {#if problemCount(p) && p.deps !== 'installing' && p.deps !== 'failed'}
               <p class="warn">{problemCount(p)} problem{problemCount(p) === 1 ? '' : 's'} in this pack; its nodes may not load.</p>
             {/if}
             <div class="acts">
@@ -590,6 +626,25 @@
     background: var(--surface-2);
     border: 1px solid var(--border);
     color: var(--text-2);
+  }
+  .deps {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-2);
+    font-size: var(--text-xs);
+  }
+  .dep-state.ok {
+    color: var(--text-2);
+  }
+  .dep-state.busy {
+    color: var(--accent);
+  }
+  .dep-state.error {
+    color: var(--danger);
+  }
+  .dep-state.warn {
+    color: var(--warn);
   }
   .warn {
     margin: 0;

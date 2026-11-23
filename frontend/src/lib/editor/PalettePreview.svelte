@@ -32,6 +32,28 @@
 
   <p class="warning"><TriangleAlert size={15} /><span>{preview.warning}</span></p>
 
+  {#if preview.requirements?.length || preview.package}
+    <div class="changed">
+      {#if preview.requirements?.length}
+        <span class="label">
+          Python dependencies{preview.kind === 'update' && !preview.requirements_changed ? ' (unchanged)' : ''}, installed into the project
+        </span>
+        <ul>
+          {#each preview.requirements as r (r)}<li class="mono">{r}</li>{/each}
+        </ul>
+      {/if}
+      {#if preview.package}
+        <p class="none">Python package shipped with the pack: <span class="mono">{preview.package}</span></p>
+      {/if}
+      {#if preview.restart}
+        <p class="removed">
+          <TriangleAlert size={14} />
+          <span>Its dependencies change while the old ones are in use: restart BlueNode after the update to finish it.</span>
+        </p>
+      {/if}
+    </div>
+  {/if}
+
   {#if preview.kind === 'update'}
     <div class="changed">
       <span class="label">Changed files</span>
