@@ -6,6 +6,7 @@ Errors: 400 bad input, 404 unknown pack, 409 clash or stale / reused token, 422 
 from __future__ import annotations
 
 import tempfile
+from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Any
 
@@ -19,6 +20,7 @@ from .duplicate import duplicate_source
 from .files import install_file, preview_file
 from .deps import DepsUnavailable
 from .git import GitError, GitMissing, discard, install_git, list_packs, preview_git, preview_update, install_update, remove_pack
+from .startup import ensure_deps
 from .tokens import PreviewStore
 
 
@@ -53,7 +55,12 @@ async def _git_error(_request: Request, exc: GitError) -> JSONResponse:
     return JSONResponse({"detail": str(exc)}, status_code=400)
 
 
-def register(app: FastAPI, studio: Studio, registry: Registry) -> None:
+async def _nothing() -> None:
+    return None
+
+
+def register(app: FastAPI, studio: Studio, registry: Registry, redeploy: Callable[[], Awaitable[None]] = _nothing) -> None:
+    """Declare the routes; `redeploy` starts the deployed nodes whose type just appeared."""
     previews = PreviewStore(on_expire=discard)
     preview_dir = Path(tempfile.gettempdir()) / "bluenode-palette"  # clones of git previews, until installed or expired
     app.add_exception_handler(GitMissing, _git_missing)
@@ -131,6 +138,19 @@ def register(app: FastAPI, studio: Studio, registry: Registry) -> None:
             discard(data)
             raise HTTPException(409, f"this preview is for the pack {data['name']!r}, not {pack!r}")
         return await install_update(studio, data)
+
+    @app.post("/api/palette/packs/{pack}/deps/retry")
+    async def deps_retry(pack: str) -> dict[str, Any]:
+        try:
+            if not studio.pack_path(pack).is_dir():
+                raise HTTPException(404, f"no pack {pack!r}")
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
+        if studio.deps_state.get(pack, {}).get("state") != "failed":
+            raise HTTPException(409, f"the dependencies of {pack!r} did not fail: nothing to retry")
+        if await ensure_deps(studio, pack):
+            await redeploy()
+        return next(p for p in list_packs(studio) if p["pack"] == pack)
 
     @app.delete("/api/palette/packs/{pack}")
     async def pack_remove(pack: str) -> dict[str, Any]:

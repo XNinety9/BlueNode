@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import logging
 import math
@@ -31,6 +32,7 @@ from .fields import FieldError, validate_config
 from .importers.nodered import convert as convert_node_red
 from .jsonutil import jsonable
 from .palette.routes import register as palette_register
+from .palette.startup import ensure_deps, swap_pending, waiting_packs
 from .project import ID_PATTERN, Project
 from .registry import Registry, default_registry
 from .runtime import FlowDef, NodeDef, Runtime
@@ -351,6 +353,7 @@ def create_app(project_dir: Path, ui_dir: Path | None = None, registry: Registry
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):  # noqa: ANN202
+        swap_pending(studio)  # dependencies an update installed while the old ones were in use
         studio.load_all()  # project nodes must exist before the flows that use them start
         subflows = project.load_subflows()
         flows = project.load_flows()
@@ -360,8 +363,13 @@ def create_app(project_dir: Path, ui_dir: Path | None = None, registry: Registry
         sync_types(registry, subflows)
         await runtime.deploy(flows, subflows)
         await watchdog.start()
+        # packs whose dependencies are not installed for this machine: install them, then start their nodes
+        installing = asyncio.create_task(install_waiting(waiting_packs(studio)))
         async with app.state.mcp.session_manager.run():
             yield
+        installing.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await installing
         await watchdog.stop()
         await runtime.stop()
 
@@ -441,6 +449,16 @@ def create_app(project_dir: Path, ui_dir: Path | None = None, registry: Registry
         return data
 
     deploying = asyncio.Lock()  # two editors deploying at once: what runs and what is saved must match
+
+    async def redeploy() -> None:
+        """Start the deployed nodes that could not start (their type just appeared: a pack finished loading)."""
+        async with deploying:
+            await runtime.deploy(runtime.flows, runtime.subflows)
+
+    async def install_waiting(packs: list[str]) -> None:
+        for pack in packs:
+            if await ensure_deps(studio, pack):
+                await redeploy()
 
     async def deploy_locked(data: ApiFlows) -> dict[str, Any]:
         """Deploy and save. The caller holds `deploying`."""
@@ -633,7 +651,7 @@ def create_app(project_dir: Path, ui_dir: Path | None = None, registry: Registry
         )
 
     # ---- Manage palette: install nodes from a file or git, packs ----------
-    palette_register(app, studio, registry)
+    palette_register(app, studio, registry, redeploy)
 
     # ---- endpoints created by "WebSocket" nodes in server mode --------------
     @app.websocket("/{path:path}")
