@@ -1,0 +1,196 @@
+"""A pack's requirements and package through install, update and remove (palette/git.py)."""
+
+from __future__ import annotations
+
+import os
+import sys
+import textwrap
+from pathlib import Path
+
+import pydantic
+import pytest
+from fastapi.testclient import TestClient
+
+from bluenode.palette import deps
+
+from .conftest import build_wheel
+from .test_git import INSTALL, PACKS, PREVIEW, author, palette, publish, upstream  # noqa: F401 - fixture
+
+
+def node_using(type_: str, statement: str, label: str = "Uses something") -> str:
+    return textwrap.dedent(
+        f'''
+        {statement}
+        from bluenode.node import Node
+
+        class UsesSomething(Node):
+            """A pack node that imports something."""
+            type = {type_!r}
+            label = {label!r}
+
+            async def on_message(self, msg, send):
+                await send(msg)
+        '''
+    ).lstrip("\n")
+
+
+@pytest.fixture(autouse=True)
+def _clean_imports():
+    before_path, before_modules = list(sys.path), set(sys.modules)
+    yield
+    sys.path[:] = before_path
+    for name in set(sys.modules) - before_modules:
+        if name.startswith(("demo_", "bluenode_project")):
+            sys.modules.pop(name, None)
+
+
+@pytest.fixture
+def client(tmp_path: Path):
+    from bluenode.registry import default_registry
+    from bluenode.server import create_app
+
+    (tmp_path / "project").mkdir()
+    with TestClient(create_app(tmp_path / "project", registry=default_registry())) as c:
+        yield c
+
+
+def deps_dir(tmp_path: Path, tag: str | None = None) -> Path:
+    return deps.deps_path(tmp_path / "project" / "nodes" / "packs", "demo-pack", tag)
+
+
+def install(client: TestClient, upstream: Path) -> dict:
+    p = client.post(PREVIEW, json={"url": str(upstream)}).json()
+    assert p["ok"], p
+    r = client.post(INSTALL, json={"token": p["token"]})
+    assert r.status_code == 200, r.text
+    return p
+
+
+def test_preview_lists_requirements_and_install_puts_them_in_the_project(client, tmp_path, upstream, wheelhouse) -> None:
+    publish(author(tmp_path, upstream), {"requirements.txt": "demo-dep==1.0\n", "n.py": node_using("n-node", "import demo_dep")})
+    p = install(client, upstream)
+    assert p["requirements"] == ["demo-dep==1.0"] and p["package"] is None
+    assert (deps_dir(tmp_path) / "demo_dep").is_dir()
+    assert "nodes/packs/.deps/" in (tmp_path / "project" / ".gitignore").read_text()
+    assert palette(client)["n-node"]["source"] == "pack"
+    (pack,) = client.get(PACKS).json()
+    assert pack["requirements"] == ["demo-dep==1.0"] and pack["deps"] == "installed" and pack["deps_error"] is None
+
+
+def test_preview_with_missing_package_reports_problem(client, tmp_path, upstream, wheelhouse) -> None:
+    publish(author(tmp_path, upstream), {"requirements.txt": "no-such-package-xyz\n", "n.py": node_using("n-node", "")})
+    p = client.post(PREVIEW, json={"url": str(upstream)}).json()
+    assert not p["ok"]
+    req = next(f for f in p["files"] if f["file"] == "requirements.txt")
+    assert req["problems"][0]["message"].startswith("dependencies: ")
+
+
+def test_refused_requirement_line_is_400(client, tmp_path, upstream) -> None:
+    publish(author(tmp_path, upstream), {"requirements.txt": "-e .\n", "n.py": node_using("n-node", "")})
+    r = client.post(PREVIEW, json={"url": str(upstream)})
+    assert r.status_code == 400 and "line 1" in r.text
+
+
+def test_requirement_bluenode_has_keeps_bluenode_copy(client, tmp_path, upstream, wheelhouse) -> None:
+    build_wheel(wheelhouse, "pydantic", pydantic.VERSION, code="FAKE = True\n")  # pinned to BlueNode's version
+    check = "import pydantic; assert not hasattr(pydantic, 'FAKE'), pydantic.__file__"
+    publish(author(tmp_path, upstream), {"requirements.txt": "pydantic\n", "n.py": node_using("n-node", check)})
+    install(client, upstream)
+    assert (deps_dir(tmp_path) / "pydantic").is_dir()
+    assert not hasattr(sys.modules["pydantic"], "FAKE")
+    assert "n-node" in palette(client)
+
+
+def test_package_of_the_pack_is_importable(client, tmp_path, upstream) -> None:
+    publish(author(tmp_path, upstream), {"demo_lib/__init__.py": "X = 1\n", "n.py": node_using("n-node", "from demo_lib import X")})
+    p = install(client, upstream)
+    assert p["package"] == "demo_lib"
+    assert "n-node" in palette(client)
+
+
+def test_symlink_anywhere_refused(client, tmp_path, upstream) -> None:
+    work = author(tmp_path, upstream)
+    (work / "demo_lib").mkdir()
+    (work / "demo_lib" / "__init__.py").write_text("")
+    os.symlink("/etc/passwd", work / "demo_lib" / "data")
+    publish(work, {"n.py": node_using("n-node", "")})
+    p = client.post(PREVIEW, json={"url": str(upstream)}).json()
+    assert not p["ok"]
+    assert any("symbolic link" in pr["message"] for f in p["files"] for pr in f["problems"])
+
+
+def test_update_same_requirements_runs_no_installer(client, tmp_path, upstream, wheelhouse, monkeypatch) -> None:
+    work = author(tmp_path, upstream)
+    publish(work, {"requirements.txt": "demo-dep==1.0\n", "n.py": node_using("n-node", "import demo_dep")})
+    install(client, upstream)
+
+    async def fail(*_args, **_kwargs):
+        raise AssertionError("the installer must not run")
+
+    monkeypatch.setattr(deps, "install", fail)
+    publish(work, {"n.py": node_using("n-node", "import demo_dep", label="Two")})
+    up = client.post(f"{PACKS}/demo-pack/update/preview").json()
+    assert up["ok"], up
+    assert up["requirements_changed"] is False and up["restart"] is False
+    r = client.post(f"{PACKS}/demo-pack/update", json={"token": up["token"]}).json()
+    assert r["restart"] is False
+    assert palette(client)["n-node"]["label"] == "Two"
+
+
+def test_update_new_requirements_after_import_asks_restart(client, tmp_path, upstream, wheelhouse) -> None:
+    work = author(tmp_path, upstream)
+    publish(work, {"requirements.txt": "demo-dep==1.0\n", "n.py": node_using("n-node", "import demo_dep")})
+    install(client, upstream)
+    assert "demo_dep" in sys.modules  # imported by the pack's node
+
+    publish(work, {"requirements.txt": "demo-dep==2.0\n"})
+    up = client.post(f"{PACKS}/demo-pack/update/preview").json()
+    assert up["ok"], up
+    assert up["requirements"] == ["demo-dep==2.0"] and up["requirements_changed"] and up["restart"]
+    r = client.post(f"{PACKS}/demo-pack/update", json={"token": up["token"]}).json()
+    assert r["restart"] is True
+    tag = deps.platform_tag()
+    assert deps.installed_hash(deps_dir(tmp_path, tag + ".new")) == deps.requirements_hash(["demo-dep==2.0"])
+    assert deps.installed_hash(deps_dir(tmp_path)) == deps.requirements_hash(["demo-dep==1.0"])  # still in use
+    assert client.get(PACKS).json()[0]["deps"] == "restart"
+
+
+def test_update_new_requirements_not_imported_applies_live(client, tmp_path, upstream, wheelhouse) -> None:
+    work = author(tmp_path, upstream)
+    publish(work, {"requirements.txt": "demo-dep==1.0\n", "n.py": node_using("n-node", "")})
+    install(client, upstream)
+    publish(work, {"requirements.txt": "demo-dep==2.0\n", "n.py": node_using("n-node", "import demo_dep")})
+    up = client.post(f"{PACKS}/demo-pack/update/preview").json()
+    assert up["ok"] and up["requirements_changed"] and not up["restart"]
+    r = client.post(f"{PACKS}/demo-pack/update", json={"token": up["token"]}).json()
+    assert r["restart"] is False
+    assert sys.modules["demo_dep"].VERSION == "2.0"
+
+
+def test_update_preview_validates_a_new_package(client, tmp_path, upstream) -> None:
+    work = author(tmp_path, upstream)
+    publish(work, {"n.py": node_using("n-node", "")})
+    install(client, upstream)
+    publish(work, {"demo_lib3/__init__.py": "X = 3\n", "m.py": node_using("m-node", "from demo_lib3 import X")})
+    up = client.post(f"{PACKS}/demo-pack/update/preview").json()
+    assert up["ok"], up
+    assert up["package"] == "demo_lib3"
+    assert client.post(f"{PACKS}/demo-pack/update", json={"token": up["token"]}).status_code == 200
+    assert "m-node" in palette(client)
+
+
+def test_remove_deletes_deps_and_says_restart(client, tmp_path, upstream, wheelhouse) -> None:
+    publish(author(tmp_path, upstream), {"requirements.txt": "demo-dep==1.0\n", "n.py": node_using("n-node", "import demo_dep")})
+    install(client, upstream)
+    assert client.delete(f"{PACKS}/demo-pack").json() == {"ok": True, "restart": True}
+    assert not deps_dir(tmp_path).parent.exists()
+
+
+def test_remove_pack_whose_deps_are_missing(client, tmp_path, upstream, wheelhouse) -> None:
+    publish(author(tmp_path, upstream), {"requirements.txt": "demo-dep==1.0\n", "n.py": node_using("n-node", "")})
+    install(client, upstream)
+    import shutil
+
+    shutil.rmtree(deps_dir(tmp_path).parent)
+    r = client.delete(f"{PACKS}/demo-pack")
+    assert r.status_code == 200 and r.json() == {"ok": True, "restart": False}

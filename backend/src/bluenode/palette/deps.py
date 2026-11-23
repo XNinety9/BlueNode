@@ -93,7 +93,8 @@ def installed_hash(folder: Path) -> str | None:
 def constraints(extra_dirs: list[Path]) -> str:
     """`name==version` of every package of BlueNode's environment, then of `extra_dirs` (first one wins)."""
     pins: dict[str, str] = {}
-    sources = [importlib.metadata.distributions(), *(importlib.metadata.distributions(path=[str(d)]) for d in extra_dirs)]
+    own = [p for p in sys.path if DEPS_DIR not in Path(p).parts]  # BlueNode's environment, not the packs' folders
+    sources = [importlib.metadata.distributions(path=own), *(importlib.metadata.distributions(path=[str(d)]) for d in extra_dirs)]
     for dists in sources:
         for dist in dists:
             name = dist.metadata["Name"]

@@ -6,6 +6,10 @@ URL, `GIT_TERMINAL_PROMPT=0` (it never waits for a password) and a 60 s timeout.
 (`git cat-file`), so what the user sees in a preview is what is installed, and a symbolic link is refused.
 
 Records of the installed packs (URL, ref, commit, installed time) are in nodes/packs/packs.yaml.
+
+A pack may also ship one Python package (a root folder with `__init__.py`) and a `requirements.txt`
+(see deps.py): both are shown in the preview, the requirements installed into a folder of the preview
+first (so the files are validated with them), then moved to nodes/packs/.deps/<pack>/<tag>/.
 """
 
 from __future__ import annotations
@@ -15,6 +19,7 @@ import contextlib
 import os
 import re
 import shutil
+import sys
 import tempfile
 import time
 from pathlib import Path
@@ -23,8 +28,9 @@ from typing import Any
 import yaml
 from fastapi import HTTPException
 
-from ..project import write_file
-from ..studio.service import NAME_RE, Studio
+from ..project import ignore_in_git, write_file
+from ..studio.service import NAME_RE, Studio, pack_package
+from . import deps
 from .files import WARNING, first_error, problems_of
 
 GIT_TIMEOUT = 60.0  # seconds
@@ -46,10 +52,10 @@ async def _stop(proc: asyncio.subprocess.Process) -> None:
     await proc.wait()
 
 
-async def git(*args: str, cwd: Path | None = None, timeout: float = GIT_TIMEOUT) -> str:
-    """Run `git <args>` and return its standard output."""
+async def git(*args: str, cwd: Path | None = None, timeout: float = GIT_TIMEOUT, env: dict[str, str] | None = None) -> str:
+    """Run `git <args>` and return its standard output (`env`: more environment variables)."""
     # only the usual transports: never ext:: (it runs a command), whatever the machine's git config says
-    env = {**os.environ, "GIT_TERMINAL_PROMPT": "0", "GIT_ALLOW_PROTOCOL": "https:http:ssh:git:file"}
+    env = {**os.environ, **(env or {}), "GIT_TERMINAL_PROMPT": "0", "GIT_ALLOW_PROTOCOL": "https:http:ssh:git:file"}
     try:
         proc = await asyncio.create_subprocess_exec(
             "git",
@@ -147,8 +153,13 @@ async def node_entries(cwd: Path, rev: str) -> list[tuple[str, str]]:
     return sorted(found)
 
 
-async def check_files(studio: Studio, pack: str, cwd: Path, rev: str, entries: list[tuple[str, str]]) -> tuple[list[dict[str, Any]], bool]:
-    """Validate each node file of a commit in the Studio's worker. Returns the Preview's files and `ok`."""
+async def check_files(
+    studio: Studio, pack: str, cwd: Path, rev: str, entries: list[tuple[str, str]], paths: list[str] | None = None
+) -> tuple[list[dict[str, Any]], bool]:
+    """Validate each node file of a commit in the Studio's worker (with `paths` importable).
+
+    Returns the Preview's files and `ok`.
+    """
     files: list[dict[str, Any]] = []
     first_type_file: dict[str, str] = {}  # type -> file, within this pack
     for name, mode in entries:
@@ -157,7 +168,7 @@ async def check_files(studio: Studio, pack: str, cwd: Path, rev: str, entries: l
             continue
         stem = name[:-3]
         code = await git("cat-file", "blob", f"{rev}:{name}", cwd=cwd)
-        report = await studio.validate(stem, code, key=f"packs/{pack}/{stem}")
+        report = await studio.validate(stem, code, key=f"packs/{pack}/{stem}", paths=paths)
         problems = problems_of(report)
         ok = bool(report.get("ok"))
         for node in report.get("nodes", []):
@@ -168,6 +179,98 @@ async def check_files(studio: Studio, pack: str, cwd: Path, rev: str, entries: l
         nodes = [{"type": n["type"], "label": n["label"], "category": n["category"]} for n in report.get("nodes", [])]
         files.append({"file": name, "code": code, "ok": ok, "nodes": nodes, "problems": problems})
     return files, bool(files) and all(f["ok"] for f in files)
+
+
+# ------------------------------------------------------------ package & requirements
+
+
+def _problem_file(name: str, message: str) -> dict[str, Any]:
+    """A Preview entry for what is not a node file but blocks the install (a link, the requirements…)."""
+    return {"file": name, "code": "", "ok": False, "nodes": [], "problems": [{"message": message, "line": None, "kind": "error"}]}
+
+
+async def links(cwd: Path, rev: str) -> list[str]:
+    """The symbolic links anywhere in a commit (a pack's package must not point outside it)."""
+    found = []
+    for line in (await git("ls-tree", "-r", rev, cwd=cwd)).splitlines():
+        meta, _, name = line.partition("\t")
+        if meta.split()[0] == "120000" and "/" in name:  # root files are checked as node files
+            found.append(name)
+    return found
+
+
+def _other_deps(studio: Studio, pack: str) -> list[Path]:
+    """The dependency folders of the other packs, for this machine (constraints of a new install)."""
+    out = []
+    for other in studio.pack_names():
+        folder = deps.deps_path(studio.packs_dir, other)
+        if other != pack and deps.installed_hash(folder) is not None:
+            out.append(folder)
+    return out
+
+
+def _imported_from(folder: Path) -> bool:
+    """True when a module loaded in this process comes from `folder` (it cannot be replaced live)."""
+    prefix = str(folder.resolve()) + os.sep
+    for module in list(sys.modules.values()):
+        file = getattr(module, "__file__", None)
+        if isinstance(file, str) and os.path.abspath(file).startswith(prefix):
+            return True
+    return False
+
+
+async def check_pack(
+    studio: Studio,
+    pack: str,
+    repo: Path,
+    tree: Path,
+    rev: str,
+    folder: Path,
+    previous: list[str] | None,
+    own: tuple[Path, ...] = (),
+) -> dict[str, Any]:
+    """Links, package and requirements of the commit `rev` of `repo`, checked out in `tree`.
+
+    Requirements that differ from `previous` (None: nothing installed) are installed into `folder / "deps"`.
+    Returns `requirements`, `package`, `requirements_changed`, `paths` (for the worker) and `problems`
+    (Preview entries).
+    """
+    problems = [_problem_file(name, "a symbolic link is refused in a pack") for name in await links(repo, rev)]
+    paths: list[str] = []
+    package = None
+    try:
+        package = pack_package(tree, own)
+    except ValueError as exc:
+        problems.append(_problem_file("package", str(exc)))
+    if package:
+        paths.append(str(tree))
+    req_file = tree / deps.REQUIREMENTS_FILE
+    reqs = deps.parse_requirements(req_file.read_text()) if req_file.is_file() else []  # ValueError → 400
+    changed = previous is None or deps.requirements_hash(reqs) != deps.requirements_hash(previous)
+    if not reqs:
+        changed = bool(previous)
+    elif changed:
+        try:
+            await deps.install(reqs, folder / "deps", _other_deps(studio, pack))
+            paths.append(str(folder / "deps"))
+        except deps.DepsError as exc:
+            problems.append(_problem_file(deps.REQUIREMENTS_FILE, f"dependencies: {exc}"))
+    elif deps.installed_hash(deps.deps_path(studio.packs_dir, pack)) is not None:
+        paths.append(str(deps.deps_path(studio.packs_dir, pack)))
+    return {
+        "requirements": reqs,
+        "package": package,
+        "requirements_changed": changed,
+        "paths": paths + studio.extra_paths(skip=pack),
+        "problems": problems,
+    }
+
+
+def _load(studio: Studio, pack: str) -> None:
+    if studio.deps_ready(pack):
+        studio.load_pack(pack)
+    else:
+        studio._changed()
 
 
 # ------------------------------------------------------------ install
@@ -190,11 +293,17 @@ async def preview_git(studio: Studio, store_dir: Path, url: str, ref: str | None
         entries = await node_entries(clone, commit)
         if not entries:
             raise HTTPException(422, "no node file: the repository needs a *.py file at its root that defines a node")
-        files, ok = await check_files(studio, pack, clone, commit, entries)
+        extra = await check_pack(studio, pack, clone, clone, commit, folder, None)
+        files, ok = await check_files(studio, pack, clone, commit, entries, extra["paths"])
+        files += extra["problems"]
+        ok = ok and not extra["problems"]
     except BaseException:
         shutil.rmtree(folder, ignore_errors=True)
         raise
     return {
+        "requirements": extra["requirements"],
+        "package": extra["package"],
+        "paths": extra["paths"],
         "kind": "git",
         "name": pack,
         "url": url,
@@ -217,18 +326,33 @@ async def install_git(studio: Studio, data: dict[str, Any]) -> dict[str, Any]:
         if studio.pack_path(pack).exists():
             raise HTTPException(409, f"a pack named {pack!r} is already installed")
         entries = await node_entries(clone, data["commit"])
-        files, ok = await check_files(studio, pack, clone, data["commit"], entries)  # again: the project may have changed
+        paths = [p for p in data["paths"] if Path(p).exists()]
+        files, ok = await check_files(studio, pack, clone, data["commit"], entries, paths)  # again: the project may have changed
         if not ok:
             raise HTTPException(409, f"not installed, the project changed since the preview: {first_error(problems_of_files(files))}")
         studio.packs_dir.mkdir(parents=True, exist_ok=True)
         shutil.move(str(clone), str(studio.pack_path(pack)))
+        _place_deps(studio, pack, folder / "deps", pending=False)
         records = _records(studio)
         records[pack] = {"url": data["url"], "ref": data.get("ref"), "commit": data["commit"], "installed": time.time()}
         _save_records(studio, records)
-        studio.load_pack(pack)
+        _load(studio, pack)
         return {"pack": pack, "types": _types(studio, pack)}
     finally:
         shutil.rmtree(folder, ignore_errors=True)
+
+
+def _place_deps(studio: Studio, pack: str, source: Path, pending: bool) -> None:
+    """Move a preview's installed requirements to the pack's folder (or beside it, until the next start)."""
+    if not source.is_dir():
+        return
+    target = deps.deps_path(studio.packs_dir, pack)
+    if pending:
+        target = target.with_name(target.name + ".new")
+    shutil.rmtree(target, ignore_errors=True)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    shutil.move(str(source), str(target))
+    ignore_in_git(studio.root, f"nodes/packs/{deps.DEPS_DIR}/")
 
 
 def problems_of_files(files: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -238,8 +362,12 @@ def problems_of_files(files: list[dict[str, Any]]) -> list[dict[str, Any]]:
 # ------------------------------------------------------------- update
 
 
-async def preview_update(studio: Studio, pack: str) -> dict[str, Any]:
-    """Fetch the pack's branch (depth 1) into its folder and validate the new files. Nothing is changed yet."""
+async def preview_update(studio: Studio, store_dir: Path, pack: str) -> dict[str, Any]:
+    """Fetch the pack's branch (depth 1) into its folder and validate the new files. Nothing is changed yet.
+
+    The new commit is checked out in a temporary folder (a local clone of the pack), where its package and
+    new requirements are; the Preview's `dir` holds it until the update or the token's expiry.
+    """
     path = _existing_pack(studio, pack)
     record = _records(studio).get(pack, {})
     ref = record.get("ref")
@@ -249,7 +377,29 @@ async def preview_update(studio: Studio, pack: str) -> dict[str, Any]:
     entries = await node_entries(path, commit)
     if not entries:
         raise HTTPException(422, "no node file: the new version has no *.py file at its root that defines a node")
-    files, ok = await check_files(studio, pack, path, commit, entries)
+    store_dir.mkdir(parents=True, exist_ok=True)
+    folder = Path(tempfile.mkdtemp(prefix="update-", dir=store_dir))
+    try:
+        tree = folder / "tree"
+        tree.mkdir()
+        # the new commit's files, written by a separate index: the pack's own index and HEAD stay as they are
+        index = {"GIT_INDEX_FILE": str(folder / "index")}
+        await git("read-tree", commit, cwd=path, env=index)
+        await git("checkout-index", "-a", f"--prefix={tree}{os.sep}", cwd=path, env=index)
+        try:
+            installed: list[str] | None = studio.pack_requirements(pack)
+        except ValueError:
+            installed = None
+        if installed and deps.installed_hash(deps.deps_path(studio.packs_dir, pack)) != deps.requirements_hash(installed):
+            installed = None  # not installed for this machine: install the new ones
+        extra = await check_pack(studio, pack, path, tree, commit, folder, installed, own=(path,))
+        files, ok = await check_files(studio, pack, path, commit, entries, extra["paths"])
+        files += extra["problems"]
+        ok = ok and not extra["problems"]
+    except BaseException:
+        shutil.rmtree(folder, ignore_errors=True)
+        raise
+    restart = extra["requirements_changed"] and _imported_from(deps.deps_path(studio.packs_dir, pack))
 
     old_entries = await node_entries(path, previous)
     old_names = {name for name, _ in old_entries}
@@ -270,42 +420,69 @@ async def preview_update(studio: Studio, pack: str) -> dict[str, Any]:
         "commit": commit,
         "changed": changed,
         "removed_types": removed_types,
+        "requirements": extra["requirements"],
+        "package": extra["package"],
+        "requirements_changed": extra["requirements_changed"],
+        "restart": restart,
+        "paths": extra["paths"],
         "files": files,
         "ok": ok,
         "warning": WARNING,
+        "dir": str(folder),
     }
 
 
 async def install_update(studio: Studio, data: dict[str, Any]) -> dict[str, Any]:
     """Reset the pack's working copy to the previewed commit and reload it."""
-    pack, commit = data["name"], data["commit"]
-    path = _existing_pack(studio, pack)
-    if not data["ok"]:
-        raise HTTPException(422, f"not installed: {first_error(problems_of_files(data['files']))}")
-    entries = await node_entries(path, commit)
-    files, ok = await check_files(studio, pack, path, commit, entries)  # again: the project may have changed
-    if not ok:
-        raise HTTPException(409, f"not updated, the project changed since the preview: {first_error(problems_of_files(files))}")
-    await git("reset", "--hard", commit, cwd=path)
-    records = _records(studio)
-    records[pack] = {**records.get(pack, {}), "commit": commit}
-    _save_records(studio, records)
-    studio.unload_pack(pack)
-    studio.load_pack(pack)
-    return {"pack": pack, "commit": commit, "types": _types(studio, pack)}
+    pack, commit, folder = data["name"], data["commit"], Path(data["dir"])
+    try:
+        path = _existing_pack(studio, pack)
+        if not data["ok"]:
+            raise HTTPException(422, f"not installed: {first_error(problems_of_files(data['files']))}")
+        entries = await node_entries(path, commit)
+        paths = [p for p in data["paths"] if Path(p).exists()]
+        files, ok = await check_files(studio, pack, path, commit, entries, paths)  # again: the project may have changed
+        if not ok:
+            raise HTTPException(409, f"not updated, the project changed since the preview: {first_error(problems_of_files(files))}")
+        await git("reset", "--hard", commit, cwd=path)
+        records = _records(studio)
+        records[pack] = {**records.get(pack, {}), "commit": commit}
+        _save_records(studio, records)
+        restart = bool(data["requirements_changed"]) and _imported_from(deps.deps_path(studio.packs_dir, pack))
+        if data["requirements_changed"]:
+            if data["requirements"]:
+                _place_deps(studio, pack, folder / "deps", pending=restart)
+            elif not restart:
+                shutil.rmtree(deps.deps_path(studio.packs_dir, pack), ignore_errors=True)
+        if restart:  # the old packages stay loaded: the old nodes keep running until BlueNode restarts
+            studio.deps_state[pack] = {"state": "restart", "error": None}
+            studio._changed()
+        else:
+            studio.unload_pack(pack)
+            _load(studio, pack)
+        return {"pack": pack, "commit": commit, "types": _types(studio, pack), "restart": restart}
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)
 
 
 # ------------------------------------------------------------- remove & list
 
 
-def remove_pack(studio: Studio, pack: str) -> None:
-    """Unload the pack's nodes, delete its folder and its record."""
+def remove_pack(studio: Studio, pack: str) -> bool:
+    """Unload the pack's nodes, delete its folder, its dependencies and its record.
+
+    True when some of its dependencies were imported: they stay in memory until BlueNode restarts.
+    """
     path = _existing_pack(studio, pack)
+    restart = _imported_from(deps.deps_root(studio.packs_dir) / pack)
     studio.unload_pack(pack)
     shutil.rmtree(path)
+    shutil.rmtree(deps.deps_root(studio.packs_dir) / pack, ignore_errors=True)
+    studio.deps_state.pop(pack, None)
     records = _records(studio)
     records.pop(pack, None)
     _save_records(studio, records)
+    return restart
 
 
 def list_packs(studio: Studio) -> list[dict[str, Any]]:
@@ -329,9 +506,19 @@ def list_packs(studio: Studio) -> list[dict[str, Any]]:
                 "files": [f"{stem}.py" for stem in studio.pack_files(pack)],
                 "types": _types(studio, pack),
                 "problems": problems,
+                "requirements": _requirements_or_none(studio, pack),
+                "deps": studio.deps_state.get(pack, {}).get("state", "none"),
+                "deps_error": studio.deps_state.get(pack, {}).get("error"),
             }
         )
     return out
+
+
+def _requirements_or_none(studio: Studio, pack: str) -> list[str]:
+    try:
+        return studio.pack_requirements(pack)
+    except (ValueError, OSError):
+        return []
 
 
 def discard(data: Any) -> None:

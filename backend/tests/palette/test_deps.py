@@ -110,3 +110,10 @@ def test_frozen_is_unavailable(tmp_path, monkeypatch) -> None:
     monkeypatch.setattr(sys, "frozen", True, raising=False)
     with pytest.raises(deps.DepsUnavailable, match="standalone"):
         deps.installer_command(tmp_path, tmp_path / "r", tmp_path / "c")
+
+
+def test_constraints_ignore_packs_deps_on_sys_path(tmp_path, monkeypatch) -> None:
+    folder = tmp_path / "nodes" / "packs" / ".deps" / "demo" / "tag"
+    make_dist_info(folder, "demo-dep", "1.0")
+    monkeypatch.setattr(sys, "path", [*sys.path, str(folder)])
+    assert "demo-dep" not in constraints([])  # a pack's own old version must not pin its update
