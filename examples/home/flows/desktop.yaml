@@ -1,0 +1,439 @@
+id: desktop
+label: Desktop
+nodes:
+# ---- 1. A global shortcut asks a question; the answer becomes a notification with buttons
+- id: dk-note-key
+  type: desktop-hotkey
+  x: 0
+  y: 0
+  config:
+    name: Ctrl+Alt+N
+    shortcut: Ctrl+Alt+N
+    description: Write a quick note
+  wires: [[dk-note-ask]]
+- id: dk-note-ask
+  type: desktop-ask
+  x: 240
+  y: 0
+  config:
+    name: Quick note
+    title: BlueNode
+    message: What is on your mind?
+    buttons: Save, Cancel
+    text_input: true
+  wires: [[dk-note-saved], [dk-note-none]]
+- id: dk-note-saved
+  type: switch
+  x: 480
+  y: -40
+  config:
+    name: Save?
+    operator: ==
+    value: Save
+    otherwise: false
+  wires: [[dk-note-text]]
+- id: dk-note-text
+  type: template
+  x: 720
+  y: -40
+  config:
+    name: Note
+    template: 'Noted: {{ answer }}'
+  wires: [[dk-note-notify]]
+- id: dk-note-notify
+  type: desktop-notify
+  x: 960
+  y: -40
+  config:
+    name: Show the note
+    title: Quick note
+    buttons: Copy, Dismiss
+  wires: [[dk-note-copyq]]
+- id: dk-note-copyq
+  type: switch
+  x: 1200
+  y: -40
+  config:
+    name: Copy?
+    property: msg.action
+    operator: ==
+    value: Copy
+    otherwise: false
+  wires: [[dk-note-copytext]]
+- id: dk-note-copytext
+  type: change
+  x: 1440
+  y: -40
+  config:
+    name: The note itself
+    action: move
+    property: msg.answer
+    to: msg.payload
+  wires: [[dk-note-clip]]
+- id: dk-note-clip
+  type: desktop-clipboard
+  x: 1680
+  y: -40
+  config:
+    name: To the clipboard
+    mode: write
+  wires: [[]]
+- id: dk-note-none
+  type: debug
+  x: 480
+  y: 40
+  config:
+    name: Closed or timed out
+    output: msg.reason
+  wires: []
+
+# ---- 2. A link copied anywhere: offer to open it
+- id: dk-link-watch
+  type: desktop-clipboard-watch
+  x: 0
+  y: 160
+  config:
+    name: Clipboard
+  wires: [[dk-link-is]]
+- id: dk-link-is
+  type: switch
+  x: 240
+  y: 160
+  config:
+    name: A link?
+    operator: regex
+    value: ^https?://\S+$
+    otherwise: false
+  wires: [[dk-link-keep]]
+- id: dk-link-keep
+  type: change
+  x: 480
+  y: 160
+  config:
+    name: Keep the link
+    action: move
+    property: msg.payload
+    to: msg.link
+  wires: [[dk-link-question]]
+- id: dk-link-question
+  type: template
+  x: 720
+  y: 160
+  config:
+    name: Question
+    template: 'Open {{ link }} ?'
+  wires: [[dk-link-ask]]
+- id: dk-link-ask
+  type: desktop-ask
+  x: 960
+  y: 160
+  config:
+    name: Open it?
+    title: Link copied
+    buttons: Open, No
+    timeout: 20
+  wires: [[dk-link-yes], []]
+- id: dk-link-yes
+  type: switch
+  x: 1200
+  y: 160
+  config:
+    name: Open?
+    operator: ==
+    value: Open
+    otherwise: false
+  wires: [[dk-link-back]]
+- id: dk-link-back
+  type: change
+  x: 1440
+  y: 160
+  config:
+    name: The link
+    action: move
+    property: msg.link
+    to: msg.payload
+  wires: [[dk-link-open]]
+- id: dk-link-open
+  type: desktop-open
+  x: 1680
+  y: 160
+  config:
+    name: In the browser
+  wires: [[]]
+
+# ---- 3. Locking the screen pauses the music; unlocking says hello
+- id: dk-session
+  type: desktop-session
+  x: 0
+  y: 320
+  config:
+    name: Session
+    sleep: false
+    wake: false
+  wires: [[dk-session-lock]]
+- id: dk-session-lock
+  type: switch
+  x: 240
+  y: 320
+  config:
+    name: Locked?
+    operator: ==
+    value: lock
+  wires: [[dk-session-pause], [dk-session-hello]]
+- id: dk-session-pause
+  type: desktop-media
+  x: 480
+  y: 280
+  config:
+    name: Pause the music
+    command: pause
+  wires: [[]]
+- id: dk-session-hello
+  type: change
+  x: 480
+  y: 360
+  config:
+    name: Welcome back
+    action: set
+    property: msg.payload
+    to: Welcome back!
+  wires: [[dk-session-notify]]
+- id: dk-session-notify
+  type: desktop-notify
+  x: 720
+  y: 360
+  config:
+    name: Hello
+    title: BlueNode
+    urgency: low
+    timeout: 5
+  wires: [[]]
+
+# ---- 4. Music: a shortcut for play / pause, a notification for each new song
+- id: dk-music-key
+  type: desktop-hotkey
+  x: 0
+  y: 480
+  config:
+    name: Ctrl+Alt+P
+    shortcut: Ctrl+Alt+P
+    description: Play or pause the music
+  wires: [[dk-music-toggle]]
+- id: dk-music-toggle
+  type: desktop-media
+  x: 240
+  y: 480
+  config:
+    name: Play / pause
+    command: play-pause
+  wires: [[]]
+- id: dk-music-now
+  type: desktop-now-playing
+  x: 0
+  y: 560
+  config:
+    name: Now playing
+  wires: [[dk-music-playing]]
+- id: dk-music-playing
+  type: switch
+  x: 240
+  y: 560
+  config:
+    name: Playing?
+    property: msg.payload.status
+    operator: ==
+    value: Playing
+    otherwise: false
+  wires: [[dk-music-song]]
+- id: dk-music-song
+  type: template
+  x: 480
+  y: 560
+  config:
+    name: Song
+    template: '{{ payload.title }} — {{ payload.artist }}'
+  wires: [[dk-music-new]]
+- id: dk-music-new
+  type: filter
+  x: 720
+  y: 560
+  config:
+    name: New song only
+  wires: [[dk-music-notify]]
+- id: dk-music-notify
+  type: desktop-notify
+  x: 960
+  y: 560
+  config:
+    name: Song
+    title: Now playing
+    urgency: low
+    timeout: 4
+  wires: [[]]
+
+# ---- 5. Keep the screen on while a video player is in front
+- id: dk-video-app
+  type: desktop-active-app
+  x: 0
+  y: 720
+  config:
+    name: Active app
+  wires: [[dk-video-is]]
+- id: dk-video-is
+  type: switch
+  x: 240
+  y: 720
+  config:
+    name: A video player?
+    property: msg.payload.app
+    operator: regex
+    value: (?i)mpv|vlc|celluloid|totem
+  wires: [[dk-video-on], [dk-video-off]]
+- id: dk-video-on
+  type: change
+  x: 480
+  y: 680
+  config:
+    name: 'On'
+    to: 'true'
+  wires: [[dk-video-changed]]
+- id: dk-video-off
+  type: change
+  x: 480
+  y: 760
+  config:
+    name: 'Off'
+    to: 'false'
+  wires: [[dk-video-changed]]
+- id: dk-video-changed
+  type: filter
+  x: 720
+  y: 720
+  config:
+    name: Only changes
+  wires: [[dk-video-awake]]
+- id: dk-video-awake
+  type: desktop-keep-awake
+  x: 960
+  y: 720
+  config:
+    name: Screen on
+    what: screen
+    reason: Watching a video
+  wires: []
+
+# ---- 6. Low battery warning
+- id: dk-power
+  type: desktop-power
+  x: 0
+  y: 880
+  config:
+    name: Power
+    step: 5
+  wires: [[dk-power-battery]]
+- id: dk-power-battery
+  type: switch
+  x: 240
+  y: 880
+  config:
+    name: On battery?
+    property: msg.payload.source
+    operator: ==
+    value: battery
+    otherwise: false
+  wires: [[dk-power-low]]
+- id: dk-power-low
+  type: switch
+  x: 480
+  y: 880
+  config:
+    name: 20 % or less?
+    property: msg.payload.level
+    operator: <=
+    value: '20'
+    otherwise: false
+  wires: [[dk-power-text]]
+- id: dk-power-text
+  type: template
+  x: 720
+  y: 880
+  config:
+    name: Warning
+    template: 'Battery at {{ payload.level }} %: plug the charger in.'
+  wires: [[dk-power-notify]]
+- id: dk-power-notify
+  type: desktop-notify
+  x: 960
+  y: 880
+  config:
+    name: Low battery
+    title: Low battery
+    urgency: critical
+  wires: [[]]
+
+# ---- 7. Away from the keyboard
+- id: dk-idle
+  type: desktop-idle
+  x: 0
+  y: 1040
+  config:
+    name: Idle 10 min
+    minutes: 10
+  wires: [[dk-idle-log]]
+- id: dk-idle-log
+  type: debug
+  x: 240
+  y: 1040
+  config:
+    name: idle / active
+  wires: []
+
+# ---- 8. Buttons to try by hand: copy a text, open a site
+- id: dk-copy-inject
+  type: inject
+  x: 0
+  y: 1160
+  config:
+    name: Copy the time
+  wires: [[dk-copy-text]]
+- id: dk-copy-text
+  type: template
+  x: 240
+  y: 1160
+  config:
+    name: Text
+    template: 'Copied by BlueNode at {{ payload }}'
+  wires: [[dk-copy-clip]]
+- id: dk-copy-clip
+  type: desktop-clipboard
+  x: 480
+  y: 1160
+  config:
+    name: Clipboard
+    mode: write
+  wires: [[dk-copy-done]]
+- id: dk-copy-done
+  type: desktop-notify
+  x: 720
+  y: 1160
+  config:
+    name: Done
+    title: Clipboard
+    urgency: low
+    timeout: 3
+  wires: [[]]
+- id: dk-open-inject
+  type: inject
+  x: 0
+  y: 1240
+  config:
+    name: Open a web page
+    payload: https://github.com
+  wires: [[dk-open]]
+- id: dk-open
+  type: desktop-open
+  x: 240
+  y: 1240
+  config:
+    name: Open
+  wires: [[]]
