@@ -17,6 +17,17 @@ docker build -t bluenode .
 docker run -p 1890:1890 -v "$PWD/my-project:/data" -e MQTT_BROKER=192.168.1.10:1883 bluenode
 ```
 
+**Apple Home (HomeKit, Matter).** The Home app finds BlueNode through mDNS, which does not cross Docker's
+bridge network: run BlueNode on the host network with the override file (the broker follows, at
+`localhost:1883`):
+
+```bash
+docker compose -f docker-compose.yml -f docker-compose.apple-home.yml up --build
+```
+
+The nodes themselves come from the `bluenode-apple-home` pack (*Manage palette* › Install from git); they sit
+in the palette's **Home** category.
+
 Node configs can reference environment variables: `${MQTT_BROKER:-localhost:1883}`
 (resolved when the node starts; the project keeps the placeholder).
 

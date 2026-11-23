@@ -25,3 +25,12 @@ def test_node_does_not_shadow_base_internals(cls: type[Node]) -> None:
 @pytest.mark.parametrize("cls", CLASSES, ids=[c.type for c in CLASSES])
 def test_builtin_defaults_respect_rules(cls: type[Node]) -> None:
     assert validate_config(cls, cls.Config().model_dump()) == []
+
+
+def test_home_category_exists() -> None:
+    """Packs for home automation (HomeKit, Matter) have their own palette category."""
+    import typing
+
+    from bluenode.node import Category
+
+    assert "home" in typing.get_args(Category)
