@@ -347,6 +347,7 @@ class _McpEndpoint:
 def create_app(project_dir: Path, ui_dir: Path | None = None, registry: Registry | None = None) -> FastAPI:
     registry = registry or default_registry()
     runtime = Runtime(registry)
+    runtime.project_root = project_dir
     project = Project(project_dir, registry)
     studio = Studio(project_dir, registry, runtime.bus)
     watchdog = LoopWatchdog(runtime)

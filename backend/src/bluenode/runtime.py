@@ -11,6 +11,7 @@ import time
 import traceback
 from collections import deque
 from collections.abc import Callable
+from pathlib import Path
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
@@ -136,6 +137,7 @@ class Runtime:
     def __init__(self, registry: Registry, bus: EventBus | None = None) -> None:
         self.registry = registry
         self.bus = bus or EventBus()
+        self.project_root: Path | None = None  # set by the server: where Node.data_dir() folders go
         self.flows: list[FlowDef] = []  # as edited (subflow instances not expanded)
         self.subflows: list[SubflowDef] = []
         # subflow instance scopes: scope → (parent scope, instance id); scope → top-level tab
@@ -415,6 +417,14 @@ class Runtime:
         return True
 
     # -------------------------------------------------------- node → runtime API
+
+    def data_dir(self, name: str) -> Path:
+        """A folder of the project for nodes' own files, kept out of git (see Node.data_dir)."""
+        from .project import data_dir
+
+        if self.project_root is None:
+            raise RuntimeError("no project folder: this runtime was started without one")
+        return data_dir(self.project_root, name)
 
     def set_status(self, node_id: str, status: dict[str, str] | None) -> None:
         if status is not None:
