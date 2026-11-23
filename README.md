@@ -1,5 +1,7 @@
 # BlueNode
 
+![BlueNode — visual flows, Python inside](docs/assets/bluenode-banner.svg)
+
 A modern take on Node-RED: wire nodes together in a visual editor, in **Python**,
 with a **native dashboard**. Specification (in French): [docs/cahier-des-charges.md](docs/cahier-des-charges.md).
 
