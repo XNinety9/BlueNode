@@ -26,8 +26,11 @@ def swap_pending(studio: Studio) -> None:
         return
     for pending in root.glob(f"*/{deps.platform_tag()}.new"):
         current = pending.with_name(deps.platform_tag())
-        shutil.rmtree(current, ignore_errors=True)
-        pending.rename(current)
+        try:
+            shutil.rmtree(current, ignore_errors=True)
+            pending.rename(current)
+        except OSError as exc:  # never stop BlueNode from starting: kept for the next start
+            log.warning("pack dependencies %s not swapped in: %s", pending, exc)
 
 
 async def ensure_deps(studio: Studio, pack: str) -> bool:
@@ -44,11 +47,15 @@ async def ensure_deps(studio: Studio, pack: str) -> bool:
     try:
         shutil.rmtree(target, ignore_errors=True)  # never mix with what a previous attempt left
         await deps.install(reqs, target, _other_deps(studio, pack))
-    except (deps.DepsError, deps.DepsUnavailable) as exc:
+    except Exception as exc:  # noqa: BLE001 - a missing package, no network, a full disk…: Retry later
         log.warning("pack %s: dependencies not installed: %s", pack, exc)
         shutil.rmtree(target, ignore_errors=True)
         studio._waiting(pack, "failed", str(exc))
         studio._changed()
+        return False
+    if not studio.pack_path(pack).is_dir():  # removed meanwhile
+        shutil.rmtree(target.parent, ignore_errors=True)
+        studio.deps_state.pop(pack, None)
         return False
     if not studio.deps_ready(pack):
         studio._changed()

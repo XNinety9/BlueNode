@@ -67,6 +67,11 @@ def register(app: FastAPI, studio: Studio, registry: Registry, redeploy: Callabl
     app.add_exception_handler(GitError, _git_error)
     app.add_exception_handler(DepsUnavailable, _deps_unavailable)
 
+    def not_installing(pack: str) -> None:
+        """An update or a removal waits for the install of the pack's dependencies (it writes their folder)."""
+        if studio.deps_state.get(pack, {}).get("state") == "installing":
+            raise HTTPException(409, f"the dependencies of {pack!r} are being installed: try again when it is done")
+
     def take(token: str, kind: str) -> dict[str, Any]:
         try:
             return previews.take(token, kind)
@@ -124,6 +129,7 @@ def register(app: FastAPI, studio: Studio, registry: Registry, redeploy: Callabl
 
     @app.post("/api/palette/packs/{pack}/update/preview")
     async def update_preview(pack: str) -> dict[str, Any]:
+        not_installing(pack)
         try:
             preview = await preview_update(studio, preview_dir, pack)
         except ValueError as exc:
@@ -137,6 +143,9 @@ def register(app: FastAPI, studio: Studio, registry: Registry, redeploy: Callabl
         if data["name"] != pack:
             discard(data)
             raise HTTPException(409, f"this preview is for the pack {data['name']!r}, not {pack!r}")
+        if studio.deps_state.get(pack, {}).get("state") == "installing":
+            discard(data)
+            not_installing(pack)
         return await install_update(studio, data)
 
     @app.post("/api/palette/packs/{pack}/deps/retry")
@@ -154,6 +163,7 @@ def register(app: FastAPI, studio: Studio, registry: Registry, redeploy: Callabl
 
     @app.delete("/api/palette/packs/{pack}")
     async def pack_remove(pack: str) -> dict[str, Any]:
+        not_installing(pack)
         try:
             restart = remove_pack(studio, pack)
         except ValueError as exc:

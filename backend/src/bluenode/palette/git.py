@@ -195,11 +195,13 @@ def _problem_file(name: str, message: str) -> dict[str, Any]:
 
 
 async def links(cwd: Path, rev: str) -> list[str]:
-    """The symbolic links anywhere in a commit (a pack's package must not point outside it)."""
+    """The symbolic links anywhere in a commit: they could point at the server's files (a package, the
+    requirements…). Root node files are left out: `check_files` reports them already."""
     found = []
     for line in (await git("ls-tree", "-r", rev, cwd=cwd)).splitlines():
         meta, _, name = line.partition("\t")
-        if meta.split()[0] == "120000" and "/" in name:  # root files are checked as node files
+        node_file = "/" not in name and name.endswith(".py") and NAME_RE.match(name[:-3])
+        if meta.split()[0] == "120000" and not node_file:
             found.append(name)
     return found
 
@@ -250,7 +252,8 @@ async def check_pack(
     if package:
         paths.append(str(tree))
     req_file = tree / deps.REQUIREMENTS_FILE
-    reqs = deps.parse_requirements(req_file.read_text()) if req_file.is_file() else []  # ValueError → 400
+    # a link is reported above and never read: it could be any file of the server
+    reqs = deps.parse_requirements(req_file.read_text()) if req_file.is_file() and not req_file.is_symlink() else []  # ValueError → 400
     changed = previous is None or deps.requirements_hash(reqs) != deps.requirements_hash(previous)
     if not reqs:
         changed = bool(previous)

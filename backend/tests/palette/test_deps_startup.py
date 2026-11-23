@@ -107,3 +107,32 @@ def test_pending_folder_swapped_at_start(tmp_path) -> None:
         assert (current / "demo_dep" / "__init__.py").read_text() == "VERSION = '2.0'\n"
         assert pack_item(client)["deps"] == "installed"
         assert running(app)
+
+
+def test_unexpected_install_error_fails_the_pack_and_shutdown_is_clean(tmp_path, monkeypatch) -> None:
+    async def broken(*_args, **_kwargs):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(deps, "install", broken)
+    root = make_project(tmp_path, "demo-dep==1.0\n")
+    app = create_app(root, registry=default_registry())
+    with TestClient(app) as client:
+        wait_until(lambda: pack_item(client)["deps"] == "failed")
+        assert "disk full" in pack_item(client)["deps_error"]
+    # leaving the block ran the shutdown without raising
+
+
+def test_failed_swap_does_not_stop_the_start(tmp_path, monkeypatch) -> None:
+    root = make_project(tmp_path, "demo-dep==2.0\n")
+    current = deps.deps_path(root / "nodes" / "packs", "demo")
+    pending = current.with_name(current.name + ".new")
+    pending.mkdir(parents=True)
+
+    def refuse(self, target):  # noqa: ANN001
+        raise OSError("busy")
+
+    monkeypatch.setattr(Path, "rename", refuse)
+    app = create_app(root, registry=default_registry())
+    with TestClient(app) as client:
+        assert client.get("/api/info").status_code == 200
+        assert pending.exists()  # kept for the next start

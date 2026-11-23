@@ -369,7 +369,7 @@ def create_app(project_dir: Path, ui_dir: Path | None = None, registry: Registry
         async with app.state.mcp.session_manager.run():
             yield
         installing.cancel()
-        with contextlib.suppress(asyncio.CancelledError):
+        with contextlib.suppress(asyncio.CancelledError, Exception):  # logged where it happened
             await installing
         await watchdog.stop()
         await runtime.stop()
@@ -458,8 +458,11 @@ def create_app(project_dir: Path, ui_dir: Path | None = None, registry: Registry
 
     async def install_waiting(packs: list[str]) -> None:
         for pack in packs:
-            if await ensure_deps(studio, pack):
-                await redeploy()
+            try:
+                if await ensure_deps(studio, pack):
+                    await redeploy()
+            except Exception:  # one pack must not keep the others from installing
+                log.exception("pack %s: dependencies or redeploy failed", pack)
 
     async def deploy_locked(data: ApiFlows) -> dict[str, Any]:
         """Deploy and save. The caller holds `deploying`."""

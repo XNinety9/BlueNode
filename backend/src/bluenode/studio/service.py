@@ -61,7 +61,7 @@ def pack_package(root: Path, own: tuple[Path, ...] = ()) -> str | None:
     ValueError when there are several, or when the name is already importable from somewhere else than
     `root` or `own` (the installed copy of the same pack, during an update): it would shadow, or be shadowed.
     """
-    found = sorted(p.name for p in root.iterdir() if p.is_dir() and (p / "__init__.py").is_file()) if root.is_dir() else []
+    found = sorted(p.name for p in root.iterdir() if p.is_dir() and not p.is_symlink() and (p / "__init__.py").is_file()) if root.is_dir() else []
     if not found:
         return None
     if len(found) > 1:

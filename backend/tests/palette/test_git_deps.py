@@ -195,3 +195,30 @@ def test_remove_pack_whose_deps_are_missing(client, tmp_path, upstream, wheelhou
     shutil.rmtree(deps_dir(tmp_path).parent)
     r = client.delete(f"{PACKS}/demo-pack")
     assert r.status_code == 200 and r.json() == {"ok": True, "restart": False}
+
+
+# ---- final review fixes
+
+
+def test_root_symlinks_refused(client, tmp_path, upstream) -> None:
+    work = author(tmp_path, upstream)
+    target = tmp_path / "outside_lib"
+    target.mkdir()
+    (target / "__init__.py").write_text("")
+    os.symlink(target, work / "outside_lib")
+    os.symlink("/etc/hostname", work / "requirements.txt")
+    publish(work, {"n.py": node_using("n-node", "")})
+    r = client.post(PREVIEW, json={"url": str(upstream)})
+    assert r.status_code == 200, r.text  # the server's file is never read as requirements
+    p = r.json()
+    assert not p["ok"]
+    linked = {f["file"] for f in p["files"] if any("symbolic link" in pr["message"] for pr in f["problems"])}
+    assert {"outside_lib", "requirements.txt"} <= linked
+
+
+def test_update_and_remove_refused_while_installing(client, tmp_path, upstream) -> None:
+    publish(author(tmp_path, upstream), {"n.py": node_using("n-node", "")})
+    install(client, upstream)
+    client.app.state.studio.deps_state["demo-pack"] = {"state": "installing", "error": None}
+    assert client.post(f"{PACKS}/demo-pack/update/preview").status_code == 409
+    assert client.delete(f"{PACKS}/demo-pack").status_code == 409
