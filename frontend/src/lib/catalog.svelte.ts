@@ -67,6 +67,7 @@ export type Category =
   | 'function'
   | 'logic'
   | 'network'
+  | 'home'
   | 'parser'
   | 'sequence'
   | 'dashboard'
@@ -209,6 +210,7 @@ export const categories: { id: Category; label: string }[] = [
   { id: 'function', label: 'Function' },
   { id: 'logic', label: 'Logic' },
   { id: 'network', label: 'Network' },
+  { id: 'home', label: 'Home' },
   { id: 'parser', label: 'Parser' },
   { id: 'sequence', label: 'Sequence' },
   { id: 'dashboard', label: 'Dashboard' },
