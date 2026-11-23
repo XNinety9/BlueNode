@@ -102,6 +102,11 @@ class PywebviewDialogs:
                 finish(Answer(index, str(text) if text is not None else None, "" if index is not None else "closed"))
                 close()
 
+        # A window made with the persistent profile gets one of its own, under the same name and storage
+        # as the main window's (pywebview, Qt): closing it broke the main window and kept BlueNode from
+        # quitting. A question needs no storage: its windows are private. The main window was made at
+        # start, before any question, so it keeps its persistent profile.
+        webview._state["private_mode"] = True
         height = 190 + (50 if text_input else 0) + min(message.count("\n"), 8) * 20
         window = await asyncio.to_thread(
             webview.create_window,

@@ -877,3 +877,37 @@ async def test_session_asks_hyprland_when_it_runs(monkeypatch: pytest.MonkeyPatc
     s.session()
     assert seen["compositor_locked"] is (sources.hyprland_locked if hyprland else None)
     await s.close()
+
+
+async def test_question_windows_get_a_profile_of_their_own(monkeypatch: pytest.MonkeyPatch) -> None:
+    """On Qt, a window with the persistent profile shares it with the main window; closing it broke the
+    main window and kept BlueNode from quitting. Question windows are created in private mode."""
+    seen: dict[str, Any] = {}
+
+    class Events:
+        def __init__(self) -> None:
+            self.closed = self
+
+        def __iadd__(self, handler: Any) -> Any:
+            seen["closed"] = handler
+            return self
+
+    class Window:
+        events = Events()
+
+        def destroy(self) -> None:
+            seen["destroyed"] = True
+
+    def create_window(*_args: Any, js_api: Any = None, **_kw: Any) -> Window:
+        seen["private"] = fake._state["private_mode"]
+        seen["api"] = js_api
+        return Window()
+
+    fake = SimpleNamespace(_state={"private_mode": False}, create_window=create_window)
+    monkeypatch.setitem(sys.modules, "webview", fake)
+    task = asyncio.create_task(dialogs.PywebviewDialogs().ask("T", "Q?", ["OK"]))
+    await until(lambda: "api" in seen)
+    seen["api"].answer(0, None)
+    answer = await task
+    assert answer.button == 0
+    assert seen["private"] is True
