@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import importlib.util
 import io
 import json
 import keyword
@@ -26,6 +27,7 @@ from typing import Any
 import yaml
 
 from ..events import EventBus
+from ..palette import deps
 from ..project import write_file
 from ..registry import Registry
 from .worker import node_classes, typed
@@ -48,6 +50,34 @@ def _module_name(key: str) -> str:
 
 class StudioError(ValueError):
     pass
+
+
+PACKAGE_RE = re.compile(r"^[a-z][a-z0-9_]{0,40}$")
+
+
+def pack_package(root: Path, own: tuple[Path, ...] = ()) -> str | None:
+    """The Python package a pack ships (a root folder with `__init__.py`), or None.
+
+    ValueError when there are several, or when the name is already importable from somewhere else than
+    `root` or `own` (the installed copy of the same pack, during an update): it would shadow, or be shadowed.
+    """
+    found = sorted(p.name for p in root.iterdir() if p.is_dir() and (p / "__init__.py").is_file()) if root.is_dir() else []
+    if not found:
+        return None
+    if len(found) > 1:
+        raise ValueError(f"a pack may hold one package, not {len(found)} ({', '.join(found)})")
+    name = found[0]
+    if not PACKAGE_RE.match(name) or keyword.iskeyword(name):
+        raise ValueError(f"package {name!r}: lowercase letters, digits and _, starting with a letter")
+    try:
+        spec = importlib.util.find_spec(name)
+    except (ImportError, ValueError):
+        spec = None
+    if spec is not None:
+        origin = Path(spec.origin or next(iter(spec.submodule_search_locations or []), "")).resolve()
+        if not any(origin.is_relative_to(r.resolve()) for r in (root, *own)):
+            raise ValueError(f"package {name!r} would clash with the module {name!r} already installed: rename it")
+    return name
 
 
 def check_name(name: str) -> str:
@@ -129,6 +159,9 @@ class Studio:
         # file name -> node types it registered (to unregister on reload/delete)
         self.loaded: dict[str, list[str]] = {}
         self.problems: dict[str, list[dict[str, Any]]] = {}
+        # pack -> {"state": none | installed | installing | failed | restart, "error": str | None}
+        self.deps_state: dict[str, dict[str, Any]] = {}
+        self._packages: dict[str, str] = {}  # pack -> the package it loaded (forgotten on unload)
 
     # ---- files
 
@@ -163,8 +196,9 @@ class Studio:
 
     # ---- validation & runs (isolated)
 
-    async def validate(self, name: str, code: str, key: str | None = None) -> dict[str, Any]:
-        report = await call_worker({"action": "describe", "code": code, "filename": f"{check_name(name)}.py"}, cwd=self.root)
+    async def validate(self, name: str, code: str, key: str | None = None, paths: list[str] | None = None) -> dict[str, Any]:
+        req = {"action": "describe", "code": code, "filename": f"{check_name(name)}.py", "paths": self.extra_paths() if paths is None else paths}
+        report = await call_worker(req, cwd=self.root)
         # a project node must not shadow a built-in or a plugin node
         for desc in report.get("nodes", []):
             src = self.registry.source(desc["type"])
@@ -182,7 +216,7 @@ class Studio:
         return report
 
     async def run(self, name: str, code: str, type_: str | None, config: dict[str, Any], steps: list[dict[str, Any]], timeout: float = DEFAULT_TIMEOUT) -> dict[str, Any]:
-        req = {"action": "run", "code": code, "filename": f"{check_name(name)}.py", "type": type_, "config": config, "steps": steps}
+        req = {"action": "run", "code": code, "filename": f"{check_name(name)}.py", "type": type_, "config": config, "steps": steps, "paths": self.extra_paths()}
         return await call_worker(req, timeout=timeout, cwd=self.root)
 
     # ---- save / delete / hot reload
@@ -245,12 +279,70 @@ class Studio:
     def pack_of(self, type_: str) -> str | None:
         return self.registry.pack(type_)
 
+    def pack_requirements(self, pack: str) -> list[str]:
+        """The parsed requirements.txt of an installed pack ([] if it has none). ValueError on a refused line."""
+        f = self.pack_path(pack) / deps.REQUIREMENTS_FILE
+        return deps.parse_requirements(f.read_text()) if f.is_file() else []
+
+    def pack_paths(self, pack: str, root: Path | None = None) -> list[Path]:
+        """What a pack needs on sys.path: its root if it ships a package, its dependencies if installed here."""
+        root = root or self.pack_path(pack)
+        out = []
+        with contextlib.suppress(ValueError):
+            if pack_package(root):
+                out.append(root)
+        folder = deps.deps_path(self.packs_dir, pack)
+        if deps.installed_hash(folder) is not None:
+            out.append(folder)
+        return out
+
+    def extra_paths(self, skip: str | None = None) -> list[str]:
+        """Every installed pack's paths (but `skip`'s), for the worker."""
+        out: list[str] = []
+        for pack in self.pack_names():
+            if pack != skip:
+                out += [str(p) for p in self.pack_paths(pack) if str(p) not in out]
+        return out
+
+    def deps_ready(self, pack: str) -> bool:
+        """Check the pack's requirements against what is installed for this machine; set its deps_state."""
+        try:
+            reqs = self.pack_requirements(pack)
+        except (ValueError, OSError) as exc:
+            self._waiting(pack, "failed", str(exc))
+            return False
+        if not reqs:
+            self.deps_state[pack] = {"state": "none", "error": None}
+            return True
+        if deps.installed_hash(deps.deps_path(self.packs_dir, pack)) != deps.requirements_hash(reqs):
+            self._waiting(pack, "installing", None)
+            return False
+        self.deps_state[pack] = {"state": "installed", "error": None}
+        return True
+
+    def _waiting(self, pack: str, state: str, error: str | None) -> None:
+        """The pack's files are not loaded: each says why."""
+        self.deps_state[pack] = {"state": state, "error": error}
+        message = "installing dependencies…" if state == "installing" else f"dependencies: {error}"
+        kind = "warning" if state == "installing" else "error"
+        for stem in self.pack_files(pack):
+            self.problems[f"packs/{pack}/{stem}"] = [{"message": message, "line": None, "column": None, "kind": kind}]
+
     def load_packs(self) -> None:
         for pack in self.pack_names():
-            self.load_pack(pack)
+            if self.deps_ready(pack):
+                self.load_pack(pack)
+            else:
+                self._changed()
 
     def load_pack(self, pack: str) -> None:
         """Load every node file of a pack (broken ones are reported, not fatal)."""
+        for path in self.pack_paths(pack):  # appended: BlueNode's own packages always win
+            if str(path) not in sys.path:
+                sys.path.append(str(path))
+        with contextlib.suppress(ValueError):
+            if package := pack_package(self.pack_path(pack)):
+                self._packages[pack] = package
         for stem in self.pack_files(pack):
             key = f"packs/{pack}/{stem}"
             try:
@@ -267,6 +359,9 @@ class Studio:
         for key in [k for k in {*self.loaded, *self.problems} if k.startswith(prefix)]:
             self._unload(key)
             self.problems.pop(key, None)
+        if package := self._packages.pop(pack, None):  # pure Python: the next load reads the new code
+            for name in [m for m in sys.modules if m == package or m.startswith(f"{package}.")]:
+                sys.modules.pop(name, None)
         self._changed()
 
     def _retry_failed(self) -> None:
