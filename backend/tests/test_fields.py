@@ -294,8 +294,15 @@ EXAMPLE_PROJECT = Path(__file__).resolve().parents[2] / "examples" / "home"
 
 
 def _config_errors(root: Path) -> dict[str, list[FieldError]]:
-    """Config errors of every node the deploy of the project at `root` would start. Nothing is started."""
+    """Config errors of every node the deploy of the project at `root` would start. Nothing is started.
+
+    The desktop nodes are registered as the desktop app does: the example has a Desktop tab.
+    """
+    from bluenode.desktop.nodes import NODES as DESKTOP_NODES
+
     registry = default_registry()
+    for cls in DESKTOP_NODES:
+        registry.register(cls, "builtin")
     project = Project(root, registry)
     Studio(root, registry, EventBus()).load_all()  # project nodes exist before the flows that use them
     subflows = project.load_subflows()

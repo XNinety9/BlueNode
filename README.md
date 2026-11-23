@@ -108,6 +108,10 @@ The palette gets a **Desktop** category, in the desktop app only:
 | **Power** | mains / battery and battery level (UPower, `pmset`) |
 | **Media control** / **Now playing** | play, pause, next…; what is playing (MPRIS players on Linux) |
 
+The example project (`examples/home`) has a **Desktop** tab that uses each of them: a shortcut that asks
+for a note, a copied link offered to open, the music paused when the screen locks, the song shown as it
+changes, the screen kept on while a video player is in front, a low battery warning…
+
 On Hyprland, bind the shortcut yourself (the node's status shows the name), e.g.
 `bind = CTRL ALT, B, global, dev.bluenode.BlueNode:ctrl-alt-b`. A flow using these nodes still
 loads on a server, where they show *desktop app only*.
