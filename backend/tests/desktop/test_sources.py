@@ -801,3 +801,79 @@ def test_system_dialogs_need_the_window(monkeypatch: pytest.MonkeyPatch) -> None
     fake = object()
     monkeypatch.setattr(system, "DIALOGS", fake)
     assert DesktopSystem().dialogs is fake
+
+
+async def test_logind_session_follows_the_compositor_lock(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Hyprland lockers (Omarchy's shell, hyprlock…) lock through Wayland and never tell logind."""
+    monkeypatch.setenv("XDG_SESSION_ID", "3")
+    bus = Bus({"GetSession": ["/s/3"], ("Get", "LockedHint"): False})
+    compositor = {"locked": False}
+
+    async def locked() -> bool | None:
+        return compositor["locked"]
+
+    feed = Feed("session", sources.logind_source(bus, compositor_locked=locked, poll=0.01))  # type: ignore[arg-type]
+    got: list[str] = []
+    feed.listen(got.append)
+    await until(lambda: feed.has_current)
+    assert feed.current == "unlock"
+    compositor["locked"] = True
+    await until(lambda: got == ["lock"])
+    sess = "org.freedesktop.login1.Session"
+    bus.signal(interface=sess, path="/s/3", member="Lock", body=[])  # logind agrees: still locked, no repeat
+    compositor["locked"] = False
+    await asyncio.sleep(0.05)
+    assert got == ["lock"]  # logind still says locked
+    bus.signal(interface=sess, path="/s/3", member="Unlock", body=[])
+    await until(lambda: got == ["lock", "unlock"])
+    await feed.stop()
+
+
+async def test_compositor_lock_state_at_start(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("XDG_SESSION_ID", "3")
+    bus = Bus({"GetSession": ["/s/3"], ("Get", "LockedHint"): False})
+
+    async def locked() -> bool | None:
+        return True
+
+    feed = Feed("session", sources.logind_source(bus, compositor_locked=locked, poll=0.01))  # type: ignore[arg-type]
+    feed.listen(lambda _e: None)
+    await until(lambda: feed.has_current)
+    assert feed.current == "lock"
+    await feed.stop()
+
+
+@pytest.mark.parametrize(
+    ("result", "expected"),
+    [((0, '{"locked": true}', ""), True), ((0, '{"locked": false}', ""), False), ((1, "", "no"), None), ((0, "garbage", ""), None)],
+)
+async def test_hyprland_locked(monkeypatch: pytest.MonkeyPatch, result: tuple, expected: bool | None) -> None:
+    calls = []
+
+    async def run(*args: str, **_kw: Any) -> tuple:
+        calls.append(args)
+        return result
+
+    monkeypatch.setattr(sources, "run", run)
+    assert await sources.hyprland_locked() is expected
+    assert calls == [("hyprctl", "-j", "locked")]
+
+
+@pytest.mark.parametrize("hyprland", [True, False])
+async def test_session_asks_hyprland_when_it_runs(monkeypatch: pytest.MonkeyPatch, hyprland: bool) -> None:
+    monkeypatch.setattr(sys, "platform", "linux")
+    if hyprland:
+        monkeypatch.setenv("HYPRLAND_INSTANCE_SIGNATURE", "abc")
+    else:
+        monkeypatch.delenv("HYPRLAND_INSTANCE_SIGNATURE", raising=False)
+    seen = {}
+
+    def fake(bus: Any, compositor_locked: Any = None, poll: float = 1.0) -> Any:
+        seen["compositor_locked"] = compositor_locked
+        return forever()
+
+    monkeypatch.setattr(sources, "logind_source", fake)
+    s = DesktopSystem()
+    s.session()
+    assert seen["compositor_locked"] is (sources.hyprland_locked if hyprland else None)
+    await s.close()

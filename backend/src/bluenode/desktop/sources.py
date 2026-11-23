@@ -168,18 +168,50 @@ async def logind_session_path(bus: Bus) -> str:
     return str(path)
 
 
-def logind_source(bus: Bus) -> Source:
-    """Lock / unlock (the session's LockedHint, Lock / Unlock signals) and sleep / wake (PrepareForSleep)."""
+async def hyprland_locked() -> bool | None:
+    """Whether Hyprland's session is locked (ext-session-lock), or None when it cannot be asked."""
+    try:
+        code, out, _ = await run("hyprctl", "-j", "locked")
+        value = json.loads(out).get("locked") if code == 0 else None
+    except (DesktopError, ValueError, AttributeError):
+        return None
+    return value if isinstance(value, bool) else None
+
+
+def logind_source(bus: Bus, compositor_locked: Callable[[], Awaitable[bool | None]] | None = None, poll: float = 1.0) -> Source:
+    """Lock / unlock (the session's LockedHint, Lock / Unlock signals) and sleep / wake (PrepareForSleep).
+
+    Wayland lockers (Hyprland's: Omarchy's shell, hyprlock…) lock through the compositor and never tell
+    logind: `compositor_locked` is then asked every `poll` seconds. The session is locked when either says so.
+    """
 
     async def source(feed: Feed) -> None:
         path = await logind_session_path(bus)
-        locked = bool(await get_prop(bus, LOGIND, path, f"{LOGIND}.Session", "LockedHint"))
+        by_logind = bool(await get_prop(bus, LOGIND, path, f"{LOGIND}.Session", "LockedHint"))
+        by_compositor = bool(compositor_locked and await compositor_locked())
+        locked = by_logind or by_compositor
 
-        def set_locked(value: bool) -> None:
+        def update() -> None:
             nonlocal locked
+            value = by_logind or by_compositor
             if value != locked:
                 locked = value
                 feed.emit("lock" if value else "unlock")
+
+        def set_locked(value: bool) -> None:
+            nonlocal by_logind
+            by_logind = value
+            update()
+
+        async def watch_compositor() -> None:
+            nonlocal by_compositor
+            assert compositor_locked is not None
+            while True:
+                await asyncio.sleep(poll)
+                value = await compositor_locked()
+                if value is not None:  # cannot ask now: keep what was known
+                    by_compositor = value
+                    update()
 
         def on_message(msg: Any) -> None:
             if msg.interface == f"{LOGIND}.Manager" and msg.member == "PrepareForSleep" and msg.body:
@@ -197,7 +229,14 @@ def logind_source(bus: Bus) -> Source:
             await bus.match(f"type='signal',sender='{LOGIND}',interface='{LOGIND}.Manager',member='PrepareForSleep'")
             await bus.match(f"type='signal',sender='{LOGIND}',path='{path}'")
             feed.set_current("lock" if locked else "unlock")
-            await until_disconnected(bus)
+            watcher = asyncio.create_task(watch_compositor()) if compositor_locked else None
+            try:
+                await until_disconnected(bus)
+            finally:
+                if watcher is not None:
+                    watcher.cancel()
+                    with contextlib.suppress(asyncio.CancelledError):
+                        await watcher
         finally:
             with contextlib.suppress(ValueError):
                 bus.listeners.remove(on_message)

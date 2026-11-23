@@ -875,13 +875,16 @@ class DesktopSystem:
         return self._feeds[key]
 
     def session(self) -> Any:
-        from .sources import Feed, logind_source, mac_session_source
+        from . import sources
+        from .sources import Feed, mac_session_source
 
         def make() -> Any:
             if sys.platform == "darwin":
                 return Feed("session events", mac_session_source())
             if sys.platform.startswith("linux"):
-                return Feed("session events", logind_source(self.system_bus))
+                # Hyprland's lockers (Omarchy's shell, hyprlock…) never tell logind: ask Hyprland too
+                hyprland = sources.hyprland_locked if os.environ.get("HYPRLAND_INSTANCE_SIGNATURE") else None
+                return Feed("session events", sources.logind_source(self.system_bus, compositor_locked=hyprland))
             return Feed("session events", _unsupported("session events"))
 
         return self._feed("session", make)
