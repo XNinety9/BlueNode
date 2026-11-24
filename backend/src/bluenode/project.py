@@ -30,6 +30,8 @@ log = logging.getLogger("bluenode.project")
 
 FILE_REF = "$file"
 SECRETS_FILE = "secrets.yaml"
+ENV_TYPE = "env"  # its secret rows are stored one by one, as `vars.<NAME>`
+ROW_SECRET = "vars."
 _PURE_ENV_REF = re.compile(r"^\$\{[A-Za-z_][A-Za-z0-9_]*(:-[^}]*)?\}$")  # "${VAR}": not a secret itself
 ID_PATTERN = r"^[A-Za-z0-9][A-Za-z0-9_-]*$"  # ids become file names: no dots, no slashes
 _ID_RE = re.compile(ID_PATTERN)
@@ -118,10 +120,10 @@ class Project:
                 id=str(n["id"]),
                 type=str(n["type"]),
                 flow_id=graph_id,
-                config={
-                    **{k: self._resolve(v, base) for k, v in (n.get("config") or {}).items()},
-                    **secrets.get(str(n["id"]), {}),
-                },
+                config=_with_row_secrets(
+                    {k: self._resolve(v, base) for k, v in (n.get("config") or {}).items()},
+                    secrets.get(str(n["id"]), {}),
+                ),
                 position=(float(n.get("x", 0)), float(n.get("y", 0))),
                 wires=[[str(t) for t in out] for out in (n.get("wires") or [])],
                 uses={str(k): str(v) for k, v in (n.get("uses") or {}).items()},
@@ -176,7 +178,10 @@ class Project:
             self._dumped.add(n.id)
             config = {}
             defaults = self._defaults(n.type)
-            for key, value in n.config.items():
+            items = n.config
+            if n.type == ENV_TYPE and isinstance(n.config.get("vars"), list):
+                items = {**n.config, "vars": self._take_row_secrets(n.id, n.config["vars"])}
+            for key, value in items.items():
                 if self._is_secret(n.type, key, n.id) and isinstance(value, str) and value and not _PURE_ENV_REF.match(value):
                     if self._pending_secrets is not None:
                         self._pending_secrets.setdefault(n.id, {})[key] = value
@@ -284,6 +289,18 @@ class Project:
             return {}
         return {k: f.default for k, f in cls.Config.model_fields.items() if not f.is_required()}
 
+    def _take_row_secrets(self, node_id: str, rows: list[Any]) -> list[Any]:
+        """An Env node's rows with secret values blanked; the values go to secrets.yaml as `vars.<NAME>`."""
+        out = []
+        for row in rows:
+            value = row.get("value") if isinstance(row, dict) else None
+            if isinstance(row, dict) and row.get("secret") and isinstance(value, str) and value and not _PURE_ENV_REF.match(value):
+                if self._pending_secrets is not None:
+                    self._pending_secrets.setdefault(node_id, {})[f"{ROW_SECRET}{row.get('name')}"] = value
+                row = {**row, "value": ""}
+            out.append(row)
+        return out
+
     def _is_secret(self, type_: str, key: str, node_id: str = "") -> bool:
         cls = self.registry.get(type_)
         if cls is None:
@@ -385,3 +402,13 @@ def data_dir(root: Path, name: str) -> Path:
     ignore_in_git(root, f"{name}/")
     return folder
 
+
+def _with_row_secrets(config: dict[str, Any], node_secrets: dict[str, str]) -> dict[str, Any]:
+    """A node's config with its secrets put back: fields as they are, Env rows (`vars.<NAME>`) into their row."""
+    rows = {k[len(ROW_SECRET):]: v for k, v in node_secrets.items() if k.startswith(ROW_SECRET)}
+    out = {**config, **{k: v for k, v in node_secrets.items() if not k.startswith(ROW_SECRET)}}
+    if rows and isinstance(out.get("vars"), list):
+        out["vars"] = [
+            {**r, "value": rows[r["name"]]} if isinstance(r, dict) and r.get("name") in rows else r for r in out["vars"]
+        ]
+    return out
