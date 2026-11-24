@@ -9,7 +9,7 @@
   import { typeOf, type JsonSchemaProp } from '../catalog.svelte';
   import { checkField, fieldHint } from './fieldcheck';
   import { fieldtexts, fill } from './fieldtexts';
-  import { Check, Plus, Trash2 } from '@lucide/svelte';
+  import { Check, Lock, LockOpen, Plus, Trash2 } from '@lucide/svelte';
   import { addRow, asRows, envVarProblems, removeRow, setRow } from './envvars';
 
   // enum options keep their JSON type (QoS 0/1/2 are numbers, not strings)
@@ -103,8 +103,15 @@
 </script>
 
 {#snippet notes(st: Status)}
-  {#if st.error}<p class="help err">{st.error}</p>{:else if st.hint}<p class="help">{st.hint}</p>{/if}
+  {#if st.error}<p class="help err">{st.error}</p>{/if}
   {#if st.instance}<p class="help">{st.instance}</p>{/if}
+{/snippet}
+
+{#snippet head(key: string, p: JsonSchemaProp, st: Status)}
+  <div class="lab">
+    <label for="f-{key}">{p.title ?? key}</label>
+    {#if st.hint && !st.error}<span class="hint" title={st.hint}>{st.hint}</span>{/if}
+  </div>
 {/snippet}
 
 <div class="form">
@@ -124,37 +131,42 @@
     {#if p.type === 'boolean'}
       <div class="bool" class:invalid={st.error !== undefined}>
         <label class="check">
+          <span class="bl">{p.title ?? key}</span>
           <input type="checkbox" checked={Boolean(v)} onchange={(e) => onchange(key, e.currentTarget.checked)} />
           <span class="box"></span>
-          <span>{p.title ?? key}</span>
         </label>
         {@render notes(st)}
       </div>
     {:else}
       <div class="field" class:wide={p.format === 'code'} class:invalid={st.error !== undefined}>
-        <label for="f-{key}">{p.title ?? key}</label>
+        {@render head(key, p, st)}
         {#if p.format === 'env-vars'}
           {@const rows = asRows(v)}
           {@const problems = envVarProblems(rows)}
-          <div class="envvars">
+          <div class="vars">
+            {#if rows.length}
+              <div class="vars-head"><span>Name</span><span>Value</span></div>
+            {/if}
             {#each rows as r, i (i)}
-              <div class="envrow">
-                <input class="input" placeholder="NAME" value={r.name} aria-label="Name"
+              <div class="var" class:bad={problems[i]}>
+                <input class="vname mono" placeholder="NAME" value={r.name} aria-label="Name" spellcheck="false"
                   oninput={(e) => onchange(key, setRow(rows, i, { name: e.currentTarget.value }))} />
-                <input class="input" placeholder="value" value={r.value} aria-label="Value"
-                  type={r.secret ? 'password' : 'text'}
+                <input class="vval" placeholder="value" value={r.value} aria-label="Value"
+                  type={r.secret ? 'password' : 'text'} spellcheck="false"
                   oninput={(e) => onchange(key, setRow(rows, i, { value: e.currentTarget.value }))} />
-                <label class="secret" title="Kept in secrets.yaml, not in the flow file">
-                  <input type="checkbox" checked={r.secret}
-                    onchange={(e) => onchange(key, setRow(rows, i, { secret: e.currentTarget.checked }))} /> secret
-                </label>
-                <button class="icon" aria-label="Remove variable" onclick={() => onchange(key, removeRow(rows, i))}>
+                <button class="vbtn lock" class:on={r.secret}
+                  title={r.secret ? 'Secret: kept in secrets.yaml, not in the flow file' : 'Not secret: click to keep it out of the flow file'}
+                  aria-label="Secret" aria-pressed={r.secret}
+                  onclick={() => onchange(key, setRow(rows, i, { secret: !r.secret }))}>
+                  {#if r.secret}<Lock size={13} />{:else}<LockOpen size={13} />{/if}
+                </button>
+                <button class="vbtn del" aria-label="Remove variable" title="Remove" onclick={() => onchange(key, removeRow(rows, i))}>
                   <Trash2 size={13} />
                 </button>
               </div>
-              {#if problems[i]}<p class="help err">{r.name || 'name'}: {problems[i]}</p>{/if}
+              {#if problems[i]}<p class="help err vprob">{r.name || 'Name'}: {problems[i]}</p>{/if}
             {/each}
-            <button class="add" onclick={() => onchange(key, addRow(rows))}><Plus size={13} /> Add variable</button>
+            <button class="vadd" onclick={() => onchange(key, addRow(rows))}><Plus size={13} /> Add variable</button>
           </div>
         {:else if p.format === 'flow-tab-list'}
           {@const chosen = Array.isArray(v) ? (v as string[]) : []}
@@ -289,19 +301,62 @@
 
 <style>
   .form {
+    --field-bg: var(--surface);
     display: flex;
     flex-direction: column;
-    gap: var(--space-4);
+    gap: 18px;
+  }
+  :global(:root[data-theme='dark']) .form {
+    --field-bg: var(--surface-2);
+  }
+  .form :global(.input) {
+    height: 32px;
+    border-radius: 8px;
+    background: var(--field-bg);
+    transition:
+      border-color var(--dur-fast) var(--ease),
+      box-shadow var(--dur-fast) var(--ease),
+      background var(--dur-fast) var(--ease);
+  }
+  .form :global(.input:hover:not(:focus)) {
+    border-color: var(--border-strong);
+  }
+  .form :global(.input::placeholder) {
+    color: var(--text-3);
+    opacity: 0.7;
   }
   .field {
     display: flex;
     flex-direction: column;
-    gap: 6px;
+    gap: 7px;
   }
-  .field > label {
-    font-size: var(--text-sm);
-    font-weight: 550;
+  .lab {
+    display: flex;
+    align-items: baseline;
+    gap: var(--space-2);
+    min-width: 0;
+  }
+  .lab label {
+    flex: none;
+    font-size: var(--text-xs);
+    font-weight: 600;
+    letter-spacing: 0.01em;
     color: var(--text-2);
+  }
+  .hint {
+    margin-left: auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 10.5px;
+    color: var(--text-3);
+    opacity: 0;
+    transition: opacity var(--dur) var(--ease);
+  }
+  .field:hover .hint,
+  .field:focus-within .hint {
+    opacity: 1;
   }
   .picker {
     display: flex;
@@ -310,8 +365,8 @@
     overflow-y: auto;
     padding: 4px;
     border: 1px solid var(--border);
-    border-radius: var(--radius-sm);
-    background: var(--surface-2);
+    border-radius: 10px;
+    background: var(--field-bg);
   }
   .pick {
     display: flex;
@@ -384,9 +439,11 @@
     color: var(--text-3);
   }
   .invalid .input,
-  .invalid .picker,
-  .invalid .seg button {
+  .invalid .picker {
     border-color: var(--danger);
+  }
+  .invalid .seg {
+    box-shadow: inset 0 0 0 1px var(--danger);
   }
   .invalid .input {
     box-shadow: 0 0 0 1px var(--danger);
@@ -395,6 +452,14 @@
     display: flex;
     flex-direction: column;
     gap: 6px;
+    padding: 9px 12px;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    background: var(--field-bg);
+  }
+  .bl {
+    flex: 1;
+    font-weight: 550;
   }
   .bool.invalid .box {
     border-color: var(--danger);
@@ -412,31 +477,50 @@
 
   .seg {
     display: flex;
+    gap: 2px;
+    padding: 3px;
+    border-radius: 10px;
+    background: var(--surface-3);
+    box-shadow: inset 0 0 0 1px var(--border);
   }
   .seg button {
-    flex: 1;
-    height: 32px;
-    border: 1px solid var(--border);
-    background: var(--surface-2);
+    flex: 1 1 0;
+    min-width: 0;
+    height: 28px;
+    padding: 0 6px;
+    border: 0;
+    border-radius: 7px;
+    background: transparent;
     color: var(--text-2);
-    font-size: var(--text-sm);
-    font-weight: 500;
-    transition: all var(--dur-fast) var(--ease);
+    font-size: var(--text-xs);
+    font-weight: 550;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    transition:
+      background var(--dur-fast) var(--ease),
+      color var(--dur-fast) var(--ease),
+      box-shadow var(--dur-fast) var(--ease);
   }
-  .seg button + button {
-    border-left: 0;
-  }
-  .seg button:first-child {
-    border-radius: var(--radius-sm) 0 0 var(--radius-sm);
-  }
-  .seg button:last-child {
-    border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
+  .seg button:hover:not(.active) {
+    color: var(--text);
+    background: color-mix(in srgb, var(--surface) 55%, transparent);
   }
   .seg button.active {
-    background: var(--accent-soft);
+    background: var(--surface);
     color: var(--accent);
-    border-color: color-mix(in srgb, var(--accent) 40%, var(--border));
-    font-weight: 600;
+    font-weight: 650;
+    box-shadow:
+      0 1px 2px rgba(20, 26, 42, 0.1),
+      0 0 0 1px color-mix(in srgb, var(--accent) 22%, var(--border));
+  }
+  :global(:root[data-theme='dark']) .seg button.active {
+    background: var(--surface-hover);
+  }
+  .seg:has(select) {
+    padding: 0;
+    background: none;
+    box-shadow: none;
   }
   .seg select {
     flex: 1;
@@ -453,6 +537,7 @@
   }
   .check input {
     position: absolute;
+    right: 0;
     opacity: 0;
   }
   .box {
@@ -501,9 +586,119 @@
     background: none;
     cursor: pointer;
   }
-  .envvars { display: flex; flex-direction: column; gap: 4px; }
-  .envrow { display: grid; grid-template-columns: 1fr 1.4fr auto auto; gap: 4px; align-items: center; }
-  .envrow .secret { display: flex; align-items: center; gap: 3px; font-size: 11px; opacity: 0.8; }
-  .envrow .icon, .envvars .add { background: none; border: none; color: inherit; cursor: pointer; opacity: 0.75; }
-  .envvars .add { display: flex; align-items: center; gap: 4px; font-size: 12px; padding: 2px 0; align-self: flex-start; }
+  .vars {
+    display: flex;
+    flex-direction: column;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    background: var(--field-bg);
+    overflow: hidden;
+  }
+  .vars-head,
+  .var {
+    display: grid;
+    grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.3fr) 26px 26px;
+    align-items: center;
+    gap: 4px;
+    padding: 0 6px 0 4px;
+  }
+  .vars-head {
+    height: 26px;
+    padding-left: 12px;
+    border-bottom: 1px solid var(--border);
+    background: var(--surface-2);
+    color: var(--text-3);
+    font-size: 10px;
+    font-weight: 650;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+  }
+  .var {
+    height: 36px;
+    border-bottom: 1px solid var(--border);
+  }
+  .var input {
+    min-width: 0;
+    height: 28px;
+    padding: 0 8px;
+    border: 1px solid transparent;
+    border-radius: 6px;
+    background: transparent;
+    font-size: var(--text-sm);
+    outline: none;
+    transition:
+      border-color var(--dur-fast) var(--ease),
+      background var(--dur-fast) var(--ease);
+  }
+  .var input:hover {
+    background: var(--surface-hover);
+  }
+  .var input:focus {
+    border-color: var(--accent);
+    background: var(--surface);
+    box-shadow: 0 0 0 3px var(--accent-soft);
+  }
+  .vname {
+    font-weight: 600;
+    font-size: 12px !important;
+  }
+  .var.bad .vname {
+    color: var(--danger);
+  }
+  .vbtn {
+    display: grid;
+    place-items: center;
+    width: 26px;
+    height: 26px;
+    border: 0;
+    border-radius: 6px;
+    background: none;
+    color: var(--text-3);
+    cursor: pointer;
+    transition:
+      color var(--dur-fast) var(--ease),
+      background var(--dur-fast) var(--ease),
+      opacity var(--dur-fast) var(--ease);
+  }
+  .vbtn:hover {
+    background: var(--surface-hover);
+    color: var(--text);
+  }
+  .vbtn.lock.on {
+    color: var(--warn);
+  }
+  .vbtn.del {
+    opacity: 0;
+  }
+  .var:hover .vbtn.del,
+  .vbtn.del:focus-visible {
+    opacity: 1;
+  }
+  .vbtn.del:hover {
+    color: var(--danger);
+  }
+  .vprob {
+    padding: 4px 12px;
+    border-bottom: 1px solid var(--border);
+  }
+  .vadd {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    height: 34px;
+    border: 0;
+    background: none;
+    color: var(--text-3);
+    font-size: var(--text-xs);
+    font-weight: 600;
+    cursor: pointer;
+    transition:
+      color var(--dur-fast) var(--ease),
+      background var(--dur-fast) var(--ease);
+  }
+  .vadd:hover {
+    color: var(--accent);
+    background: var(--accent-soft);
+  }
 </style>
