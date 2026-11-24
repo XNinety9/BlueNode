@@ -57,17 +57,22 @@ class Env(Server):
     provides = "env"
 
     class Config(Server.Config):
-        vars: list[EnvVar] = Field(default_factory=list, title="Variables", json_schema_extra={"format": "env-vars"})
+        vars: list[EnvVar] = Field(default=[], title="Variables", json_schema_extra={"format": "env-vars"})
         scope: Literal["wired", "flow", "page", "pages"] = Field(
             default="page",
             title="Scope",
             json_schema_extra={"enumLabels": ["Wired nodes", "Their flow", "This page", "Pages"]},
         )
         pages: list[str] = Field(
-            default_factory=list,
+            default=[],
             title="Pages",
             json_schema_extra={"format": "flow-tab-list", **show_if(scope="pages")},
         )
+
+        @field_validator("vars", "pages", mode="before")
+        @classmethod
+        def _empty_is_none(cls, v: Any) -> Any:
+            return [] if v in ("", None) else v  # flows saved before the lists had defaults hold ''
 
         @field_validator("vars")
         @classmethod

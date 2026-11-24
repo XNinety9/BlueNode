@@ -45,3 +45,15 @@ def test_env_help_explains_scopes() -> None:
     text = Env.help_text()
     for words in ("Wired nodes", "Their flow", "This page", "Pages", "${", "secrets.yaml"):
         assert words in text
+
+
+def test_env_lists_have_defaults_in_the_schema() -> None:
+    """The editor fills a new node from the schema's defaults: without one, a list field became ''."""
+    props = Env.Config.model_json_schema()["properties"]
+    assert (props["vars"]["default"], props["pages"]["default"]) == ([], [])
+
+
+def test_env_accepts_an_empty_string_for_its_lists() -> None:
+    """Flows saved before the fix hold `pages: ''`."""
+    c = Env.Config.model_validate({"vars": "", "pages": "", "scope": "wired"})
+    assert (c.vars, c.pages) == ([], [])
