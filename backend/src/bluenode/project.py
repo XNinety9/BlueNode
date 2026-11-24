@@ -176,7 +176,7 @@ class Project:
             config = {}
             defaults = self._defaults(n.type)
             for key, value in n.config.items():
-                if self._is_secret(n.type, key) and isinstance(value, str) and value and not _PURE_ENV_REF.match(value):
+                if self._is_secret(n.type, key, n.id) and isinstance(value, str) and value and not _PURE_ENV_REF.match(value):
                     if self._pending_secrets is not None:
                         self._pending_secrets.setdefault(n.id, {})[key] = value
                     continue  # passwords live in secrets.yaml, not in files shared through git
@@ -281,10 +281,12 @@ class Project:
             return {}
         return {k: f.default for k, f in cls.Config.model_fields.items() if not f.is_required()}
 
-    def _is_secret(self, type_: str, key: str) -> bool:
+    def _is_secret(self, type_: str, key: str, node_id: str = "") -> bool:
         cls = self.registry.get(type_)
         if cls is None:
-            return False
+            # type not loaded (a pack still installing its dependencies, or failed): what secrets.yaml
+            # holds for this node stays there, never written into a flow file shared through git
+            return key in self.load_secrets().get(node_id, {})
         prop = cls.Config.model_json_schema().get("properties", {}).get(key, {})
         return prop.get("format") == "password"
 
