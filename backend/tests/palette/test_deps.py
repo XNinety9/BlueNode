@@ -217,3 +217,33 @@ def test_constraints_ignore_packs_deps_on_sys_path(tmp_path, monkeypatch) -> Non
     make_dist_info(folder, "demo-dep", "1.0")
     monkeypatch.setattr(sys, "path", [*sys.path, str(folder)])
     assert "demo-dep" not in constraints([])  # a pack's own old version must not pin its update
+
+
+def test_bundled_pins_only_collected_distributions() -> None:
+    owners = {"pydantic": ["pydantic"], "pydantic_core": ["pydantic-core"], "yaml": ["PyYAML"], "PyInstaller": ["pyinstaller"]}
+    versions = {"pydantic": "2.9.0", "pydantic-core": "2.23.0", "PyYAML": "6.0.2", "pyinstaller": "6.0"}
+    modules = ["pydantic.main", "pydantic", "pydantic_core._pydantic_core", "yaml", "launcher"]
+    assert deps.bundled_pins(modules, owners, versions.__getitem__) == "pydantic==2.9.0\npydantic-core==2.23.0\npyyaml==6.0.2\n"
+
+
+def test_frozen_constraints_from_bundled_list(tmp_path, frozen) -> None:
+    (frozen / "bundled-packages.txt").write_text("numpy==2.1.0\npydantic==2.9.0\n")
+    other = tmp_path / "other"
+    make_dist_info(other, "numpy", "1.0")
+    make_dist_info(other, "demo-dep", "1.2")
+    assert deps.constraints([other]) == "demo-dep==1.2\nnumpy==2.1.0\npydantic==2.9.0\n"
+
+
+def test_frozen_constraints_ignore_sys_path(frozen) -> None:
+    assert "pytest" not in deps.constraints([])  # on sys.path, not in the bundled list
+
+
+@pytest.mark.parametrize("content", [None, "", "\n"])
+def test_frozen_without_bundled_list_is_unavailable(frozen, content) -> None:
+    f = frozen / "bundled-packages.txt"
+    if content is None:
+        f.unlink()
+    else:
+        f.write_text(content)
+    with pytest.raises(deps.DepsUnavailable):
+        deps.constraints([])

@@ -30,7 +30,7 @@ import shutil
 import sys
 import sysconfig
 import tempfile
-from collections.abc import Mapping
+from collections.abc import Callable, Iterable, Mapping
 from pathlib import Path
 
 from packaging.requirements import InvalidRequirement, Requirement
@@ -39,6 +39,7 @@ from packaging.utils import canonicalize_name
 REQUIREMENTS_FILE = "requirements.txt"
 DEPS_DIR = ".deps"
 MARKER = ".bluenode-deps.json"
+BUNDLED_FILE = "bundled-packages.txt"  # in the desktop app's bundle folder, written at build time
 INSTALL_TIMEOUT = 900.0  # seconds (faster-whisper and its dependencies weigh about 375 MB)
 EXTRA_ARGS: list[str] = []  # tests: ["--no-index", "--find-links", <folder>]
 FIND_LINKS_ENV = "BLUENODE_DEPS_FIND_LINKS"  # a folder of wheels used instead of the index (CI smoke test)
@@ -99,13 +100,51 @@ def installed_hash(folder: Path) -> str | None:
     return value if isinstance(value, str) else None
 
 
-def constraints(extra_dirs: list[Path]) -> str:
-    """`name==version` of every package of BlueNode's environment, then of `extra_dirs` (first one wins)."""
+def bundled_pins(
+    modules: Iterable[str],
+    owners: Mapping[str, list[str]] | None = None,
+    version: Callable[[str], str] = importlib.metadata.version,
+) -> str:
+    """Build time: `name==version` of the distributions owning `modules` (what PyInstaller collected).
+
+    Only those: the build tools (pyinstaller, uv…) are not in the app, so a pack may still install them.
+    """
+    owners = importlib.metadata.packages_distributions() if owners is None else owners
     pins: dict[str, str] = {}
+    for top in {m.split(".", 1)[0] for m in modules}:
+        for dist in owners.get(top, []):
+            pins.setdefault(canonicalize_name(dist), version(dist))
+    return "".join(f"{name}=={v}\n" for name, v in sorted(pins.items()))
+
+
+def _own_pins() -> dict[str, str]:
+    """BlueNode's own packages: the list the desktop app was built with, else this Python's environment."""
+    pins: dict[str, str] = {}
+    if frozen():
+        try:
+            text = (Path(getattr(sys, "_MEIPASS", "")) / BUNDLED_FILE).read_text()
+        except OSError:
+            text = ""
+        for line in text.splitlines():
+            name, sep, ver = line.strip().partition("==")
+            if sep and name and ver:
+                pins.setdefault(canonicalize_name(name), ver)
+        if not pins:  # installing without them could replace pydantic or numpy under the app
+            raise DepsUnavailable("this desktop build does not list the packages it bundles: rebuild it")
+        return pins
     own = [p for p in sys.path if DEPS_DIR not in Path(p).parts]  # BlueNode's environment, not the packs' folders
-    sources = [importlib.metadata.distributions(path=own), *(importlib.metadata.distributions(path=[str(d)]) for d in extra_dirs)]
-    for dists in sources:
-        for dist in dists:
+    for dist in importlib.metadata.distributions(path=own):
+        name = dist.metadata["Name"]
+        if name and dist.version:
+            pins.setdefault(canonicalize_name(name), dist.version)
+    return pins
+
+
+def constraints(extra_dirs: list[Path]) -> str:
+    """`name==version` of every package of BlueNode, then of `extra_dirs` (first one wins)."""
+    pins = _own_pins()
+    for d in extra_dirs:
+        for dist in importlib.metadata.distributions(path=[str(d)]):
             name = dist.metadata["Name"]
             if name and dist.version:
                 pins.setdefault(canonicalize_name(name), dist.version)
