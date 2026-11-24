@@ -6,6 +6,7 @@
   import { typeOf } from '../catalog.svelte';
   import SchemaForm from './SchemaForm.svelte';
   import SubflowPanel from './SubflowPanel.svelte';
+  import { inlineMd } from './inlinemd';
 
   const node = $derived(flows.selected);
   const t = $derived(node ? typeOf(node.data.type) : null);
@@ -29,24 +30,28 @@
 </script>
 
 {#if node && t}
-  <div class="head" style="--cat: var(--cat-{t.category})">
-    <div class="icon"><t.icon size={18} /></div>
+  <header class="head" style="--cat: var(--cat-{t.category})">
+    <div class="icon"><t.icon size={20} strokeWidth={1.9} /></div>
     <div class="meta">
       <div class="title">{node.data.config.name || t.label}</div>
-      <div class="sub">{t.label} · <span class="mono">{node.id}</span></div>
+      <div class="sub">
+        <span class="kind">{t.label}</span>
+        <span class="id mono" title="Node id">{node.id}</span>
+      </div>
     </div>
-    <div class="tools">
-      <button class="btn btn-ghost btn-icon" title="Help" onclick={() => ui.showHelp(node.data.type)}>
-        <BookOpen size={15} />
-      </button>
-      <button class="btn btn-ghost btn-icon" title="Show this node's messages" onclick={() => consoleFilter.only(node.id)}>
-        <ScrollText size={15} />
-      </button>
-      <button class="btn btn-ghost btn-icon" title="Duplicate" onclick={duplicate}><Copy size={15} /></button>
-      <button class="btn btn-ghost btn-icon danger" title="Delete" onclick={remove}><Trash2 size={15} /></button>
-    </div>
+  </header>
+  <div class="toolbar">
+    <button class="tool" title="Help" onclick={() => ui.showHelp(node.data.type)}><BookOpen size={14} /> Help</button>
+    <button class="tool" title="Show this node's messages" onclick={() => consoleFilter.only(node.id)}>
+      <ScrollText size={14} /> Messages
+    </button>
+    <button class="tool" title="Duplicate" onclick={duplicate}><Copy size={14} /> Duplicate</button>
+    <button class="tool danger" title="Delete" aria-label="Delete" onclick={remove}><Trash2 size={14} /></button>
   </div>
-  <p class="desc">{t.description}</p>
+  {#if t.description}
+    <!-- eslint-disable-next-line svelte/no-at-html-tags -- inlineMd escapes the text first -->
+    <p class="desc">{@html inlineMd(t.description)}</p>
+  {/if}
 
   {#if t.widget}
     <button class="widget-link" onclick={() => ui.setView('dashboard')}>
@@ -101,13 +106,19 @@
     gap: var(--space-3);
   }
   .icon {
+    flex: none;
     display: grid;
     place-items: center;
-    width: 40px;
-    height: 40px;
-    border-radius: 11px;
+    width: 42px;
+    height: 42px;
+    border-radius: 12px;
     color: var(--cat);
-    background: color-mix(in srgb, var(--cat) 14%, transparent);
+    background: linear-gradient(
+      150deg,
+      color-mix(in srgb, var(--cat) 22%, transparent),
+      color-mix(in srgb, var(--cat) 8%, transparent)
+    );
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--cat) 22%, transparent);
   }
   .meta {
     flex: 1;
@@ -116,24 +127,90 @@
   .title {
     font-weight: 650;
     font-size: var(--text-lg);
+    letter-spacing: -0.01em;
+    line-height: 1.25;
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
   }
   .sub {
-    font-size: var(--text-xs);
-    color: var(--text-3);
-  }
-  .tools {
     display: flex;
+    align-items: center;
+    gap: 6px;
+    margin-top: 3px;
+    min-width: 0;
   }
-  .danger:hover {
+  .kind {
+    flex: none;
+    padding: 1px 7px;
+    border-radius: 999px;
+    background: color-mix(in srgb, var(--cat) 12%, transparent);
+    color: color-mix(in srgb, var(--cat) 75%, var(--text));
+    font-size: 10.5px;
+    font-weight: 600;
+  }
+  .id {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--text-3);
+    font-size: 10.5px;
+    user-select: all;
+  }
+  .toolbar {
+    display: flex;
+    gap: 4px;
+    margin-top: var(--space-3);
+  }
+  .tool {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    height: 28px;
+    padding: 0 10px;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    background: var(--surface);
+    color: var(--text-2);
+    font-size: var(--text-xs);
+    font-weight: 550;
+    transition:
+      background var(--dur-fast) var(--ease),
+      color var(--dur-fast) var(--ease),
+      border-color var(--dur-fast) var(--ease);
+  }
+  .tool:hover {
+    background: var(--surface-hover);
+    color: var(--text);
+    border-color: var(--border-strong);
+  }
+  .tool.danger {
+    margin-left: auto;
+    width: 28px;
+    padding: 0;
+    justify-content: center;
+  }
+  .tool.danger:hover {
     color: var(--danger);
+    border-color: color-mix(in srgb, var(--danger) 40%, var(--border));
+    background: color-mix(in srgb, var(--danger) 8%, transparent);
   }
   .desc {
-    margin: var(--space-3) 0 var(--space-4);
+    margin: var(--space-4) 0 var(--space-4);
+    padding-bottom: var(--space-4);
+    border-bottom: 1px solid var(--border);
     color: var(--text-2);
     font-size: var(--text-sm);
+    line-height: 1.55;
+  }
+  .desc :global(code) {
+    padding: 1px 5px;
+    border-radius: 5px;
+    background: var(--surface-3);
+    color: var(--text);
+    font-family: var(--font-mono);
+    font-size: 0.92em;
   }
   .widget-link {
     display: flex;
