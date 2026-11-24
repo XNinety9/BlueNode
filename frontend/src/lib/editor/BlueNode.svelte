@@ -166,16 +166,18 @@
         {slot}
       </span>
     {/each}
-    {#if showEnv}
+    {#if !isEnvLike}
+      <!-- always rendered, so the canvas knows where it is when a drag starts; shown only while an Env
+           wire is dragged, or once linked -->
       <Handle
         type="target"
         position={Position.Top}
         id={envHandle}
-        class="svc env"
+        class="svc env {showEnv ? 'shown' : ''}"
         style="left: {svcLeft(slots.length, slots.length + 1)}"
         title="env: link an Env node here"
       />
-      <span class="svc-label" style="left: {svcLeft(slots.length, slots.length + 1)}">env</span>
+      {#if showEnv}<span class="svc-label" style="left: {svcLeft(slots.length, slots.length + 1)}">env</span>{/if}
     {/if}
     {#if t.provides && !wireless}
       <Handle
@@ -433,4 +435,5 @@
   .svc-label.missing {
     color: var(--danger, #ef4444);
   }
+  :global(.svelte-flow__handle.env:not(.shown)) { opacity: 0; pointer-events: none; }
 </style>
