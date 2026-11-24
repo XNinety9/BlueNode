@@ -1,7 +1,7 @@
 # PyInstaller spec of the BlueNode desktop app.
 # Build (from the repo root, UI built first):
 #   cd frontend && npm run build && cd ..
-#   uv run --project backend --extra desktop --with pyinstaller pyinstaller desktop/bluenode.spec
+#   uv run --project backend --extra desktop --with pyinstaller --with uv pyinstaller desktop/bluenode.spec
 #   (macOS: add `--with pillow` so the PNG icon can be converted)
 # Output: dist/BlueNode/ (one folder; start dist/BlueNode/BlueNode), plus dist/BlueNode.app on macOS
 
@@ -55,6 +55,23 @@ def wanted(dest: str) -> bool:
 
 a.datas = [x for x in a.datas if wanted(x[0])]
 a.binaries = [x for x in a.binaries if wanted(x[0])]
+
+# The app installs packs' dependencies with a uv of its own (palette/deps.py), resolved against the
+# packages it bundles: the distributions owning a module PyInstaller collected, not the build tools.
+try:
+    from uv import find_uv_bin
+except ImportError:
+    raise SystemExit("add --with uv to the build command: the app ships uv to install packs' dependencies")
+from bluenode.palette.deps import BUNDLED_FILE, bundled_pins
+
+a.binaries += [("uv/uv.exe" if sys.platform == "win32" else "uv/uv", find_uv_bin(), "BINARY")]
+collected = [name for name, _src, _kind in a.pure] + [
+    dest.replace("\\", "/").split("/", 1)[0].split(".", 1)[0] for dest, _src, kind in a.binaries if kind == "EXTENSION"
+]
+pins_file = Path(workpath) / BUNDLED_FILE
+pins_file.write_text(bundled_pins(collected))
+a.datas += [(BUNDLED_FILE, str(pins_file), "DATA")]
+print(f"bundled packages: {len(pins_file.read_text().splitlines())} listed in {BUNDLED_FILE}")
 pyz = PYZ(a.pure)
 exe = EXE(
     pyz,
