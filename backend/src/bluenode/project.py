@@ -125,6 +125,7 @@ class Project:
                 position=(float(n.get("x", 0)), float(n.get("y", 0))),
                 wires=[[str(t) for t in out] for out in (n.get("wires") or [])],
                 uses={str(k): str(v) for k, v in (n.get("uses") or {}).items()},
+                env_from=[str(x) for x in (n.get("env_from") or [])],
             )
             for n in data.get("nodes") or []
         ]
@@ -202,6 +203,8 @@ class Project:
             }
             if n.uses:
                 entry["uses"] = dict(n.uses)  # service wires: slot -> server node
+            if n.env_from:
+                entry["env_from"] = list(n.env_from)  # Env nodes linked to it
             nodes.append(entry)
         return nodes
 

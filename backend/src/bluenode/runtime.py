@@ -27,6 +27,7 @@ log = logging.getLogger("bluenode.runtime")
 
 DEBUG_BUFFER = 500
 SERVER_REF = "server-ref"  # a shortcut to a server of another tab
+ENV_SLOT = "env"  # the service slot of the wires from an Env node (any number per node)
 STATUS_COLORS = ("green", "blue", "yellow", "red", "grey")
 MAX_STATUS = 300
 
@@ -90,6 +91,7 @@ class NodeDef:
     wires: list[list[str]] = field(default_factory=list)
     env: dict[str, str] | None = None  # subflow parameters seen by the node as ${name}
     uses: dict[str, str] = field(default_factory=dict)  # service slot -> server node id (service wires)
+    env_from: list[str] = field(default_factory=list)  # Env nodes linked to this node (service wires, slot env)
 
     def same_instance(self, other: NodeDef, registry: Registry) -> bool:
         """True if `other` can keep the running instance (only position/wires changed).
