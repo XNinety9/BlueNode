@@ -35,7 +35,7 @@ from .palette.routes import register as palette_register
 from .palette.startup import ensure_deps, swap_pending, waiting_packs
 from .project import ID_PATTERN, Project
 from .registry import Registry, default_registry
-from .runtime import FlowDef, NodeDef, Runtime
+from .runtime import ENV_SLOT, FlowDef, NodeDef, Runtime
 from .servers import migrate_defs
 from .studio import templates as studio_templates
 from .studio.service import Studio, StudioError
@@ -219,6 +219,7 @@ def _graph_api(defs: list[NodeDef]) -> tuple[list[ApiNode], list[ApiEdge]]:
     nodes = [ApiNode(id=n.id, type=n.type, x=n.position[0], y=n.position[1], config=n.config) for n in defs]
     edges = [ApiEdge(source=n.id, output=i, target=t) for n in defs for i, targets in enumerate(n.wires) for t in targets]
     edges += [ApiEdge(source=sid, target=n.id, service=slot) for n in defs for slot, sid in n.uses.items()]
+    edges += [ApiEdge(source=eid, target=n.id, service=ENV_SLOT) for n in defs for eid in n.env_from]
     return nodes, edges
 
 
@@ -252,7 +253,9 @@ def _graph_defs(tab: ApiTab, registry: Registry | None) -> list[NodeDef]:
         n_out = int(n.config.get("outputs", 0)) if cls and "outputs" in cls.Config.model_fields else 0
         n_out = max(n_out, cls.outputs if cls else 0)
         wires: list[list[str]] = [[] for _ in range(n_out)]
-        uses = {e.service: e.source for e in tab.edges if e.service and e.target == n.id and e.source in ids}
+        mine = [e for e in tab.edges if e.service and e.target == n.id and e.source in ids]
+        uses = {e.service: e.source for e in mine if e.service != ENV_SLOT}
+        env_from = list(dict.fromkeys(e.source for e in mine if e.service == ENV_SLOT))
         for e in tab.edges:
             if e.service:
                 continue
@@ -262,7 +265,10 @@ def _graph_defs(tab: ApiTab, registry: Registry | None) -> list[NodeDef]:
                 if e.target not in wires[e.output]:
                     wires[e.output].append(e.target)
         defs.append(
-            NodeDef(id=n.id, type=n.type, flow_id=tab.id, config=n.config, position=(n.x, n.y), wires=wires, uses=uses)
+            NodeDef(
+                id=n.id, type=n.type, flow_id=tab.id, config=n.config, position=(n.x, n.y), wires=wires, uses=uses,
+                env_from=env_from,
+            )
         )
     return defs
 

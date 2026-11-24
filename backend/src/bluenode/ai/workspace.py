@@ -5,7 +5,7 @@ replaced, and the result goes through the same deploy path as the editor's. Each
 in-memory history so that the editor can undo it, as long as the tab has not changed since.
 
 The node shape exchanged with the AI is the project file's: `{"id", "type", "x"?, "y"?, "config"?,
-"wires"?: [[ids per output]], "uses"?: {slot: server node id}}`.
+"wires"?: [[ids per output]], "uses"?: {slot: server node id}, "env_from"?: [Env node ids]}`.
 """
 
 from __future__ import annotations
@@ -23,12 +23,13 @@ from typing import Any
 from pydantic import ValidationError
 
 from ..events import EventBus
+from ..runtime import ENV_SLOT
 from ..server import ApiEdge, ApiFlows, ApiNode, ApiSubflow, ApiTab
 
 MAX_HISTORY = 50
 COLUMN_WIDTH = 250  # x of a column = COLUMN_WIDTH * column
 ROW_HEIGHT = 100  # y of a row = ROW_HEIGHT * row
-NODE_KEYS = frozenset({"id", "type", "x", "y", "config", "wires", "uses"})
+NODE_KEYS = frozenset({"id", "type", "x", "y", "config", "wires", "uses", "env_from"})
 
 
 class AiError(ValueError):
@@ -194,6 +195,8 @@ def to_api_tab(tab_id: str, label: str, nodes: list[dict[str, Any]]) -> ApiTab:
                 edges += [ApiEdge(source=nid, output=i, target=t) for t in targets]
             for slot, src in (n.get("uses") or {}).items():
                 edges.append(ApiEdge(source=src, target=nid, service=slot))
+            for src in n.get("env_from") or []:
+                edges.append(ApiEdge(source=src, target=nid, service=ENV_SLOT))
         except ValidationError as exc:
             raise AiError(f'node "{nid}": {_explain(exc)}') from None
     try:
@@ -206,8 +209,11 @@ def from_api_tab(tab: ApiTab) -> list[dict[str, Any]]:
     """An ApiTab in the file shape the AI reads and writes."""
     outs: dict[str, dict[int, list[str]]] = {}
     uses: dict[str, dict[str, str]] = {}
+    env_from: dict[str, list[str]] = {}
     for e in tab.edges:
-        if e.service:
+        if e.service == ENV_SLOT:
+            env_from.setdefault(e.target, []).append(e.source)
+        elif e.service:
             uses.setdefault(e.target, {})[e.service] = e.source
         else:
             outs.setdefault(e.source, {}).setdefault(e.output, []).append(e.target)
@@ -219,6 +225,8 @@ def from_api_tab(tab: ApiTab) -> list[dict[str, Any]]:
             d["wires"] = [by_output.get(i, []) for i in range(max(by_output) + 1)]
         if n.id in uses:
             d["uses"] = uses[n.id]
+        if n.id in env_from:
+            d["env_from"] = env_from[n.id]
         out.append(d)
     return out
 
@@ -289,7 +297,7 @@ def _check_nodes(nodes: Any) -> list[dict[str, Any]]:
         if unknown:
             raise AiError(
                 f'node "{nid}": unknown field {", ".join(unknown)}: a node has '
-                "id, type, x, y, config, wires, uses"
+                "id, type, x, y, config, wires, uses, env_from"
             )
         items.append(copy.deepcopy(n))
 
@@ -320,6 +328,16 @@ def _check_nodes(nodes: Any) -> list[dict[str, Any]]:
                     f'node "{nid}": uses "{slot}" points to "{src}", which is not a node of this flow. '
                     "A server of another flow is reached through a server-ref node: add one to this flow "
                     f'with config {{"server": "{src}"}} and point uses at it'
+                )
+        env_from = n.get("env_from") or []
+        if not isinstance(env_from, list) or not all(isinstance(v, str) for v in env_from):
+            raise AiError(f'node "{nid}": env_from must be a list of Env node ids, e.g. ["vars"]')
+        for src in env_from:
+            if src not in known:
+                raise AiError(
+                    f'node "{nid}": env_from points to "{src}", which is not a node of this flow. '
+                    "An Env node of another flow is reached through a server-ref node: add one to this flow "
+                    f'with config {{"server": "{src}"}} and point env_from at it'
                 )
     return items
 
@@ -389,3 +407,24 @@ def _explain(exc: ValidationError) -> str:
         msg = str(err["msg"]).removeprefix("Value error, ")
         parts.append(f"{where}: {msg}" if where else msg)
     return "; ".join(parts)
+
+
+def mask_secrets(nodes: list[dict[str, Any]], registry: Any) -> list[dict[str, Any]]:
+    """The user's nodes without their secrets: passwords and secret Env variables read as "".
+
+    The AI reads the user's tabs but never writes them, so nothing masked here is ever saved back.
+    """
+    out = []
+    for n in nodes:
+        config = dict(n.get("config") or {})
+        cls = registry.get(n.get("type")) if registry else None
+        props = cls.Config.model_json_schema().get("properties", {}) if cls else {}
+        for key, prop in props.items():
+            if prop.get("format") == "password" and config.get(key):
+                config[key] = ""
+        if n.get("type") == "env" and isinstance(config.get("vars"), list):
+            config["vars"] = [
+                {**r, "value": ""} if isinstance(r, dict) and r.get("secret") else r for r in config["vars"]
+            ]
+        out.append({**n, "config": config})
+    return out

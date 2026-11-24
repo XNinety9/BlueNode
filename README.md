@@ -156,6 +156,29 @@ editor only lets you wire a server of the right kind, and one per port.
   the project loads: one broker node per address, shortcuts in the other tabs, wires added.
   The Node-RED import does the same with Node-RED's `mqtt-broker` configuration nodes.
 
+## Variables (Env node)
+
+An **Env** node (palette › Servers) holds variables that other nodes read as `${NAME}` in any setting and
+`env["NAME"]` in Function code. Its **Scope** says which nodes see them:
+
+- **Wired nodes** — drag a wire from its diamond: an **env** diamond shows on every node while you drag;
+  drop it on the nodes that need the variables (a node may take several Env nodes).
+- **Their flow** — the nodes connected by message wires to a node it is linked to (Link nodes end the group).
+- **This page** — every node of its tab, no wire (inside a subflow: the subflow's nodes).
+- **Pages** — every node of the chosen tabs, or of all tabs when none is chosen, no wire.
+
+The narrowest scope wins: Wired nodes, Their flow, This page, Pages (a list of tabs before "all tabs"),
+then the environment BlueNode runs in. Inside a subflow, the instance's parameters win over everything. Two
+Env nodes of the same scope giving one node the same variable stop that node with an error. A value may
+use `${OTHER}` from a wider scope; changing a value restarts only the nodes that see it.
+
+- **Secret** variables go to `secrets.yaml`, not to the flow files (`${VAR}` as a value reads it from the
+  environment instead).
+- A **server** (MQTT broker…) gets the variables of the Env nodes linked to it and of This page / Pages of
+  its own tab, not those of a flow's group. An Env node of another tab is used through its **shortcut**.
+- An Env node in a tab made by an **AI client** reaches only the AI's tabs. Your secret variables never reach
+  the AI's tabs, and an AI client reading your tabs (MCP `get_flow`) sees secrets and passwords empty.
+
 ## Dashboard
 
 Dashboard nodes (Button, Switch, Slider, Text, Light, Gauge, Chart…) each own a widget; place them on a page

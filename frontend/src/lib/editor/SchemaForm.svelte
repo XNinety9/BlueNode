@@ -9,7 +9,8 @@
   import { typeOf, type JsonSchemaProp } from '../catalog.svelte';
   import { checkField, fieldHint } from './fieldcheck';
   import { fieldtexts, fill } from './fieldtexts';
-  import { Check } from '@lucide/svelte';
+  import { Check, Plus, Trash2 } from '@lucide/svelte';
+  import { addRow, asRows, envVarProblems, removeRow, setRow } from './envvars';
 
   // enum options keep their JSON type (QoS 0/1/2 are numbers, not strings)
   const pick = (opts: (string | number)[], raw: string) => opts.find((o) => String(o) === raw) ?? raw;
@@ -132,7 +133,46 @@
     {:else}
       <div class="field" class:wide={p.format === 'code'} class:invalid={st.error !== undefined}>
         <label for="f-{key}">{p.title ?? key}</label>
-        {#if p.format === 'node-list'}
+        {#if p.format === 'env-vars'}
+          {@const rows = asRows(v)}
+          {@const problems = envVarProblems(rows)}
+          <div class="envvars">
+            {#each rows as r, i (i)}
+              <div class="envrow">
+                <input class="input" placeholder="NAME" value={r.name} aria-label="Name"
+                  oninput={(e) => onchange(key, setRow(rows, i, { name: e.currentTarget.value }))} />
+                <input class="input" placeholder="value" value={r.value} aria-label="Value"
+                  type={r.secret ? 'password' : 'text'}
+                  oninput={(e) => onchange(key, setRow(rows, i, { value: e.currentTarget.value }))} />
+                <label class="secret" title="Kept in secrets.yaml, not in the flow file">
+                  <input type="checkbox" checked={r.secret}
+                    onchange={(e) => onchange(key, setRow(rows, i, { secret: e.currentTarget.checked }))} /> secret
+                </label>
+                <button class="icon" aria-label="Remove variable" onclick={() => onchange(key, removeRow(rows, i))}>
+                  <Trash2 size={13} />
+                </button>
+              </div>
+              {#if problems[i]}<p class="help err">{r.name || 'name'}: {problems[i]}</p>{/if}
+            {/each}
+            <button class="add" onclick={() => onchange(key, addRow(rows))}><Plus size={13} /> Add variable</button>
+          </div>
+        {:else if p.format === 'flow-tab-list'}
+          {@const chosen = Array.isArray(v) ? (v as string[]) : []}
+          <div class="picker">
+            {#each flows.tabs.filter((t) => t.kind === 'flow') as tab (tab.id)}
+              <button class="pick" class:on={chosen.includes(tab.id)} onclick={() => toggle(key, tab.id)}>
+                <span class="tick">{#if chosen.includes(tab.id)}<Check size={11} strokeWidth={3} />{/if}</span>
+                <span class="nm">{tab.label}</span>
+              </button>
+            {/each}
+            {#each chosen.filter((id) => !flows.tabs.some((t) => t.id === id)) as gone (gone)}
+              <button class="pick on" onclick={() => toggle(key, gone)}>
+                <span class="tick"><Check size={11} strokeWidth={3} /></span><span class="nm">{gone} (missing)</span>
+              </button>
+            {/each}
+          </div>
+          <p class="help">{chosen.length ? `${chosen.length} selected` : 'All pages'}</p>
+        {:else if p.format === 'node-list'}
           {@const selected = Array.isArray(v) ? (v as string[]) : []}
           <div class="picker">
             {#each siblings as n (n.id)}
@@ -183,8 +223,8 @@
         {:else if p.enum}
           <div class="seg">
             {#if p.enum.length <= 4}
-              {#each p.enum as opt}
-                <button class:active={v === opt} onclick={() => onchange(key, opt)}>{opt}</button>
+              {#each p.enum as opt, i}
+                <button class:active={v === opt} onclick={() => onchange(key, opt)}>{p.enumLabels?.[i] ?? opt}</button>
               {/each}
             {:else}
               <select
@@ -193,7 +233,7 @@
                 value={String(v)}
                 onchange={(e) => onchange(key, pick(p.enum!, e.currentTarget.value))}
               >
-                {#each p.enum as opt}<option value={opt}>{opt}</option>{/each}
+                {#each p.enum as opt, i}<option value={opt}>{p.enumLabels?.[i] ?? opt}</option>{/each}
               </select>
             {/if}
           </div>
@@ -461,4 +501,9 @@
     background: none;
     cursor: pointer;
   }
+  .envvars { display: flex; flex-direction: column; gap: 4px; }
+  .envrow { display: grid; grid-template-columns: 1fr 1.4fr auto auto; gap: 4px; align-items: center; }
+  .envrow .secret { display: flex; align-items: center; gap: 3px; font-size: 11px; opacity: 0.8; }
+  .envrow .icon, .envvars .add { background: none; border: none; color: inherit; cursor: pointer; opacity: 0.75; }
+  .envvars .add { display: flex; align-items: center; gap: 4px; font-size: 12px; padding: 2px 0; align-self: flex-start; }
 </style>
