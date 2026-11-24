@@ -30,6 +30,7 @@ from pydantic import Field, create_model
 
 from .node import Msg, Node, SendFn
 from .registry import Registry
+from .envlayers import ENV, Vars, groups, is_server, layer, linked_envs, scope_of, tab_vars
 from .runtime import FlowDef, NodeDef, expand_env
 
 log = logging.getLogger("bluenode.subflows")
@@ -198,18 +199,21 @@ class _Level:
         prefix: str,
         scope: str,
         tab: str,
-        env: dict[str, str],
+        env: Vars,
         parent: _Level | None = None,
         instance: str = "",
         depth: int = 0,
         subflow: str | None = None,
+        params: dict[str, str] | None = None,
     ) -> None:
         self.ex = ex
         self.nodes = {n.id: n for n in nodes}
         self.prefix = prefix
         self.scope = scope
         self.tab = tab
-        self.env = env
+        self.env = env  # this level's Env layers (and, in an instance, the instance's env)
+        self.params = params or {}  # an instance's parameters: on top of everything inside it
+        self._groups: dict[str, frozenset[str]] | None = None
         self.parent = parent
         self.instance = instance  # local id of this instance in the parent level
         self.depth = depth
@@ -222,6 +226,23 @@ class _Level:
 
     def cid(self, local: str) -> str:
         return self.prefix + local
+
+    def lookup(self, node_id: str) -> NodeDef | None:
+        """A node of this level, or (a shortcut's target) of a top-level tab."""
+        return self.nodes.get(node_id) or self.ex.top.get(node_id)
+
+    def node_vars(self, local: str) -> Vars:
+        """The variables `local` sees: this level's < Their flow < Wired nodes < the instance's parameters."""
+        n = self.nodes[local]
+        v = self.env
+        if not is_server(n.type, self.ex.registry):
+            if self._groups is None:
+                self._groups = groups(self.nodes, self.ex.registry)
+            members = self._groups.get(local, frozenset())
+            flow_envs = [e for m in sorted(members) for e in linked_envs(self.nodes[m].env_from, "flow", self.lookup)]
+            v = layer(v, flow_envs, self.params)
+        v = layer(v, linked_envs(n.env_from, "wired", self.lookup), self.params)
+        return v.over(self.params)
 
     def child(self, local: str) -> _Level | None:
         """The level inside the instance `local` (None if it cannot be expanded)."""
@@ -236,13 +257,17 @@ class _Level:
         elif self.depth >= MAX_DEPTH or sf.id in self.ex.stack(self):
             self.ex.out.errors[cid] = f"subflow {sf.id!r} contains itself"
         else:
+            outer = self.node_vars(local)
+            params = params_env(sf, inst.config, outer.values)
+            page = [n for n in sf.nodes if n.type == ENV and scope_of(n) == "page"]  # "This page": the subflow
             level = _Level(
                 self.ex,
                 sf.nodes,
                 prefix=cid + SEP,
                 scope=cid,
                 tab=self.tab,
-                env={**self.env, **params_env(sf, inst.config, self.env)},
+                env=layer(outer, page, params),
+                params=params,
                 parent=self,
                 instance=local,
                 depth=self.depth + 1,
@@ -316,6 +341,13 @@ class _Level:
                     if via:
                         self.ex.out.edges[(self.cid(local), o, cid)] = via
                 wires.append([cid for cid, _ in targets])
+            if self.prefix and n.type == ENV and scope_of(n) == "pages":
+                self.ex.out.errors[self.cid(local)] = '"Pages" cannot be used inside a subflow: use "This page"'
+                continue
+            v = self.node_vars(local)
+            if err := v.error():
+                self.ex.out.errors[self.cid(local)] = err
+                continue
             config = n.config
             if self.prefix:
                 # node-list fields (Catch/Status "selected nodes") name nodes of the same graph
@@ -330,7 +362,7 @@ class _Level:
                 config=config,
                 position=n.position,
                 wires=wires,
-                env=self.env or None,
+                env=v.values or None,
                 # service wires name a server of the same graph (in an instance: its own copy)
                 uses={slot: self.cid(sid) for slot, sid in n.uses.items() if sid in self.nodes},
             )
@@ -341,6 +373,7 @@ class _Expander:
         self.subflows = {s.id: s for s in subflows}
         self.registry = registry
         self.out = Expansion(flows=[])
+        self.top: dict[str, NodeDef] = {}  # top-level nodes by id: shortcuts' targets
         self._lists: dict[str, list[str]] = {}
 
     def node_list_fields(self, type_: str) -> list[str]:
@@ -379,8 +412,10 @@ def params_env(sf: SubflowDef, config: dict[str, Any], parent_env: dict[str, str
 def expand(flows: list[FlowDef], subflows: list[SubflowDef], registry: Registry | None = None) -> Expansion:
     """Replace every subflow instance by its inner nodes, recursively."""
     ex = _Expander(subflows, registry)
+    ex.top = {n.id: n for f in flows for n in f.nodes}
+    tabs = tab_vars(flows)
     for f in flows:
-        level = _Level(ex, f.nodes, prefix="", scope=f.id, tab=f.id, env={})
+        level = _Level(ex, f.nodes, prefix="", scope=f.id, tab=f.id, env=tabs[f.id])
         ex.out.tabs[f.id] = f.id
         ex.out.flows.append(FlowDef(id=f.id, label=f.label, nodes=list(level.concrete())))
     return ex.out
