@@ -29,7 +29,7 @@ else:
 
 # The whole standard library, not only what BlueNode imports: packs' nodes and their dependencies may use
 # any of it (`wave`, `email`, `xml`…), and nothing can install it afterwards.
-STDLIB_LEFT_OUT = {"tkinter", "turtle", "turtledemo", "idlelib", "test", "ensurepip", "lib2to3", "antigravity", "this"}
+STDLIB_LEFT_OUT = {"tkinter", "_tkinter", "turtle", "turtledemo", "idlelib", "test", "ensurepip", "lib2to3", "antigravity", "this"}
 for name in sorted(sys.stdlib_module_names - STDLIB_LEFT_OUT):
     if name.startswith("__") or importlib.util.find_spec(name) is None:  # another platform's module
         continue

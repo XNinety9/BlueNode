@@ -248,7 +248,7 @@ def _no_python_yet() -> bool:
     """Desktop app: no Python downloaded by its uv so far (the next install may download one)."""
     folder = uv_home() / "python"
     try:
-        return not any(folder.iterdir())
+        return not any(not entry.name.startswith(".") for entry in folder.iterdir())  # uv's .lock, .temp…
     except OSError:
         return True
 

@@ -247,3 +247,14 @@ def test_frozen_without_bundled_list_is_unavailable(frozen, content) -> None:
         f.write_text(content)
     with pytest.raises(deps.DepsUnavailable):
         deps.constraints([])
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="shell script as fake uv")
+async def test_failed_download_leftovers_keep_the_python_hint(tmp_path, frozen) -> None:
+    fail_like_uv(frozen / "uv" / "uv")
+    python = tmp_path / "data" / "uv" / "python"
+    for name in (".temp", ".lock", ".gitignore"):  # what uv leaves after a download that failed
+        (python / name).parent.mkdir(parents=True, exist_ok=True)
+        (python / name).mkdir() if name == ".temp" else (python / name).write_text("")
+    with pytest.raises(deps.DepsError, match="downloads Python"):
+        await deps.install(["demo-dep"], tmp_path / "t", [])
