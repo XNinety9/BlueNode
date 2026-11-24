@@ -101,7 +101,9 @@ export interface JsonSchemaProp {
   'x-regex'?: string;
   /** the author's `hint=`, or the shortcut phrases when there is none */
   'x-hint'?: string;
-  format?: 'code' | 'value' | 'template' | 'shell' | 'password' | 'textarea' | 'color' | 'dashboard-page' | 'flow-tab' | 'server-ref' | 'node-list' | 'link-channel';
+  format?: 'code' | 'value' | 'template' | 'shell' | 'password' | 'textarea' | 'color' | 'dashboard-page' | 'flow-tab' | 'server-ref' | 'node-list' | 'link-channel' | 'env-vars' | 'flow-tab-list';
+  /** labels shown for the `enum` options, same order */
+  enumLabels?: string[];
   /** Show the field only when other fields have these values (a list = any of them). */
   'x-show-if'?: Record<string, unknown>;
   items?: { type?: string };
