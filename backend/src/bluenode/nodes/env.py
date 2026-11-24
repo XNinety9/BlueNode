@@ -28,26 +28,26 @@ class EnvVar(BaseModel):
 class Env(Server):
     """Variables for other nodes: `${NAME}` in any setting, `env["NAME"]` in Function code.
 
-    ### Scope
-    - **Wired nodes** — the nodes this Env node is linked to. Drag a wire from its diamond: an **env**
-      diamond appears on every node while you drag; drop it on the nodes that need the variables.
-    - **Their flow** — every node connected by message wires to a node it is linked to (the group stops at
-      Link nodes).
-    - **This page** — every node of this editor tab (no wire). Inside a subflow: the subflow's nodes.
-    - **Pages** — every node of the chosen tabs, or of all tabs when none is chosen (no wire).
+    ### Configuration
+    - **Variables** — name, value, and **secret** (the value is kept out of the flow files, in the
+      project's `secrets.yaml`, not shared through git; `${VAR}` as a value reads it from the environment).
+    - **Scope** — which nodes see the variables:
+      - *Wired nodes* — the nodes this Env node is linked to. Drag a wire from its diamond: an **env**
+        diamond appears on every node while you drag; drop it on the nodes that need the variables.
+      - *Their flow* — every node connected by message wires to a node it is linked to (the group stops at
+        Link nodes).
+      - *This page* — every node of this editor tab (no wire). Inside a subflow: the subflow's nodes.
+      - *Pages* — every node of the chosen tabs (no wire).
+    - **Pages** — the tabs, for the *Pages* scope; none chosen means all tabs.
 
-    ### Which value wins
-    The narrowest scope: Wired nodes, then Their flow, then This page, then Pages (a list of tabs before
-    "all tabs"), then the BlueNode process environment. Inside a subflow, the instance's parameters win over
-    everything. Two Env nodes of the same scope giving one node the same variable is an error on that node.
-    A value may use `${OTHER}` from a wider scope.
+    ### Details
+    The narrowest scope wins: Wired nodes, then Their flow, then This page, then Pages (a list of tabs
+    before "all tabs"), then the BlueNode process environment. Inside a subflow, the instance's parameters
+    win over everything. Two Env nodes of the same scope giving one node the same variable is an error on
+    that node. A value may use `${OTHER}` from a wider scope.
 
     A server (an MQTT broker…) gets the variables of the Env nodes linked to it and of This page / Pages of
     its own tab. An Env node in a tab made by an AI client reaches only the AI's tabs.
-
-    ### Secret
-    A secret variable's value is kept out of the flow files, in the project's `secrets.yaml` (not shared
-    through git). Use `${VAR}` as its value to read it from the environment instead.
     """
 
     type = "env"
