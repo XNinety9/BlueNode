@@ -6,6 +6,8 @@
   import { live } from '../stores/live.svelte';
   import { links } from './linkstate.svelte';
   import { serviceIn, SERVICE_OUT, type BNNode } from '../types';
+  import { ENV_SLOT, dropEnvWiresOf, envHandleShown } from './connection';
+  import { envDrag } from './envdrag.svelte';
 
   let { id, data, selected }: NodeProps<BNNode> = $props();
 
@@ -60,6 +62,19 @@
   const wiredSlots = $derived(
     new Set(flows.allEdges.filter((e) => e.target === id && e.type === 'service').map((e) => e.targetHandle)),
   );
+  // Env nodes: the env diamond (while a wire is dragged from an Env node, or once linked); an Env node of
+  // scope page / pages has no wires, so no service port, and loses the wires it had
+  const envHandle = serviceIn(ENV_SLOT);
+  const isEnvLike = $derived(data.type === 'env' || data.type === 'server-ref');
+  const showEnv = $derived(!isEnvLike && envHandleShown(envDrag.active, wiredSlots.has(envHandle)));
+  const wireless = $derived(data.type === 'env' && ['page', 'pages'].includes(String(data.config.scope ?? 'page')));
+  $effect(() => {
+    if (wireless && flows.active.edges.some((e) => e.source === id && e.targetHandle === envHandle)) {
+      flows.active.edges = dropEnvWiresOf(flows.active.edges, id);
+      flows.markStructureChanged();
+    }
+  });
+
   function svcLeft(i: number, count: number) {
     return `${((i + 1) / (count + 1)) * 100}%`;
   }
@@ -151,7 +166,18 @@
         {slot}
       </span>
     {/each}
-    {#if t.provides}
+    {#if showEnv}
+      <Handle
+        type="target"
+        position={Position.Top}
+        id={envHandle}
+        class="svc env"
+        style="left: {svcLeft(slots.length, slots.length + 1)}"
+        title="env: link an Env node here"
+      />
+      <span class="svc-label" style="left: {svcLeft(slots.length, slots.length + 1)}">env</span>
+    {/if}
+    {#if t.provides && !wireless}
       <Handle
         type="source"
         position={Position.Bottom}
