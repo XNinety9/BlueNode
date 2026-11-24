@@ -165,3 +165,23 @@ async def test_other_websites_cannot_call_it(tmp_path: Path) -> None:
         evil = {**MCP_HEADERS, "Origin": "https://evil.example"}
         assert (await client.post("/mcp", json=INITIALIZE, headers=evil)).status_code == 403
         assert (await client.post("/mcp/", json=INITIALIZE, headers=evil)).status_code == 403
+
+
+async def test_get_flow_masks_the_users_secrets(tmp_path: Path) -> None:
+    tabs = [{
+        "id": "home", "label": "Living room", "edges": [],
+        "nodes": [
+            {"id": "vars", "type": "env", "config": {"vars": [
+                {"name": "KEY", "value": "sk-123", "secret": True}, {"name": "HOST", "value": "h"}]}},
+            {"id": "broker", "type": "mqtt-broker", "config": {"address": "x:1883", "password": "pw"}},
+        ],
+    }]
+    app = create_app(tmp_path, registry=REG)
+    async with app.router.lifespan_context(app):
+        async with http(app) as client:
+            assert (await client.put("/api/flows", json={"tabs": tabs})).status_code == 200
+        async with Client(app.state.mcp) as c:
+            nodes = {n["id"]: n for n in (await call(c, "get_flow", tab_id="home"))["nodes"]}
+    assert nodes["vars"]["config"]["vars"] == [
+        {"name": "KEY", "value": "", "secret": True}, {"name": "HOST", "value": "h"}]
+    assert nodes["broker"]["config"]["password"] == ""

@@ -28,8 +28,7 @@ class Vars:
 
     def over(self, values: dict[str, str]) -> Vars:
         """These values on top (subflow parameters): they win, and clear any conflict on their names."""
-        out = Vars({**self.values, **values}, {k: v for k, v in self.conflicts.items() if k not in values})
-        return out
+        return Vars({**self.values, **values}, {k: v for k, v in self.conflicts.items() if k not in values})
 
     def error(self) -> str | None:
         if not self.conflicts:
@@ -49,6 +48,12 @@ def variables(n: NodeDef) -> dict[str, str]:
         if isinstance(row, dict) and isinstance(row.get("name"), str) and row["name"]:
             out[row["name"]] = str(row.get("value", ""))
     return out
+
+
+def without_secrets(e: NodeDef) -> NodeDef:
+    """An Env node as an AI tab sees a user's one: its secret variables left out."""
+    rows = [r for r in e.config.get("vars") or [] if not (isinstance(r, dict) and r.get("secret"))]
+    return NodeDef(id=e.id, type=e.type, flow_id=e.flow_id, config={**e.config, "vars": rows})
 
 
 def layer(base: Vars, envs: Iterable[NodeDef], extra: dict[str, str] | None = None) -> Vars:
@@ -78,7 +83,11 @@ def tab_vars(flows: list[Any]) -> dict[str, Vars]:
     pages = [(f, n) for f in flows for n in f.nodes if n.type == ENV and scope_of(n) == "pages"]
     out: dict[str, Vars] = {}
     for f in flows:
-        reach = [n for src, n in pages if src.owner != "ai" or f.owner == "ai"]
+        reach = [
+            without_secrets(n) if f.owner == "ai" and src.owner != "ai" else n  # the user's secrets stay theirs
+            for src, n in pages
+            if src.owner != "ai" or f.owner == "ai"
+        ]
         everywhere = [n for n in reach if not n.config.get("pages")]
         listed = [n for n in reach if f.id in (n.config.get("pages") or [])]
         page = [n for n in f.nodes if n.type == ENV and scope_of(n) == "page"]
@@ -124,16 +133,24 @@ def groups(nodes: dict[str, NodeDef], registry: Registry | None) -> dict[str, fr
 
 
 def linked_envs(
-    ids: Iterable[str], scope: str, lookup: Callable[[str], NodeDef | None]
+    ids: Iterable[str],
+    scope: str,
+    local: Callable[[str], NodeDef | None],
+    top: Callable[[str], NodeDef | None],
+    allowed: Callable[[NodeDef], bool],
 ) -> list[NodeDef]:
-    """The Env nodes of `scope` among `ids` (env_from entries), following shortcuts."""
+    """The Env nodes of `scope` among `ids` (env_from entries).
+
+    An id names a node of the same graph (`local`); only a shortcut leads to another tab (`top`), and
+    `allowed` drops what the linking tab may not use (an AI tab's Env from a user tab).
+    """
     out = []
     for eid in ids:
-        d = lookup(eid)
+        d = local(eid)
         for _ in range(8):  # a chain of shortcuts, cut short if it loops
             if d is None or d.type != SERVER_REF:
                 break
-            d = lookup(str(d.config.get("server") or ""))
-        if d is not None and d.type == ENV and scope_of(d) == scope:
+            d = top(str(d.config.get("server") or ""))
+        if d is not None and d.type == ENV and scope_of(d) == scope and allowed(d):
             out.append(d)
     return out

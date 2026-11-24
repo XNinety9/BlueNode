@@ -13,7 +13,7 @@ from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 
 from ..fields import validate_config
-from .workspace import AiError, AiWorkspace, ChangeResult, from_api_tab
+from .workspace import AiError, AiWorkspace, ChangeResult, from_api_tab, mask_secrets
 
 if TYPE_CHECKING:
     from ..registry import Registry
@@ -116,7 +116,10 @@ def build_mcp(
         tab = next((t for t in current().tabs if t.id == tab_id), None)
         if tab is None:
             raise ToolError(f"no tab {tab_id!r}: see list_flows")
-        return {"id": tab.id, "label": tab.label, "owner": tab.owner, "nodes": from_api_tab(tab)}
+        nodes = from_api_tab(tab)
+        if tab.owner != "ai":  # the user's secrets stay with the user
+            nodes = mask_secrets(nodes, registry)
+        return {"id": tab.id, "label": tab.label, "owner": tab.owner, "nodes": nodes}
 
     @mcp.tool()
     async def validate_node(type: str, config: dict[str, Any]) -> dict[str, Any]:

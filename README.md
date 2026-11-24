@@ -176,7 +176,8 @@ use `${OTHER}` from a wider scope; changing a value restarts only the nodes that
   environment instead).
 - A **server** (MQTT broker…) gets the variables of the Env nodes linked to it and of This page / Pages of
   its own tab, not those of a flow's group. An Env node of another tab is used through its **shortcut**.
-- An Env node in a tab made by an **AI client** reaches only the AI's tabs.
+- An Env node in a tab made by an **AI client** reaches only the AI's tabs. Your secret variables never reach
+  the AI's tabs, and an AI client reading your tabs (MCP `get_flow`) sees secrets and passwords empty.
 
 ## Dashboard
 

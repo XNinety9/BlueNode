@@ -30,7 +30,7 @@ from pydantic import Field, create_model
 
 from .node import Msg, Node, SendFn
 from .registry import Registry
-from .envlayers import ENV, Vars, groups, is_server, layer, linked_envs, scope_of, tab_vars
+from .envlayers import ENV, Vars, groups, is_server, layer, linked_envs, scope_of, tab_vars, without_secrets
 from .runtime import FlowDef, NodeDef, expand_env
 
 log = logging.getLogger("bluenode.subflows")
@@ -227,9 +227,22 @@ class _Level:
     def cid(self, local: str) -> str:
         return self.prefix + local
 
-    def lookup(self, node_id: str) -> NodeDef | None:
-        """A node of this level, or (a shortcut's target) of a top-level tab."""
-        return self.nodes.get(node_id) or self.ex.top.get(node_id)
+    def linked(self, ids: list[str], scope: str) -> list[NodeDef]:
+        """The Env nodes of `scope` linked through `ids`: of this graph, or of another tab via a shortcut.
+
+        A user tab never takes an AI tab's Env node (the AI may not set variables in the user's tabs).
+        """
+        user_tab = self.ex.owners.get(self.tab) != "ai"
+
+        def from_ai(e: NodeDef) -> bool:
+            return self.ex.owners.get(self.ex.env_tab.get(e.id, "")) == "ai"
+
+        def allowed(e: NodeDef) -> bool:
+            return not (user_tab and from_ai(e))
+
+        found = linked_envs(ids, scope, self.nodes.get, self.ex.top.get, allowed)
+        # an AI tab using a user's Env node (through a shortcut) does not get its secret variables
+        return found if user_tab else [e if from_ai(e) or e.id in self.nodes else without_secrets(e) for e in found]
 
     def node_vars(self, local: str) -> Vars:
         """The variables `local` sees: this level's < Their flow < Wired nodes < the instance's parameters."""
@@ -239,9 +252,9 @@ class _Level:
             if self._groups is None:
                 self._groups = groups(self.nodes, self.ex.registry)
             members = self._groups.get(local, frozenset())
-            flow_envs = [e for m in sorted(members) for e in linked_envs(self.nodes[m].env_from, "flow", self.lookup)]
+            flow_envs = [e for m in sorted(members) for e in self.linked(self.nodes[m].env_from, "flow")]
             v = layer(v, flow_envs, self.params)
-        v = layer(v, linked_envs(n.env_from, "wired", self.lookup), self.params)
+        v = layer(v, self.linked(n.env_from, "wired"), self.params)
         return v.over(self.params)
 
     def child(self, local: str) -> _Level | None:
@@ -374,6 +387,8 @@ class _Expander:
         self.registry = registry
         self.out = Expansion(flows=[])
         self.top: dict[str, NodeDef] = {}  # top-level nodes by id: shortcuts' targets
+        self.env_tab: dict[str, str] = {}  # top-level node id -> its tab
+        self.owners: dict[str, str] = {}  # tab id -> owner ("ai" or "")
         self._lists: dict[str, list[str]] = {}
 
     def node_list_fields(self, type_: str) -> list[str]:
@@ -413,6 +428,8 @@ def expand(flows: list[FlowDef], subflows: list[SubflowDef], registry: Registry 
     """Replace every subflow instance by its inner nodes, recursively."""
     ex = _Expander(subflows, registry)
     ex.top = {n.id: n for f in flows for n in f.nodes}
+    ex.env_tab = {n.id: f.id for f in flows for n in f.nodes}
+    ex.owners = {f.id: f.owner for f in flows}
     tabs = tab_vars(flows)
     for f in flows:
         level = _Level(ex, f.nodes, prefix="", scope=f.id, tab=f.id, env=tabs[f.id])

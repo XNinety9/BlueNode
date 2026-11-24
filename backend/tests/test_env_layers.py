@@ -233,3 +233,43 @@ def test_pages_inside_subflow_is_an_error_on_the_env_node() -> None:
     sf = double(inner=[env("ie", scope="pages", graph="sf", I="1")])
     _, errors = expanded([flow("f1", nd("inst", "subflow:sf"))], [sf])
     assert errors["inst~ie"] == '"Pages" cannot be used inside a subflow: use "This page"'
+
+
+def test_shortcut_to_an_ai_env_does_not_reach_a_user_tab() -> None:
+    flows = [
+        flow("ai1", env("aenv", "wired", "ai1", X="from-ai"), owner="ai"),
+        flow("f1", nd("ref", "server-ref", server="aenv"), nd("fn", env_from=["ref"])),
+    ]
+    assert env_of(flows, "fn") == {}
+
+
+def test_env_from_naming_a_node_of_another_tab_is_ignored() -> None:
+    flows = [
+        flow("ai1", env("vars", "wired", "ai1", X="from-ai"), owner="ai"),
+        flow("f1", nd("fn", env_from=["vars"])),
+        flow("f2", env("other", "wired", "f2", Y="1")),
+        flow("f3", nd("g", graph="f3", env_from=["other"])),
+    ]
+    assert env_of(flows, "fn") == {}
+    assert env_of(flows, "g") == {}  # another tab's Env is reached through a shortcut only
+
+
+def test_users_secret_variables_do_not_reach_ai_tabs() -> None:
+    user_env = nd("e", "env", vars=[{"name": "KEY", "value": "sk", "secret": True}, {"name": "HOST", "value": "h"}],
+                  scope="pages", pages=[])
+    flows = [
+        flow("f1", user_env, nd("u")),
+        flow("ai1", nd("c", graph="ai1"), nd("ref", "server-ref", "ai1", server="w"), owner="ai"),
+    ]
+    assert env_of(flows, "u") == {"KEY": "sk", "HOST": "h"}
+    assert env_of(flows, "c") == {"HOST": "h"}
+
+
+def test_users_secret_variables_do_not_reach_ai_tabs_through_a_shortcut() -> None:
+    w = nd("w", "env", vars=[{"name": "KEY", "value": "sk", "secret": True}, {"name": "HOST", "value": "h"}],
+           scope="wired")
+    flows = [
+        flow("f1", w),
+        flow("ai1", nd("ref", "server-ref", "ai1", server="w"), nd("c", graph="ai1", env_from=["ref"]), owner="ai"),
+    ]
+    assert env_of(flows, "c") == {"HOST": "h"}

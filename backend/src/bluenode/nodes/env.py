@@ -47,7 +47,8 @@ class Env(Server):
     that node. A value may use `${OTHER}` from a wider scope.
 
     A server (an MQTT broker…) gets the variables of the Env nodes linked to it and of This page / Pages of
-    its own tab. An Env node in a tab made by an AI client reaches only the AI's tabs.
+    its own tab. An Env node in a tab made by an AI client reaches only the AI's tabs, and the AI's tabs never
+    get your secret variables (an AI client reading your tabs sees them empty).
     """
 
     type = "env"

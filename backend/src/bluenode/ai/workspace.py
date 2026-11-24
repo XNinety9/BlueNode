@@ -407,3 +407,24 @@ def _explain(exc: ValidationError) -> str:
         msg = str(err["msg"]).removeprefix("Value error, ")
         parts.append(f"{where}: {msg}" if where else msg)
     return "; ".join(parts)
+
+
+def mask_secrets(nodes: list[dict[str, Any]], registry: Any) -> list[dict[str, Any]]:
+    """The user's nodes without their secrets: passwords and secret Env variables read as "".
+
+    The AI reads the user's tabs but never writes them, so nothing masked here is ever saved back.
+    """
+    out = []
+    for n in nodes:
+        config = dict(n.get("config") or {})
+        cls = registry.get(n.get("type")) if registry else None
+        props = cls.Config.model_json_schema().get("properties", {}) if cls else {}
+        for key, prop in props.items():
+            if prop.get("format") == "password" and config.get(key):
+                config[key] = ""
+        if n.get("type") == "env" and isinstance(config.get("vars"), list):
+            config["vars"] = [
+                {**r, "value": ""} if isinstance(r, dict) and r.get("secret") else r for r in config["vars"]
+            ]
+        out.append({**n, "config": config})
+    return out
