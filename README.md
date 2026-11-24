@@ -224,8 +224,8 @@ Installed nodes live in the project: copy the project and they follow. Before an
 see the code and the nodes it holds: **that code runs on the BlueNode server with the server's rights**,
 so install only what you trust.
 
-Packs to try: [Apple Home](https://github.com/XNinety9/bluenode-apple-home) (HomeKit); **Voice**, `bluenode-voice`
-(microphone, speech to text, text to speech, voice activity; its address comes once it is published).
+Packs to try: [Apple Home](https://github.com/XNinety9/bluenode-apple-home) (HomeKit); [Voice](https://github.com/XNinety9/bluenode-voice)
+(microphone, speech to text, text to speech, voice activity).
 
 ## Ask an AI to build flows (MCP)
 
