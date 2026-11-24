@@ -73,6 +73,7 @@ export type Category =
   | 'dashboard'
   | 'storage'
   | 'desktop'
+  | 'voice'
   | 'servers'
   | 'subflows';
 
@@ -216,6 +217,7 @@ export const categories: { id: Category; label: string }[] = [
   { id: 'dashboard', label: 'Dashboard' },
   { id: 'storage', label: 'Storage' },
   { id: 'desktop', label: 'Desktop' },
+  { id: 'voice', label: 'Voice' },
   { id: 'servers', label: 'Servers' },
   { id: 'subflows', label: 'Subflows' },
 ];

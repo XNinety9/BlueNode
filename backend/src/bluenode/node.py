@@ -40,7 +40,7 @@ if TYPE_CHECKING:
 Msg = dict[str, Any]
 SendFn = Callable[..., Awaitable[None]]
 StatusColor = Literal["green", "blue", "yellow", "red", "grey"]
-Category = Literal["common", "function", "logic", "network", "home", "parser", "sequence", "dashboard", "storage", "desktop", "servers"]
+Category = Literal["common", "function", "logic", "network", "home", "parser", "sequence", "dashboard", "storage", "desktop", "voice", "servers"]
 
 log = logging.getLogger("bluenode.node")
 

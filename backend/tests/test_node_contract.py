@@ -34,3 +34,12 @@ def test_home_category_exists() -> None:
     from bluenode.node import Category
 
     assert "home" in typing.get_args(Category)
+
+
+def test_voice_category_exists() -> None:
+    """The voice pack (microphone, speech to text, text to speech) has its own palette category."""
+    import typing
+
+    from bluenode.node import Category
+
+    assert "voice" in typing.get_args(Category)
