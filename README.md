@@ -134,7 +134,7 @@ code on three outputs; the payload is passed as one argument, never as shell cod
 Standalone build (one folder, no Python needed on the target):
 
 ```bash
-uv run --project backend --extra desktop --with pyinstaller pyinstaller desktop/bluenode.spec
+uv run --project backend --extra desktop --with pyinstaller --with uv pyinstaller desktop/bluenode.spec
 dist/BlueNode/BlueNode
 ```
 
@@ -233,7 +233,15 @@ paths), installed as ready-made binaries only (nothing of a package runs while i
 in the preview and installed into the project, in `nodes/packs/.deps/<pack>/<machine>/` (left out of git), never
 into BlueNode's own environment, whose packages always win. A package that would clash with the version
 BlueNode or another pack uses is refused in the preview. The server needs `uv` or `pip` (the Docker image has
-`uv`; the standalone desktop build cannot install them).
+`uv`).
+
+- **In the standalone desktop app**, BlueNode uses the `uv` it ships. The first time a pack needs dependencies,
+  uv downloads a Python 3.13 into the app's data folder (about 30 MB, 105 MB on disk; the network is needed
+  once), unless the machine already has a Python 3.13 for the same architecture, which is used as is. Nothing
+  is downloaded at start-up, nor for a pack without dependencies. Not on musl Linux (Alpine): run BlueNode with
+  Python or Docker there. A known limit: the app holds only the parts of its own packages it uses itself; a
+  pack's dependency that needs one of those packages gets the app's copy, and fails with an `ImportError` if it
+  uses a part the app left out — such a pack needs BlueNode run with Python or Docker.
 
 - **Another machine** (a project copied to a Raspberry Pi, a new Python): BlueNode installs the dependencies for
   it in the background at start-up, then starts the nodes waiting for them. Without network, the Packs tab says

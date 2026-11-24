@@ -5,6 +5,7 @@
 #   (macOS: add `--with pillow` so the PNG icon can be converted)
 # Output: dist/BlueNode/ (one folder; start dist/BlueNode/BlueNode), plus dist/BlueNode.app on macOS
 
+import importlib.util
 import sys
 from pathlib import Path
 
@@ -25,6 +26,14 @@ elif sys.platform == "win32":
     hidden += ["webview.platforms.edgechromium", "webview.platforms.winforms", *collect_submodules("pynput")]
 else:
     hidden += ["webview.platforms.qt", *collect_submodules("dbus_fast")]
+
+# The whole standard library, not only what BlueNode imports: packs' nodes and their dependencies may use
+# any of it (`wave`, `email`, `xml`…), and nothing can install it afterwards.
+STDLIB_LEFT_OUT = {"tkinter", "turtle", "turtledemo", "idlelib", "test", "ensurepip", "lib2to3", "antigravity", "this"}
+for name in sorted(sys.stdlib_module_names - STDLIB_LEFT_OUT):
+    if name.startswith("__") or importlib.util.find_spec(name) is None:  # another platform's module
+        continue
+    hidden += collect_submodules(name, filter=lambda m: ".test" not in m) if importlib.util.find_spec(name).submodule_search_locations else [name]
 
 
 a = Analysis(
