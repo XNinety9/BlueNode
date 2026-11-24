@@ -106,10 +106,110 @@ def test_no_installer_is_unavailable(tmp_path, monkeypatch) -> None:
         deps.installer_command(tmp_path, tmp_path / "r", tmp_path / "c")
 
 
-def test_frozen_is_unavailable(tmp_path, monkeypatch) -> None:
+UV_NAME = "uv.exe" if sys.platform == "win32" else "uv"
+
+
+@pytest.fixture
+def frozen(tmp_path, monkeypatch):
+    """A desktop (PyInstaller) app: its bundle folder holds uv and the list of the packages it bundles."""
+    meipass = tmp_path / "meipass"
+    (meipass / "uv").mkdir(parents=True)
+    uv = meipass / "uv" / UV_NAME
+    uv.write_text("")
+    uv.chmod(0o755)
+    (meipass / "bundled-packages.txt").write_text("pydantic==2.9.0\n")
     monkeypatch.setattr(sys, "frozen", True, raising=False)
-    with pytest.raises(deps.DepsUnavailable, match="standalone"):
+    monkeypatch.setattr(sys, "_MEIPASS", str(meipass), raising=False)
+    monkeypatch.setattr("bluenode.desktop.data_dir", lambda: tmp_path / "data")
+    return meipass
+
+
+def fail_like_uv(path) -> None:
+    path.write_text("#!/bin/sh\necho 'error: No interpreter found for Python 3.13' >&2\nexit 2\n")
+    path.chmod(0o755)
+
+
+@pytest.mark.parametrize(
+    ("system", "machine", "libc", "want"),
+    [
+        ("darwin", "x86_64", "", "cpython-3.13-macos-x86_64-none"),
+        ("darwin", "arm64", "", "cpython-3.13-macos-aarch64-none"),
+        ("linux", "x86_64", "glibc", "cpython-3.13-linux-x86_64-gnu"),
+        ("linux", "aarch64", "glibc", "cpython-3.13-linux-aarch64-gnu"),
+        ("win32", "AMD64", "", "cpython-3.13-windows-x86_64-none"),
+        ("win32", "ARM64", "", "cpython-3.13-windows-aarch64-none"),
+    ],
+)
+def test_python_request(system, machine, libc, want) -> None:
+    assert deps.python_request(system, machine, libc, (3, 13)) == want
+
+
+@pytest.mark.parametrize(
+    ("system", "machine", "libc"),
+    [("linux", "x86_64", ""), ("linux", "riscv64", "glibc"), ("freebsd14", "amd64", "")],  # musl, arch, OS
+)
+def test_python_request_refused(system, machine, libc) -> None:
+    with pytest.raises(deps.DepsUnavailable):
+        deps.python_request(system, machine, libc, (3, 13))
+
+
+def test_frozen_command_uses_bundled_uv(tmp_path, frozen) -> None:
+    cmd = deps.installer_command(tmp_path / "t", tmp_path / "r", tmp_path / "c")
+    assert cmd[0] == str(frozen / "uv" / UV_NAME)
+    assert cmd[1:5] == ["pip", "install", "--target", str(tmp_path / "t")]
+    assert cmd[cmd.index("--python") + 1] == deps.python_request()
+    assert cmd[-4:] == ["-c", str(tmp_path / "c"), "-r", str(tmp_path / "r")]
+    assert "--only-binary" in cmd and sys.executable not in cmd
+
+
+def test_frozen_without_uv_is_unavailable(tmp_path, frozen) -> None:
+    (frozen / "uv").rename(frozen / "gone")
+    with pytest.raises(deps.DepsUnavailable):
         deps.installer_command(tmp_path, tmp_path / "r", tmp_path / "c")
+
+
+def test_frozen_env(tmp_path, frozen, monkeypatch) -> None:
+    home = tmp_path / "Application Support" / "BlueNode"
+    monkeypatch.setattr("bluenode.desktop.data_dir", lambda: home)
+    env = deps.installer_env({"PATH": "/x", "LD_LIBRARY_PATH": "/app/_internal", "LD_LIBRARY_PATH_ORIG": "/mine"})
+    assert env["UV_PYTHON_INSTALL_DIR"] == str(home / "uv" / "python")
+    assert env["UV_CACHE_DIR"] == str(home / "uv" / "cache")
+    assert (env["UV_PYTHON_DOWNLOADS"], env["UV_NO_CONFIG"], env["UV_PYTHON_PREFERENCE"]) == ("automatic", "1", "system")
+    assert env["LD_LIBRARY_PATH"] == "/mine" and env["PATH"] == "/x"
+    assert "LD_LIBRARY_PATH" not in deps.installer_env({"LD_LIBRARY_PATH": "/app/_internal"})
+
+
+def test_env_not_frozen_has_no_uv_settings() -> None:
+    env = deps.installer_env({"PATH": "/x", "LD_LIBRARY_PATH": "/keep"})
+    assert not any(k.startswith("UV_PYTHON") for k in env) and env["LD_LIBRARY_PATH"] == "/keep"
+    assert env["UV_NO_PROGRESS"] == "1"
+
+
+def test_find_links_hook(tmp_path, monkeypatch) -> None:
+    monkeypatch.setattr(deps.shutil, "which", lambda _name: "/usr/bin/uv")
+    monkeypatch.setenv(deps.FIND_LINKS_ENV, str(tmp_path / "wheels"))
+    cmd = deps.installer_command(tmp_path / "t", tmp_path / "r", tmp_path / "c")
+    assert cmd[cmd.index("--find-links") + 1] == str(tmp_path / "wheels") and "--no-index" in cmd
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="shell script as fake uv")
+async def test_first_install_failure_mentions_python_download(tmp_path, frozen) -> None:
+    fail_like_uv(frozen / "uv" / "uv")  # no Python installed yet under the data folder
+    with pytest.raises(deps.DepsError, match="downloads Python"):
+        await deps.install(["demo-dep"], tmp_path / "t", [])
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="shell script as fake uv")
+async def test_later_failure_does_not_mention_python(tmp_path, frozen) -> None:
+    fail_like_uv(frozen / "uv" / "uv")
+    (tmp_path / "data" / "uv" / "python" / "cpython-3.13").mkdir(parents=True)  # downloaded once already
+    with pytest.raises(deps.DepsError) as err:
+        await deps.install(["demo-dep"], tmp_path / "t", [])
+    assert "downloads Python" not in str(err.value)
+
+
+def test_timeout_is_900() -> None:
+    assert deps.INSTALL_TIMEOUT == 900.0
 
 
 def test_constraints_ignore_packs_deps_on_sys_path(tmp_path, monkeypatch) -> None:
