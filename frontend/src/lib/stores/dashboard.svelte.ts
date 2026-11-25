@@ -24,6 +24,7 @@ const DEFAULT_SIZE: Record<string, { w: number; h: number }> = {
   chart: { w: 6, h: 3 },
   flow: { w: 6, h: 3 },
   light: { w: 3, h: 2 },
+  html: { w: 4, h: 3 },
 };
 
 let saveTimer: ReturnType<typeof setTimeout> | undefined;
@@ -76,6 +77,7 @@ class DashboardStore {
   /** Widget kind rendered for a node, if it has one that lives on a grid. */
   widgetOf(type: string): string | null {
     const w = findType(type)?.widget;
+    if (w && (w === 'html' || w.startsWith('html:'))) return w;
     return w && w in DEFAULT_SIZE ? w : null;
   }
 
@@ -102,7 +104,8 @@ class DashboardStore {
   }
 
   place(id: string, type: string) {
-    const size = DEFAULT_SIZE[this.widgetOf(type) ?? ''] ?? { w: 3, h: 2 };
+    const kind = this.widgetOf(type) ?? '';
+    const size = DEFAULT_SIZE[kind.startsWith('html') ? 'html' : kind] ?? { w: 3, h: 2 };
     for (let y = 0; y < 100; y++) {
       for (let x = 0; x <= COLS - size.w; x++) {
         const p = { id, x, y, ...size };

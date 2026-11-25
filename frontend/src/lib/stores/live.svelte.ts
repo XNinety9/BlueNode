@@ -1,5 +1,6 @@
 // Live state of the runtime, streamed over the WebSocket (/api/ws):
 // messages travelling on wires, node statuses, console entries, widget values.
+import { htmlWidgets } from './htmlwidgets.svelte';
 import { SvelteMap } from 'svelte/reactivity';
 import { api, ApiError } from '../api';
 import { flows } from './flows.svelte';
@@ -50,7 +51,8 @@ type Event =
   | { t: 'deployed'; rev: number }
   | { t: 'ai-change'; id: string; tab: string; label: string; action: 'created' | 'updated' | 'deleted'; undo?: boolean }
   | { t: 'dashboard'; data: unknown }
-  | { t: 'catalog' };
+  | { t: 'catalog' }
+  | { t: 'widget-file'; name: string };
 
 const MAX_ENTRIES = 500;
 let toastSeq = 0;
@@ -138,6 +140,9 @@ class Live {
       case 'toast':
         this.toast(ev.text, ev.level, ev.duration);
         break;
+      case 'widget-file':
+        htmlWidgets.changed(ev.name);
+        break;
       case 'ai-change': {
         if (ev.undo) break; // an undo: the window that asked says "Undone", and nothing more is undoable
         const changeId = ev.id;
@@ -170,6 +175,11 @@ class Live {
   widgetInput(nodeId: string, value: unknown) {
     // optimistic update so the widget feels instant
     if (typeof value !== 'boolean' || this.values.has(nodeId)) this.values.set(nodeId, value);
+    api.post(`/api/widgets/${nodeId}`, { value }).catch((e) => this.toast(`Widget: ${e.message}`, 'error'));
+  }
+
+  /** An HTML widget sent an interaction: no optimistic update (what it sends is not its value). */
+  widgetSend(nodeId: string, value: unknown) {
     api.post(`/api/widgets/${nodeId}`, { value }).catch((e) => this.toast(`Widget: ${e.message}`, 'error'));
   }
 

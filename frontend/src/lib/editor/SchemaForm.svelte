@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { htmlWidgets } from '../stores/htmlwidgets.svelte';
   // Generic form generated from a JSON Schema — the real product feeds it the
   // schema of each node's Pydantic Config model. No per-node UI code needed.
   import type { FieldError, JsonSchema } from '../catalog.svelte';
@@ -40,6 +41,9 @@
   }
 
   const fields = $derived(Object.entries(schema.properties).filter(([, p]) => visible(p)));
+  $effect(() => {
+    if (Object.values(schema.properties).some((p) => p.format === 'html-widget')) htmlWidgets.refreshList();
+  });
   const visibleKeys = $derived(new Set(fields.map(([key]) => key)));
   const titleOf = (key: string) => schema.properties[key]?.title ?? key;
 
@@ -226,6 +230,14 @@
           <datalist id="ch-{key}">
             {#each links.channels as ch (ch)}<option value={ch}></option>{/each}
           </datalist>
+        {:else if p.format === 'html-widget'}
+          {@const names = htmlWidgets.list.map((w) => w.name)}
+          <select id="f-{key}" class="input" value={v ?? ''} onchange={(e) => onchange(key, e.currentTarget.value)}>
+            <option value="">— choose a widget —</option>
+            {#each v && !names.includes(String(v)) ? [...names, String(v)] : names as name (name)}
+              <option value={name}>{name}{names.includes(name) ? '' : ' (not found)'}</option>
+            {/each}
+          </select>
         {:else if p.format === 'dashboard-page'}
           <select id="f-{key}" class="input" value={v} onchange={(e) => onchange(key, e.currentTarget.value)}>
             {#each dashboard.knownPages.includes(String(v)) ? dashboard.knownPages : [...dashboard.knownPages, String(v)] as page}
