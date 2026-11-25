@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import fnmatch
 import os
+import time
 from pathlib import Path
 from typing import Literal
 
@@ -14,6 +15,7 @@ from ..node import Node
 
 EVENT_NAMES = {1: "created", 2: "modified", 3: "deleted"}  # watchfiles.Change values
 WAIT_FOR_PATH = 2.0  # seconds between checks while the watched path does not exist
+GROUP_SECONDS = 0.3  # the same event on the same file within this time of the last message is one change
 
 
 def patterns(text: str) -> list[str]:
@@ -94,10 +96,15 @@ class Watch(Node):
         root_is_file = not root.is_dir()
         base = root.parent if root_is_file else root
         try:
+            sent: dict[tuple[Path, str], float] = {}  # (path, event) -> when it was last sent
             async for changes in awatch(root, recursive=self.config.recursive, stop_event=stop, debounce=300, step=50):
+                now = time.monotonic()
+                sent = {k: t for k, t in sent.items() if now - t < GROUP_SECONDS}
                 for change, raw in sorted(changes, key=lambda c: (c[1], c[0])):
                     path = Path(raw)
                     event = EVENT_NAMES.get(int(change), "modified")
+                    if (path, event) in sent:
+                        continue  # one save split over several batches (a slow machine): already sent
                     if root_is_file and path != root:
                         continue  # watching one file: some systems also report its neighbours
                     if not self.config.recursive and not root_is_file and path.parent != root and path != root:
@@ -106,6 +113,7 @@ class Watch(Node):
                         continue
                     topic = str(path.relative_to(base)) if path.is_relative_to(base) else path.name
                     await self.send(self.new_message(str(path), topic, event=event, filename=str(path), file=path.name))
+                    sent[(path, event)] = now
         except (OSError, RuntimeError) as e:
             self.status("red", str(e)[:80])
             raise

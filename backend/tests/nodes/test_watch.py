@@ -337,6 +337,37 @@ async def test_burst_of_writes_is_grouped_into_one_modified_event(harness, tmp_p
     await h.stop()
 
 
+async def test_writes_spread_over_the_debounce_are_one_modified_event(harness, tmp_path):
+    """A slow machine splits one save into several watcher batches: still one message."""
+    f = tmp_path / "doc.txt"
+    f.write_text("0", encoding="utf-8")
+    h = harness({"path": str(tmp_path), "events": "modified"})
+    await h.start()
+    await watching(h)
+    for i in range(4):  # 80 ms apart: more than the watcher's 50 ms step, within the 300 ms debounce
+        f.write_text(str(i), encoding="utf-8")
+        await asyncio.sleep(0.08)
+    await until(lambda: len(h.sent) >= 1)
+    await settle()
+    assert events(h) == [("modified", "doc.txt")]
+    await h.stop()
+
+
+async def test_a_file_changing_steadily_keeps_reporting(harness, tmp_path):
+    """Grouping is per debounce window, not forever: a log written all the time still reports."""
+    f = tmp_path / "log.txt"
+    f.write_text("", encoding="utf-8")
+    h = harness({"path": str(tmp_path), "events": "modified"})
+    await h.start()
+    await watching(h)
+    for i in range(12):  # 1.2 s of writes every 100 ms
+        f.write_text(str(i), encoding="utf-8")
+        await asyncio.sleep(0.1)
+    await settle()
+    assert 2 <= len(events(h)) <= 6
+    await h.stop()
+
+
 async def test_missing_path_shows_waiting_and_watches_once_it_exists(harness, tmp_path, monkeypatch):
     monkeypatch.setattr(watch_mod, "WAIT_FOR_PATH", 0.05)
     target = tmp_path / "later"
