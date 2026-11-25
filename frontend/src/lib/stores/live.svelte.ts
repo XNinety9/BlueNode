@@ -183,6 +183,11 @@ class Live {
     api.post(`/api/widgets/${nodeId}`, { value }).catch((e) => this.toast(`Widget: ${e.message}`, 'error'));
   }
 
+  /** An HTML widget changed the value it shows (bluenode.set): the node keeps it, every screen gets it back. */
+  widgetSet(nodeId: string, topic: string | null, value: unknown) {
+    api.post(`/api/widgets/${nodeId}/state`, { topic, value }).catch((e) => this.toast(`Widget: ${e.message}`, 'error'));
+  }
+
   /** Inject button on the node itself. */
   inject(nodeId: string) {
     api.post(`/api/nodes/${nodeId}/inject`).catch(() => this.toast('Deploy the flow first to inject', 'warning'));

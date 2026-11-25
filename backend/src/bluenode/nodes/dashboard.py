@@ -578,6 +578,7 @@ class UiHtml(Node):
     - Received messages are not passed on. The values are kept in memory and are lost when the runtime restarts.
     - The status shows how many topics are held, or that the widget file does not exist.
     - In the widget, `bluenode.onValue(fn)` receives the value, `bluenode.send(value)` sends an interaction,
+      `bluenode.set(topic, value)` changes the value it shows (kept by the node, on every screen, no message),
       `bluenode.config` holds these settings, and the CSS variables `--bn-bg`, `--bn-text`, `--bn-accent`…
       follow the light or dark theme. The widget runs in an isolated frame, with no network.
     """
@@ -606,12 +607,23 @@ class UiHtml(Node):
         topic = msg.get("topic")
         if msg.get("reset") is True:
             self._state = {}
-        elif isinstance(topic, str) and topic:
+            self._show()
+        else:
+            self._put(topic if isinstance(topic, str) and topic else None, msg.get("payload"))
+
+    async def on_widget_set(self, topic: str | None, value: Any) -> None:
+        self._put(topic or None, value)  # the widget's own state: kept like a message's, nothing goes out
+
+    def _put(self, topic: str | None, value: Any) -> None:
+        if topic is None:
+            self._state = value
+        else:
             if not isinstance(self._state, dict):
                 self._state = {}
-            self._state[topic] = msg.get("payload")
-        else:
-            self._state = msg.get("payload")
+            self._state[topic] = value
+        self._show()
+
+    def _show(self) -> None:
         self.ui.set(self._state)
         if isinstance(self._state, dict):
             n = len(self._state)

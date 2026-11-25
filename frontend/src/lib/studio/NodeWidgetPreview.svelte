@@ -3,18 +3,23 @@
   import { studio } from '../stores/studio.svelte';
   import { htmlWidgets } from '../stores/htmlwidgets.svelte';
   import HtmlFrame from '../dashboard/widgets/HtmlFrame.svelte';
-  import { publicConfig } from '../dashboard/htmlwidget';
+  import { publicConfig, withSet } from '../dashboard/htmlwidget';
 
   let { name }: { name: string } = $props();
 
   const html = $derived(htmlWidgets.get(name));
-  const value = $derived.by(() => {
+  const ran = $derived.by(() => {
     const events = studio.result?.events ?? [];
     for (let i = events.length - 1; i >= 0; i--) {
       const e = events[i];
       if (e.kind === 'widget') return e.value;
     }
     return undefined;
+  });
+  // what the widget set on itself (bluenode.set), on top of the last run's value until the next run
+  let value = $state<unknown>(undefined);
+  $effect(() => {
+    value = ran;
   });
   let added = $state(0);
 </script>
@@ -33,6 +38,7 @@
           studio.addWidgetStep(v);
           added += 1;
         }}
+        onset={(topic, v) => (value = withSet(value, topic, v))}
       />
     </div>
     {#if added}<p class="desc">{added} “Widget value” step{added > 1 ? 's' : ''} added to the test bench.</p>{/if}

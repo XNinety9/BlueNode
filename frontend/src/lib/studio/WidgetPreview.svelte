@@ -4,6 +4,7 @@
   import { studio } from '../stores/studio.svelte';
   import HtmlFrame from '../dashboard/widgets/HtmlFrame.svelte';
   import CodeEditor from '../editor/CodeEditor.svelte';
+  import { withSet } from '../dashboard/htmlwidget';
 
   // the frame is rebuilt from the text a moment after typing stops, not at every key
   let shown = $state(untrack(() => studio.html));
@@ -27,7 +28,13 @@
 </script>
 
 <div class="frame">
-  <HtmlFrame html={shown} {value} config={{}} onsend={(v) => (studio.sends = [...studio.sends, v].slice(-20))} />
+  <HtmlFrame
+    html={shown}
+    {value}
+    config={{}}
+    onsend={(v) => (studio.sends = [...studio.sends, v].slice(-20))}
+    onset={(topic, v) => (value = withSet(value, topic, v))}
+  />
 </div>
 
 <section>

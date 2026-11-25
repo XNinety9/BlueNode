@@ -287,7 +287,8 @@ _PLAN = """<!-- A house plan: each room lights up when its topic says {"on": tru
 """
 
 _BLANK = """<!-- A dashboard widget. bluenode.onValue(fn) receives what the node sends, bluenode.send(value) sends an
-     interaction back, bluenode.config holds the node's settings. The colours follow the theme:
+     event out of the node (to the flow), bluenode.set(topic, value) changes the value the widget shows on every
+     screen (its own state: a mode, a choice…), bluenode.config holds the node's settings. The colours follow the theme:
      --bn-bg, --bn-surface, --bn-text, --bn-muted, --bn-border, --bn-accent, --bn-ok, --bn-warn, --bn-danger, --bn-font.
      No network: put images inline (drop one on the editor). -->
 <style>

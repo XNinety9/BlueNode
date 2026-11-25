@@ -409,6 +409,17 @@ class Runtime:
             node._deliver(msg)
         return True
 
+    async def widget_set(self, node_id: str, topic: str | None, value: Any) -> bool:
+        """An HTML widget changed the value it shows (bluenode.set)."""
+        node = self.nodes.get(node_id)
+        if node is None:
+            return False
+        try:
+            await node.on_widget_set(topic, value)
+        except NODE_FAILURES as exc:
+            self.report_error(node, exc, None)
+        return True
+
     async def widget_input(self, node_id: str, value: Any) -> bool:
         node = self.nodes.get(node_id)
         if node is None:

@@ -197,7 +197,9 @@ AI. Show it with a **Custom widget** node: it keeps one value per message topic 
 it all, `msg.reset` clears it. What the user does on the widget comes out of the node. A node of yours can
 have its own widget too: `widget = "html:<name>"` in its class, then `self.ui.set(…)` and `on_widget`.
 
-In the widget, `bluenode.onValue(fn)` receives the value, `bluenode.send(value)` sends an interaction,
+In the widget, `bluenode.onValue(fn)` receives the value, `bluenode.send(value)` sends an event out of the node
+(a click for the flow to act on), `bluenode.set(topic, value)` changes the widget's own state (a mode, a choice:
+the node keeps it, every screen shows it, nothing goes out; `bluenode.set(value)` replaces it all),
 `bluenode.config` holds the node's settings (never its passwords), and the CSS variables `--bn-bg`,
 `--bn-surface`, `--bn-text`, `--bn-muted`, `--bn-border`, `--bn-accent`, `--bn-ok`, `--bn-warn`, `--bn-danger`
 and `--bn-font` follow the light or dark theme. A widget runs in an **isolated frame**: it cannot read your

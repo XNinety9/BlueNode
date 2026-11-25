@@ -26,6 +26,7 @@ from pydantic import (
     Field,
     model_serializer,
     model_validator,
+    StrictStr,
 )
 
 from . import __version__
@@ -189,6 +190,11 @@ class ConfigCheck(BaseModel):
 
 
 class WidgetInput(BaseModel):
+    value: FiniteJson = None
+
+
+class WidgetState(BaseModel):
+    topic: StrictStr | None = None
     value: FiniteJson = None
 
 
@@ -588,6 +594,12 @@ def create_app(project_dir: Path, ui_dir: Path | None = None, registry: Registry
     @app.post("/api/nodes/{node_id}/inject")
     async def inject(node_id: str) -> dict[str, Any]:
         if not runtime.inject(node_id):
+            raise HTTPException(404, "node not running")
+        return {"ok": True}
+
+    @app.post("/api/widgets/{node_id}/state")
+    async def widget_state(node_id: str, data: WidgetState) -> dict[str, Any]:
+        if not await runtime.widget_set(node_id, data.topic, data.value):
             raise HTTPException(404, "node not running")
         return {"ok": True}
 

@@ -108,3 +108,15 @@ async def test_no_widget_chosen_status() -> None:
     h = harness({"widget": ""})
     await h.start()
     assert h.status == {"color": "grey", "text": "choose a widget"}
+
+
+async def test_set_from_the_widget_is_state_not_a_message() -> None:
+    h = harness()
+    await h.start()
+    await h.input({"topic": "salon", "payload": {"on": True}})
+    await h.node.on_widget_set("mode", "digital")
+    assert h.rt.widget_values["n1"] == {"salon": {"on": True}, "mode": "digital"}
+    assert h.sent == []
+    assert h.status == {"color": "green", "text": "2 topics"}
+    await h.input({"topic": "cuisine", "payload": 1})  # the state it set is kept
+    assert h.rt.widget_values["n1"]["mode"] == "digital"

@@ -48,7 +48,12 @@ const BOOTSTRAP = `(function () {
     get theme() { return theme; },
     onValue: function (f) { onV.push(f); if (has) call([f], value); },
     onTheme: function (f) { onT.push(f); },
-    send: function (v) { post({ kind: 'send', value: v }); }
+    send: function (v) { post({ kind: 'send', value: v }); },
+    set: function (topic, value) {
+      if (arguments.length < 2) { value = topic; topic = null; }
+      value = value === undefined ? null : value;
+      post({ kind: 'set', topic: topic, value: value });
+    }
   };
   addEventListener('pagehide', function () { post({ kind: 'gone' }); });
   addEventListener('message', function (e) {
@@ -83,7 +88,7 @@ export function buildSrcdoc(html: string, vars: ThemeVars, _mode: Mode, nonce: s
   );
 }
 
-type Incoming = { bluenode?: unknown; nonce?: unknown; kind?: unknown; value?: unknown };
+type Incoming = { bluenode?: unknown; nonce?: unknown; kind?: unknown; value?: unknown; topic?: unknown };
 
 /** The parent's side of one widget frame. */
 export class Bridge {
@@ -96,7 +101,17 @@ export class Bridge {
     private now: () => number = Date.now,
     private onReady: () => void = () => {},
     private onGone: () => void = () => {},
+    private onSet: (topic: string | null, value: unknown) => void = () => {},
   ) {}
+
+  /** At most SEND_PER_SECOND interactions (send and set together) per rolling second. */
+  private allowed(): boolean {
+    const t = this.now();
+    this.sends = this.sends.filter((s) => t - s < 1000);
+    if (this.sends.length >= SEND_PER_SECOND) return false;
+    this.sends.push(t);
+    return true;
+  }
 
   /** A message event of this page: only that frame's, only ours. */
   handle(e: MessageEvent): void {
@@ -109,11 +124,10 @@ export class Bridge {
     if (!frame || e.source !== frame) return;
     if (d.kind === 'ready') this.onReady();
     else if (d.kind === 'send') {
-      const t = this.now();
-      this.sends = this.sends.filter((s) => t - s < 1000);
-      if (this.sends.length >= SEND_PER_SECOND) return;
-      this.sends.push(t);
-      this.post(d.value);
+      if (this.allowed()) this.post(d.value);
+    } else if (d.kind === 'set') {
+      const topic = d.topic === null || d.topic === undefined ? null : d.topic;
+      if ((topic === null || typeof topic === 'string') && this.allowed()) this.onSet(topic, d.value);
     }
   }
 
@@ -149,4 +163,11 @@ export function publicConfig(
 ): Record<string, unknown> {
   const props = (schema?.properties ?? {}) as Record<string, { format?: unknown } | undefined>;
   return Object.fromEntries(Object.entries(config).filter(([k]) => props[k]?.format !== 'password'));
+}
+
+/** The value after `bluenode.set(topic, value)`, as a node applies it: one key of an object, or all of it. */
+export function withSet(current: unknown, topic: string | null, value: unknown): unknown {
+  if (topic === null) return value;
+  const base = current && typeof current === 'object' && !Array.isArray(current) ? (current as Record<string, unknown>) : {};
+  return { ...base, [topic]: value };
 }

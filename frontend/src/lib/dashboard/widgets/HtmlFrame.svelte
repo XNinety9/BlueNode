@@ -9,11 +9,14 @@
     value,
     config,
     onsend,
+    onset,
   }: {
     html: string;
     value: unknown;
     config: Record<string, unknown>;
     onsend: (value: unknown) => void;
+    /** bluenode.set(topic, value): the widget changes the value it shows */
+    onset: (topic: string | null, value: unknown) => void;
   } = $props();
 
   const MAX_LEAVES = 3;
@@ -39,6 +42,7 @@
         bridge.init($state.snapshot(value), $state.snapshot(config), themeVars(), ui.theme);
       },
       () => left(),
+      (topic, v) => onset(topic, v),
     ),
   );
 

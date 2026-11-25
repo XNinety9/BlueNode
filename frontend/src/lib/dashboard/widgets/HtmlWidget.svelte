@@ -20,7 +20,9 @@
 {:else if html === null}
   <div class="note">widget {name} not found</div>
 {:else if html !== undefined}
-  <HtmlFrame {html} value={live.values.get(nodeId)} config={shown} onsend={(v) => live.widgetSend(nodeId, v)} />
+  <HtmlFrame {html} value={live.values.get(nodeId)} config={shown} onsend={(v) => live.widgetSend(nodeId, v)}
+    onset={(topic, v) => live.widgetSet(nodeId, topic, v)}
+  />
 {/if}
 
 <style>

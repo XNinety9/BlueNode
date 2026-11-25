@@ -83,6 +83,23 @@ describe('Bridge', () => {
     expect(gone).toBe(1);
   });
 
+  test('set goes to its own callback, shares the 20 per second cap with send', () => {
+    const frame = {} as Window;
+    const sets: unknown[] = [];
+    const sends: unknown[] = [];
+    const b = new Bridge(N, () => frame, (v) => sends.push(v), () => 0, () => {}, () => {}, (topic, v) => sets.push([topic, v]));
+    b.handle(msg(frame, m({ kind: 'set', topic: 'mode', value: 'digital' })));
+    b.handle(msg(frame, m({ kind: 'set', value: 42 })));
+    b.handle(msg(frame, m({ kind: 'set', topic: 3, value: 1 }))); // a topic is text or nothing
+    expect(sets).toEqual([['mode', 'digital'], [null, 42]]);
+    for (let i = 0; i < 30; i++) b.handle(msg(frame, m({ kind: 'send', value: i })));
+    expect(sends.length).toBe(18);
+  });
+
+  test('the bootstrap offers bluenode.set', () => {
+    expect(buildSrcdoc('', {}, 'light', 'n')).toContain("set: function (topic, value)");
+  });
+
   test('gone: the widget left its document', () => {
     const frame = {} as Window;
     let gone = 0;
@@ -154,4 +171,12 @@ describe('names and config', () => {
     const schema = { properties: { label: { type: 'string' }, key: { type: 'string', format: 'password' } } };
     expect(publicConfig({ label: 'x', key: 'secret' }, schema)).toEqual({ label: 'x' });
   });
+});
+
+test('withSet: one key of an object, or the whole value', async () => {
+  const { withSet } = await import('./htmlwidget');
+  expect(withSet({ a: 1 }, 'b', 2)).toEqual({ a: 1, b: 2 });
+  expect(withSet(5, 'b', 2)).toEqual({ b: 2 });
+  expect(withSet([1], 'b', 2)).toEqual({ b: 2 });
+  expect(withSet({ a: 1 }, null, 7)).toBe(7);
 });

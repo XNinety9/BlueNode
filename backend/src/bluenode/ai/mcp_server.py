@@ -222,7 +222,10 @@ widgets you made (they start with an owner comment, added for you); the user's w
 The widget runs in an isolated frame with no network: no fetch, no external scripts, fonts or images. It talks
 to BlueNode through `bluenode`:
 - `bluenode.onValue(fn)` — `fn(value)` with the node's current value, then at every change;
-- `bluenode.send(value)` — an interaction, sent to the node;
+- `bluenode.send(value)` — an event for the flow: it comes out of the node as a message (a click to act on);
+- `bluenode.set(topic, value)` — the widget's own state (a mode, a selected tab…): the node keeps it as if a
+  message with that topic had come in, every screen shows it, it survives a reload, and no message goes out.
+  `bluenode.set(value)` replaces the whole value. Never wire a node's output back to its own input for this;
 - `bluenode.config` — the node's settings; `bluenode.theme` is "light" or "dark", `bluenode.onTheme(fn)`.
 Colours follow the app's theme through CSS variables: --bn-bg, --bn-surface, --bn-text, --bn-muted,
 --bn-border, --bn-accent, --bn-ok, --bn-warn, --bn-danger, and the font --bn-font. Use them, not fixed colours.
@@ -231,7 +234,8 @@ Show it with a `ui-html` node (config: group = dashboard page, label, widget = t
 value per message topic and hands the widget an object {topic: payload, ...}; a message without topic
 replaces the whole value, `reset: true` clears it. `bluenode.send({topic, payload})` comes out of the node as a
 message with that topic and payload. Example: rooms of a house plan coloured from value[room].on, a click
-sending {topic: room, payload: "click"}."""
+sending {topic: room, payload: "click"}; a clock switching between hands and digits on a click calls
+bluenode.set("mode", "digital")."""
 
 
 def _widget_tools(mcp: MCPServer, widgets: WidgetStore, runtime: Runtime) -> None:
