@@ -551,4 +551,78 @@ class UiFlow(Node):
         """No input: nothing to pass on (and no output to pass it on)."""
 
 
-NODES = [UiButton, UiSwitch, UiSlider, UiText, UiLight, UiGauge, UiChart, UiNotification, UiFlow]
+class UiHtml(Node):
+    """A dashboard widget with its own look: an HTML file of the project.
+
+    Shows the widget file chosen in **Widget** (`widgets/<name>.html`, made in the Node Studio or by an AI) on a
+    dashboard page. The node keeps what it receives, one value per topic, and hands it all to the widget; what
+    the user does on the widget comes out as messages.
+
+    ### Inputs
+    - `topic` + `payload` — sets the value of that topic, e.g. `topic` `salon` and `payload` `{"on": true}`.
+    - `payload` without `topic` — replaces everything the widget shows.
+    - `reset` true — clears everything.
+
+    ### Outputs
+    - **Output** — one message per interaction: the widget's `bluenode.send({topic, payload})` gives a message
+      with that `topic` and `payload`; any other value is sent as `payload`.
+
+    ### Configuration
+    - **Dashboard page** — the dashboard page where the widget appears. Default `Home`.
+    - **Label** — title of the widget's card; empty for none.
+    - **Widget** — the widget file: one of the project's widgets, or `<pack>/<name>` for a pack's.
+
+    ### Details
+    - The widget receives an object with one key per topic: a house plan gets `{"salon": {"on": true},
+      "cuisine": {"on": false}}` and colours each room; a click on a room sends `{topic: "salon", payload: "click"}`.
+    - Received messages are not passed on. The values are kept in memory and are lost when the runtime restarts.
+    - The status shows how many topics are held, or that the widget file does not exist.
+    - In the widget, `bluenode.onValue(fn)` receives the value, `bluenode.send(value)` sends an interaction,
+      `bluenode.config` holds these settings, and the CSS variables `--bn-bg`, `--bn-text`, `--bn-accent`…
+      follow the light or dark theme. The widget runs in an isolated frame, with no network.
+    """
+
+    type = "ui-html"
+    label = "Custom widget"
+    category = "dashboard"
+    icon = "layout-template"
+    widget = "html"  # the file comes from the `widget` setting
+
+    class Config(Node.Config):
+        group: str = page_field()
+        label: str = Field(default="", title="Label")
+        widget: str = Field(default="", title="Widget", json_schema_extra={"format": "html-widget"})
+
+    async def on_start(self) -> None:
+        self._state: Any = {}
+        name = self.config.widget
+        exists = getattr(self._rt, "widget_exists", None)
+        if not name:
+            self.status("grey", "choose a widget")
+        elif exists is not None and not exists(name):
+            self.status("red", f"widget {name} not found")
+
+    async def on_message(self, msg: Msg, send: SendFn) -> None:
+        topic = msg.get("topic")
+        if msg.get("reset") is True:
+            self._state = {}
+        elif isinstance(topic, str) and topic:
+            if not isinstance(self._state, dict):
+                self._state = {}
+            self._state[topic] = msg.get("payload")
+        else:
+            self._state = msg.get("payload")
+        self.ui.set(self._state)
+        if isinstance(self._state, dict):
+            self.status("green", f"{len(self._state)} topics")
+        else:
+            self.clear_status()
+
+    async def on_widget(self, value: Any, send: SendFn) -> None:
+        if isinstance(value, dict) and "topic" in value:
+            await send({"topic": value["topic"], "payload": value.get("payload")})
+        else:
+            await send({"payload": value})
+
+
+NODES = [UiButton, UiSwitch, UiSlider, UiText, UiLight, UiGauge, UiChart, UiNotification, UiFlow, UiHtml]
