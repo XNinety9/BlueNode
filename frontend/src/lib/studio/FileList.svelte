@@ -1,8 +1,9 @@
 <script lang="ts">
   import { fade, scale } from 'svelte/transition';
-  import { Plus, FileCode2, CircleAlert, FlaskConical, X } from '@lucide/svelte';
+  import { Plus, FileCode2, CircleAlert, FlaskConical, X, LayoutTemplate, Lock } from '@lucide/svelte';
   import { api } from '../api';
   import { studio } from '../stores/studio.svelte';
+  import { htmlWidgets } from '../stores/htmlwidgets.svelte';
 
   interface Template {
     id: string;
@@ -10,26 +11,34 @@
     description: string;
   }
 
-  let creating = $state(false);
+  let creating = $state<'node' | 'widget' | null>(null);
   let name = $state('');
   let template = $state('transform');
   let templates = $state<Template[]>([]);
   let error = $state('');
 
-  const valid = $derived(/^[a-z][a-z0-9_]{0,40}$/.test(name));
+  const valid = $derived(creating === 'widget' ? /^[a-z][a-z0-9_-]{0,63}$/.test(name) : /^[a-z][a-z0-9_]{0,40}$/.test(name));
+  const projectWidgets = $derived(htmlWidgets.list.filter((w) => !w.pack));
+  const packWidgets = $derived(htmlWidgets.list.filter((w) => w.pack));
 
-  async function openDialog() {
-    creating = true;
+  $effect(() => {
+    htmlWidgets.refreshList();
+  });
+
+  async function openDialog(kind: 'node' | 'widget') {
+    creating = kind;
     name = '';
     error = '';
-    if (!templates.length) templates = await api.get<Template[]>('/api/studio/templates');
+    templates = await api.get<Template[]>(kind === 'widget' ? '/api/studio/widget-templates' : '/api/studio/templates');
+    template = templates[0]?.id ?? '';
   }
 
   async function create() {
     if (!valid) return;
     try {
-      await studio.create(name, template);
-      creating = false;
+      if (creating === 'widget') await studio.createWidget(name, template);
+      else await studio.create(name, template);
+      creating = null;
     } catch (e) {
       error = e instanceof Error ? e.message : String(e);
     }
@@ -39,12 +48,12 @@
 <aside class="files">
   <div class="head">
     <span class="label">Project nodes</span>
-    <button class="btn btn-ghost btn-icon" title="New node" onclick={openDialog}><Plus size={16} /></button>
+    <button class="btn btn-ghost btn-icon" title="New node" onclick={() => openDialog('node')}><Plus size={16} /></button>
   </div>
 
   <div class="list">
     {#each studio.files as f (f.name)}
-      <button class="file" class:active={studio.current === f.name} onclick={() => studio.open(f.name)}>
+      <button class="file" class:active={studio.mode === 'node' && studio.current === f.name} onclick={() => studio.open(f.name)}>
         <FileCode2 size={15} />
         <span class="nm">{f.name}.py</span>
         {#if f.cases}<span class="cases" title="{f.cases} test case(s)"><FlaskConical size={11} />{f.cases}</span>{/if}
@@ -53,31 +62,59 @@
     {:else}
       <div class="empty">
         <p>No custom node yet.</p>
-        <button class="btn btn-primary" onclick={openDialog}><Plus size={15} /> New node</button>
+        <button class="btn btn-primary" onclick={() => openDialog('node')}><Plus size={15} /> New node</button>
       </div>
+    {/each}
+  </div>
+
+  <div class="head sub">
+    <span class="label">Widgets</span>
+    <button class="btn btn-ghost btn-icon" title="New dashboard widget" onclick={() => openDialog('widget')}><Plus size={16} /></button>
+  </div>
+  <div class="list widgets">
+    {#each [...projectWidgets, ...packWidgets] as w (w.name)}
+      <button
+        class="file"
+        class:active={studio.mode === 'widget' && studio.widget === w.name}
+        onclick={() => studio.openWidget(w.name)}
+        title={w.pack ? `from the pack ${w.pack} (read-only)` : w.owner === 'ai' ? 'made by an AI' : undefined}
+      >
+        <LayoutTemplate size={15} />
+        <span class="nm">{w.name}.html</span>
+        {#if w.owner === 'ai'}<span class="tag">AI</span>{/if}
+        {#if w.pack}<span class="cases"><Lock size={11} /></span>{/if}
+      </button>
+    {:else}
+      <p class="hint">A dashboard widget with its own look: HTML, CSS and JavaScript in one file.</p>
     {/each}
   </div>
 </aside>
 
 {#if creating}
-  <div class="overlay" transition:fade={{ duration: 120 }} onclick={() => (creating = false)} role="presentation"></div>
-  <div class="dialog" role="dialog" aria-label="New node" transition:scale={{ start: 0.97, duration: 150 }}>
+  <div class="overlay" transition:fade={{ duration: 120 }} onclick={() => (creating = null)} role="presentation"></div>
+  <div class="dialog" role="dialog" aria-label={creating === 'widget' ? 'New widget' : 'New node'} transition:scale={{ start: 0.97, duration: 150 }}>
     <header>
-      <h2>New node</h2>
-      <button class="btn btn-ghost btn-icon" onclick={() => (creating = false)} aria-label="Close"><X size={16} /></button>
+      <h2>{creating === 'widget' ? 'New widget' : 'New node'}</h2>
+      <button class="btn btn-ghost btn-icon" onclick={() => (creating = null)} aria-label="Close"><X size={16} /></button>
     </header>
     <label class="field">
       <span>File name</span>
       <!-- svelte-ignore a11y_autofocus -->
       <input
         class="input mono"
-        placeholder="my_sensor"
+        placeholder={creating === 'widget' ? 'house-plan' : 'my_sensor'}
         bind:value={name}
         autofocus
         onkeydown={(e) => e.key === 'Enter' && create()}
       />
       <small class:err={name && !valid}>
-        {name && !valid ? 'lowercase letters, digits and _, starting with a letter' : `nodes/${name || 'my_sensor'}.py`}
+        {#if name && !valid}
+          lowercase letters, digits{creating === 'widget' ? ', - and _' : ' and _'}, starting with a letter
+        {:else if creating === 'widget'}
+          widgets/{name || 'house-plan'}.html
+        {:else}
+          nodes/{name || 'my_sensor'}.py
+        {/if}
       </small>
     </label>
     <div class="field">
@@ -93,7 +130,7 @@
     </div>
     {#if error}<p class="error">{error}</p>{/if}
     <footer>
-      <button class="btn" onclick={() => (creating = false)}>Cancel</button>
+      <button class="btn" onclick={() => (creating = null)}>Cancel</button>
       <button class="btn btn-primary" disabled={!valid} onclick={create}>Create</button>
     </footer>
   </div>
@@ -114,6 +151,28 @@
     height: 44px;
     padding: 0 var(--space-2) 0 var(--space-4);
     border-bottom: 1px solid var(--border);
+  }
+  .head.sub {
+    border-top: 1px solid var(--border);
+  }
+  .list.widgets {
+    flex: 0 1 auto;
+    max-height: 45%;
+  }
+  .hint {
+    margin: 4px 10px;
+    color: var(--text-3);
+    font-size: var(--text-xs);
+    line-height: 1.5;
+  }
+  .tag {
+    margin-left: auto;
+    padding: 0 5px;
+    border-radius: 4px;
+    background: var(--accent-soft);
+    color: var(--accent);
+    font-size: 10px;
+    font-weight: 600;
   }
   .list {
     flex: 1;

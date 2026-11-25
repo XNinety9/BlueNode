@@ -196,6 +196,11 @@ class WidgetBody(BaseModel):
     html: str
 
 
+class WidgetNew(BaseModel):
+    name: str
+    template: str = "blank"
+
+
 class WidgetRename(BaseModel):
     to: str
 
@@ -660,6 +665,22 @@ def create_app(project_dir: Path, ui_dir: Path | None = None, registry: Registry
     async def html_widget_rename(name: str, data: WidgetRename) -> dict[str, Any]:
         info = widget_call(widgets.rename, name, data.to)
         widget_changed(name, data.to)
+        return asdict(info)
+
+    @app.get("/api/studio/widget-templates")
+    async def studio_widget_templates() -> list[dict[str, str]]:
+        return [{k: t[k] for k in ("id", "label", "description")} for t in studio_templates.WIDGET_TEMPLATES]
+
+    @app.post("/api/studio/widgets")
+    async def studio_widget_create(data: WidgetNew) -> dict[str, Any]:
+        try:
+            html = studio_templates.render_widget(data.template)
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
+        if widget_call(widgets.exists, data.name):
+            raise HTTPException(409, f"widgets/{data.name}.html already exists")
+        info = await asyncio.to_thread(widget_call, widgets.write, data.name, html)
+        widget_changed(data.name)
         return asdict(info)
 
     @app.get("/api/studio/templates")

@@ -5,6 +5,8 @@
   import { studio } from '../stores/studio.svelte';
   import SchemaForm from '../editor/SchemaForm.svelte';
   import Markdown from '../help/Markdown.svelte';
+  import WidgetPreview from './WidgetPreview.svelte';
+  import NodeWidgetPreview from './NodeWidgetPreview.svelte';
 
   const n = $derived(studio.node);
   let Icon = $state<Component>(Box);
@@ -20,7 +22,9 @@
 <aside class="preview">
   <div class="head">
     <span class="label">Preview</span>
-    {#if studio.validating}
+    {#if studio.mode === 'widget'}
+      <span class="state">live</span>
+    {:else if studio.validating}
       <span class="state"><LoaderCircle size={13} class="spin" /> checking…</span>
     {:else if studio.report?.ok}
       <span class="state ok"><CircleCheck size={13} /> valid</span>
@@ -30,6 +34,9 @@
   </div>
 
   <div class="body">
+    {#if studio.mode === 'widget'}
+      <WidgetPreview />
+    {:else}
     {#if (studio.report?.nodes.length ?? 0) > 1}
       <div class="types">
         {#each studio.report!.nodes as t (t.type)}
@@ -96,6 +103,10 @@
           />
         {/key}
       </section>
+      {#if n.widget?.startsWith('html:')}
+        <NodeWidgetPreview name={n.widget.slice(5)} />
+      {/if}
+    {/if}
     {/if}
   </div>
 </aside>

@@ -22,6 +22,7 @@ SAFE_GETS = {
     "/api/html-widgets/{name:path}",
     "/api/dashboard",
     "/api/studio/templates",
+    "/api/studio/widget-templates",
     "/api/studio/nodes",
     "/api/studio/nodes/{name}",
     "/api/studio/nodes/{name}/export",
