@@ -104,9 +104,16 @@ its card shows "Widget node deleted", because `WidgetCard.svelte` maps by node t
     leave its frame";
   - the server refuses `/api/*` and `/mcp` requests with `Sec-Fetch-Dest: iframe` (no part of the API is ever
     loaded as a frame), and no `GET` route changes anything (checked by a test listing the GET routes);
-  - accepted residual risk, documented: before the parent notices, a widget can send what it sees (its value,
-    its config without secrets) in one request to an outside address. Only install widgets you trust, as for
-    nodes.
+  - each frame gets a nonce that only the bootstrap holds (its script element removes itself); the parent
+    accepts only messages carrying it, so a page the frame was sent to cannot talk to BlueNode. The bootstrap
+    posts `gone` on `pagehide`: the parent stops posting at once and puts the widget back (this also covers a
+    page that never finishes loading, which fires no `load`);
+  - accepted residual risk, documented: navigating (`location = …`, `<meta http-equiv="refresh">`) cannot be
+    blocked, so a widget can send what it sees (its value, its config without secrets) in that request to an
+    outside address, at most three times before it is stopped. Only install widgets you trust, as for nodes.
+- **Building the document** (found in review): our CSP, theme and bootstrap always come first, and the widget's
+  text is appended as written, never searched: a `<html>` or `<head>` inside a comment or a string cannot move
+  our part. The HTML parser merges a full-document widget's `<html>`/`<head>` into ours.
 
 ## The Custom widget node (`ui-html`, category dashboard)
 

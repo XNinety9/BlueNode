@@ -23,21 +23,28 @@
   let ready = false;
   const loaded = new WeakSet<HTMLIFrameElement>();
 
+  // one nonce per frame document: what does not carry it is not this widget's
+  const nonce = $derived((void generation, crypto.randomUUID()));
   // the frame's document is built once per file content and theme; values travel by message
-  const srcdoc = $derived(buildSrcdoc(html, themeVars(), ui.theme));
+  const srcdoc = $derived(buildSrcdoc(html, themeVars(), ui.theme, nonce));
 
-  const bridge = new Bridge(
-    () => frame?.contentWindow ?? null,
-    (v) => onsend(v),
-    Date.now,
-    () => {
-      ready = true;
-      bridge.init($state.snapshot(value), $state.snapshot(config), themeVars(), ui.theme);
-    },
+  const bridge = $derived(
+    new Bridge(
+      nonce,
+      () => frame?.contentWindow ?? null,
+      (v) => onsend(v),
+      Date.now,
+      () => {
+        ready = true;
+        bridge.init($state.snapshot(value), $state.snapshot(config), themeVars(), ui.theme);
+      },
+      () => left(),
+    ),
   );
 
   $effect(() => {
-    const listen = (e: MessageEvent) => bridge.handle(e);
+    const b = bridge;
+    const listen = (e: MessageEvent) => b.handle(e);
     window.addEventListener('message', listen);
     return () => window.removeEventListener('message', listen);
   });
@@ -59,15 +66,23 @@
     ready = false;
   });
 
-  /** A load after the first one: the widget left its document (location = …). Put it back, then stop it. */
+  /** The widget left its document (location = …): nothing more is sent to the frame; put it back, then stop it. */
+  let handled = -1; // the generation whose leaving was counted (gone and load both come for one navigation)
+  function left() {
+    if (handled === generation) return;
+    handled = generation;
+    ready = false;
+    leaves += 1;
+    if (leaves < MAX_LEAVES) generation += 1;
+  }
+
+  /** A load after the first one: the frame holds another document (the bootstrap's `gone` may not have come). */
   function onload(el: HTMLIFrameElement) {
     if (!loaded.has(el)) {
       loaded.add(el);
       return;
     }
-    ready = false;
-    leaves += 1;
-    if (leaves < MAX_LEAVES) generation += 1;
+    left();
   }
 </script>
 

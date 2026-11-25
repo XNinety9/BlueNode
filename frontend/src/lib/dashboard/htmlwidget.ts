@@ -2,7 +2,11 @@
 //
 // The frame is `sandbox="allow-scripts"` without `allow-same-origin`: an opaque origin, no cookies, no
 // storage, no access to this page. Its document (srcdoc) starts with a CSP that allows no network, then
-// the theme variables, then the bootstrap defining `window.bluenode`, then the widget's own HTML.
+// the theme variables, then the bootstrap defining `window.bluenode`, then the widget's own HTML, appended
+// as written: nothing of the widget is searched or parsed here, so no comment or string can move our part.
+//
+// Each frame has a nonce the bootstrap keeps to itself (its script element is removed): a message without it
+// is not the widget's, e.g. a page the frame was sent to. The bootstrap says `gone` when its page goes away.
 
 export const CSP =
   "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; media-src data: blob:";
@@ -33,8 +37,9 @@ export function themeVars(el: Element = document.documentElement): ThemeVars {
 }
 
 const BOOTSTRAP = `(function () {
-  var value, has = false, cfg = {}, theme = 'light', onV = [], onT = [];
-  function post(m) { m.bluenode = 1; parent.postMessage(m, '*'); }
+  var P = window.parent, N = __NONCE__, value, has = false, cfg = {}, theme = 'light', onV = [], onT = [];
+  if (document.currentScript) document.currentScript.remove();
+  function post(m) { m.bluenode = 1; m.nonce = N; P.postMessage(m, '*'); }
   function call(fns, arg) { fns.forEach(function (f) { try { f(arg); } catch (e) { console.error(e); } }); }
   function vars(v) { var s = document.documentElement.style; for (var k in v) s.setProperty(k, v[k]); }
   window.bluenode = {
@@ -45,9 +50,10 @@ const BOOTSTRAP = `(function () {
     onTheme: function (f) { onT.push(f); },
     send: function (v) { post({ kind: 'send', value: v }); }
   };
+  addEventListener('pagehide', function () { post({ kind: 'gone' }); });
   addEventListener('message', function (e) {
     var d = e.data;
-    if (e.source !== parent || !d || d.bluenode !== 1) return;
+    if (e.source !== P || !d || d.bluenode !== 1) return;
     if (d.kind === 'init' || d.kind === 'config') cfg = d.config || {};
     if (d.kind === 'init' || d.kind === 'theme') {
       theme = d.theme.mode; vars(d.theme.vars);
@@ -66,37 +72,41 @@ function styleOf(vars: ThemeVars): string {
   return `:root{${decl}}html,body{margin:0;height:100%;background:transparent;color:var(--bn-text);font-family:var(--bn-font)}`;
 }
 
-/** The iframe's document: our CSP, the theme, the bootstrap, then the widget (a fragment or a full document). */
-export function buildSrcdoc(html: string, vars: ThemeVars, mode: Mode): string {
-  const ours =
-    `<meta http-equiv="Content-Security-Policy" content="${CSP}">` +
-    `<meta charset="utf-8"><style>${styleOf(vars)}</style><script>${BOOTSTRAP}</script>`;
-  if (!/<html[\s>]/i.test(html)) {
-    return `<!doctype html><html data-theme="${mode}"><head>${ours}</head><body>${html}</body></html>`;
-  }
-  let doc = html.replace(/<html([\s>])/i, `<html data-theme="${mode}"$1`);
-  if (/<head[\s>]/i.test(doc)) return doc.replace(/<head([^>]*)>/i, `<head$1>${ours}`);
-  return doc.replace(/<html([^>]*)>/i, `<html$1><head>${ours}</head>`);
+/** The iframe's document: our CSP, the theme, the bootstrap, then the widget's text untouched. The HTML parser
+ * merges a later `<html>`/`<head>` of a full-document widget into ours; ours always comes first. */
+export function buildSrcdoc(html: string, vars: ThemeVars, _mode: Mode, nonce: string): string {
+  const boot = BOOTSTRAP.replace('__NONCE__', JSON.stringify(nonce));
+  return (
+    `<!doctype html><meta http-equiv="Content-Security-Policy" content="${CSP}">` +
+    `<meta charset="utf-8"><style>${styleOf(vars)}</style><script>${boot}</script>` +
+    html
+  );
 }
 
-type Incoming = { bluenode?: unknown; kind?: unknown; value?: unknown };
+type Incoming = { bluenode?: unknown; nonce?: unknown; kind?: unknown; value?: unknown };
 
 /** The parent's side of one widget frame. */
 export class Bridge {
   private sends: number[] = [];
 
   constructor(
+    private nonce: string,
     private frame: () => Window | null,
     private post: (value: unknown) => void,
     private now: () => number = Date.now,
     private onReady: () => void = () => {},
+    private onGone: () => void = () => {},
   ) {}
 
   /** A message event of this page: only that frame's, only ours. */
   handle(e: MessageEvent): void {
     const frame = this.frame();
     const d = e.data as Incoming;
-    if (!frame || e.source !== frame || !d || d.bluenode !== 1) return;
+    if (!d || d.bluenode !== 1 || d.nonce !== this.nonce) return;
+    // `gone` is sent while the frame's document goes away: once delivered, its source is no longer the
+    // frame's window. The nonce, which only our bootstrap holds, is enough for it.
+    if (d.kind === 'gone') return this.onGone();
+    if (!frame || e.source !== frame) return;
     if (d.kind === 'ready') this.onReady();
     else if (d.kind === 'send') {
       const t = this.now();

@@ -259,6 +259,7 @@ _PLAN = """<!-- A house plan: each room lights up when its topic says {"on": tru
   .room.on { fill: var(--bn-accent); }
   text { fill: var(--bn-text); font: 600 13px var(--bn-font); pointer-events: none; }
   text.temp { font-weight: 400; fill: var(--bn-muted); }
+  .room.on + text, .room.on + text + text { fill: #fff; }  /* readable on the accent colour */
 </style>
 <svg viewBox="0 0 400 260" preserveAspectRatio="xMidYMid meet">
   <rect class="room" data-room="salon" x="4" y="4" width="230" height="150" rx="6" />

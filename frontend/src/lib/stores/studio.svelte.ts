@@ -184,6 +184,7 @@ class StudioStore {
   }
 
   async openWidget(name: string) {
+    if (this.mode === 'widget' && this.widget === name) return; // already open: keep what is being typed
     if (this.current && this.dirty && !(await this.save())) return;
     if (this.mode === 'widget' && this.widget !== name && this.htmlDirty && !(await this.saveWidget())) return;
     const data = await api.get<{ html: string }>(`/api/html-widgets/${name.split('/').map(encodeURIComponent).join('/')}`);
