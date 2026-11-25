@@ -190,6 +190,22 @@ another node shows its status and last message.
 the KO color, and any CSS color is shown as is; `msg.label` overrides its text, and **Property** picks
 which message property is read (e.g. `ok`).
 
+**Custom widgets** — a widget with its own look: one file `widgets/<name>.html` in the project (HTML, CSS and
+JavaScript inline; an SVG pasted in, images as `data:` URLs; 2 MB at most), made in the Node Studio or by an
+AI. Show it with a **Custom widget** node: it keeps one value per message topic (`topic` `salon`, `payload`
+`{"on": true}`) and hands the widget an object `{"salon": {"on": true}, …}`; a message without topic replaces
+it all, `msg.reset` clears it. What the user does on the widget comes out of the node. A node of yours can
+have its own widget too: `widget = "html:<name>"` in its class, then `self.ui.set(…)` and `on_widget`.
+
+In the widget, `bluenode.onValue(fn)` receives the value, `bluenode.send(value)` sends an interaction,
+`bluenode.config` holds the node's settings (never its passwords), and the CSS variables `--bn-bg`,
+`--bn-surface`, `--bn-text`, `--bn-muted`, `--bn-border`, `--bn-accent`, `--bn-ok`, `--bn-warn`, `--bn-danger`
+and `--bn-font` follow the light or dark theme. A widget runs in an **isolated frame**: it cannot read your
+session, call BlueNode's API, touch the page or load anything from the network; one that tries to leave its
+frame is stopped. It can still, once, send what it shows to another address by trying to leave: install
+widgets you trust, as for nodes. A pack may ship widgets in its own `widgets/` folder (named `<pack>/<name>`,
+read-only), listed in the install preview.
+
 **Kiosk mode** — for a wall or rack screen: `http://<host>:1890/#/dashboard?page=<Page>&kiosk` shows
 that page full screen, without the app bar or toolbar, its rows stretched to fill the screen height
 exactly (e.g. a 1280×400 rack display). The ⛶ button of the dashboard opens it; Escape leaves it.
@@ -278,6 +294,9 @@ claude mcp add --transport http bluenode http://<host>:1890/mcp --header "Author
 - **Every AI change can be undone**: the editor shows a notification with **Undo**. Undo goes back one
   change at a time, and is refused when you edited the tab since (your edits are kept).
 - **Right-click an AI tab → Keep as my flow** to take it over: the AI can no longer change it.
+- **Dashboard widgets**: the AI can also write [custom widgets](#dashboard) (`list_widgets`, `get_widget`,
+  `write_widget`, `delete_widget`) and show them with a Custom widget node in its tabs. It changes only the
+  widgets it made (they start with `<!-- bluenode: owner=ai -->`; remove that line to take one over).
 - An AI change never overwrites what you are editing: with nothing edited, the editor reloads at once;
   otherwise it tells you the flows changed, as for a deploy from another window.
 
@@ -309,6 +328,12 @@ completions), see its palette look and generated config form live, and run it on
 Runs happen in a separate process with a timeout, so broken code can't affect your flows.
 
 Valid nodes are saved to the project's `nodes/` folder and appear in the palette immediately.
+**Widgets** (under the node files): create a dashboard widget from a template (**Clickable plan**, **Blank**),
+edit it with a live preview in the current theme, drive it with a sample value and see what it sends. Drop an
+image on the editor to put it in the file (SVG as markup, PNG/JPEG/GIF/WebP inline). A node with
+`widget = "html:<name>"` shows its widget in the preview: the test bench's values feed it, and a click on it
+adds a *Widget value* step. Exporting such a node as a plugin puts its widget in the zip, to copy into a project.
+
 A good result can be saved as a test case (`nodes/<name>.tests.yaml`); BlueNode generates
 `nodes/tests/test_<name>.py`, runnable with `pytest nodes/tests`. **Export as plugin** downloads
 a pip-installable package.
