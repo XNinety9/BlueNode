@@ -49,6 +49,7 @@ jobs:
     name: Docker image (amd64 + arm64)
     needs: [backend, frontend]
     runs-on: ubuntu-24.04
+    timeout-minutes: 30  # usually 5; an emulated step that hangs fails here, not after 6 hours
     permissions:
       contents: read
       packages: write
