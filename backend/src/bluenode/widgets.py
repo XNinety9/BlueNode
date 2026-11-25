@@ -150,3 +150,33 @@ class WidgetStore:
             raise WidgetError(f"a widget named {new!r} already exists")
         src.rename(dst)
         return self._info(new, dst, None)
+
+
+def check_folder(root: Path) -> tuple[list[dict[str, object]], list[tuple[str, str]]]:
+    """A pack's `widgets/` before install: its widgets (name, size) and its problems (path, message).
+
+    Symbolic links are refused by the pack checks before this; here, names and sizes.
+    """
+    folder = root / DIR
+    found: list[dict[str, object]] = []
+    problems: list[tuple[str, str]] = []
+    if not folder.is_dir() or folder.is_symlink():
+        return found, problems
+    for p in sorted(folder.iterdir()):
+        if p.is_symlink() or not p.is_file() or p.suffix != SUFFIX:
+            continue
+        rel = f"{DIR}/{p.name}"
+        size = p.stat().st_size
+        if not NAME_RE.match(p.stem):
+            problems.append((rel, "widget name: lowercase letters, digits, - and _, starting with a letter, at most 64 characters"))
+        elif size > MAX_BYTES:
+            problems.append((rel, f"widget of {size / 1024 / 1024:.1f} MB: at most 2 MB"))
+        else:
+            found.append({"name": p.stem, "size": size})
+    return found, problems
+
+
+def html_widget_of(code: str) -> str | None:
+    """The widget a node file names (`widget = "html:<name>"`), for an export."""
+    m = re.search(r"""^\s*widget\s*(?::[^=]*)?=\s*["']html:([a-z][a-z0-9_-]{0,63})["']""", code, re.M)
+    return m.group(1) if m else None

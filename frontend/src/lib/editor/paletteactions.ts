@@ -41,6 +41,8 @@ export interface Preview {
   files: PreviewFile[];
   /** git and update: the Python packages of its requirements.txt, installed with it */
   requirements?: string[];
+  /** git and update: its dashboard widgets (widgets/<name>.html) */
+  widgets?: { name: string; size: number }[];
   /** git and update: the Python package the pack ships (a folder its nodes import) */
   package?: string | null;
   /** update only: its requirements differ from the installed ones */
@@ -73,6 +75,8 @@ export interface DuplicateResult {
   name: string;
   type: string;
   label: string;
+  /** a pack node's own widget: copied into widgets/, or a project widget of that name kept */
+  widget?: 'copied' | 'kept' | null;
 }
 
 const seg = (pack: string) => encodeURIComponent(pack);
@@ -114,6 +118,9 @@ export async function duplicateToCustomise(type: string, label: string): Promise
   const res = await palette.duplicate(type, label);
   await afterChange();
   live.toast(`“${res.label}” is a project node now — edit it here`, 'success', 4);
+  if (res.widget === 'copied') live.toast('Its dashboard widget was copied into widgets/ too', 'info', 4);
+  else if (res.widget === 'kept')
+    live.toast('Its dashboard widget was not copied: the project already has one of that name, which the copy uses', 'warning', 6);
   try {
     await openInStudio(res.name);
   } catch (e) {
