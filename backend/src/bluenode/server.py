@@ -531,7 +531,7 @@ def create_app(project_dir: Path, ui_dir: Path | None = None, registry: Registry
 
     from .ai.mcp_server import build_mcp
 
-    mcp = build_mcp(ai, runtime, registry, current_flows)
+    mcp = build_mcp(ai, runtime, registry, current_flows, widgets)
     app.state.mcp = mcp
     mcp_http = mcp.streamable_http_app(
         streamable_http_path="/",
