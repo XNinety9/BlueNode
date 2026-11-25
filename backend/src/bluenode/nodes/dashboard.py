@@ -614,7 +614,8 @@ class UiHtml(Node):
             self._state = msg.get("payload")
         self.ui.set(self._state)
         if isinstance(self._state, dict):
-            self.status("green", f"{len(self._state)} topics")
+            n = len(self._state)
+            self.status("green", f"{n} topic" if n == 1 else f"{n} topics")
         else:
             self.clear_status()
 

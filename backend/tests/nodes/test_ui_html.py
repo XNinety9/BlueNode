@@ -92,6 +92,7 @@ async def test_status_counts_topics() -> None:
     h = harness()
     await h.start()
     await h.input({"topic": "a", "payload": 1})
+    assert h.status == {"color": "green", "text": "1 topic"}
     await h.input({"topic": "b", "payload": 2})
     assert h.status == {"color": "green", "text": "2 topics"}
 
