@@ -151,6 +151,7 @@ class Runtime:
         self.nodes: dict[str, Node] = {}
         self.statuses: dict[str, dict[str, str]] = {}
         self.widget_values: dict[str, Any] = {}
+        self.widget_exists: Callable[[str], bool] = lambda _name: True  # HTML widget files (set by the server)
         self.widget_series: dict[str, list[dict[str, float]]] = {}
         self.debug_log: deque[dict[str, Any]] = deque(maxlen=DEBUG_BUFFER)
         self.global_context = Context()
