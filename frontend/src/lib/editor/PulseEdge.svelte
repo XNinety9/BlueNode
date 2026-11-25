@@ -1,13 +1,18 @@
 <script lang="ts">
   import { BaseEdge, getBezierPath, type EdgeProps } from '@xyflow/svelte';
   import { peek } from './peek.svelte';
+  import { selfLoopPath } from './selfloop';
   import { live } from '../stores/live.svelte';
 
-  let { id, sourceX, sourceY, targetX, targetY, sourcePosition, targetPosition, selected }: EdgeProps =
+  let { id, source, target, sourceX, sourceY, targetX, targetY, sourcePosition, targetPosition, selected }: EdgeProps =
     $props();
 
-  const geom = $derived(getBezierPath({ sourceX, sourceY, targetX, targetY, sourcePosition, targetPosition }));
-  const path = $derived(geom[0]);
+  // a wire from a node to itself goes around it, not behind it
+  const path = $derived(
+    source === target
+      ? selfLoopPath(sourceX, sourceY, targetX, targetY)
+      : getBezierPath({ sourceX, sourceY, targetX, targetY, sourcePosition, targetPosition })[0],
+  );
 
   let measure: SVGPathElement | undefined = $state();
   let dot = $state<{ x: number; y: number } | null>(null);
