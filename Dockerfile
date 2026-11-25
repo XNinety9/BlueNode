@@ -2,7 +2,9 @@
 # BlueNode — one image: Python runtime + built UI. Multi-arch (amd64, arm64 / Raspberry Pi).
 
 # ---- 1. build the UI -------------------------------------------------------
-FROM node:22-alpine AS ui
+# Built once, on the build machine's own platform: the UI is the same for every image, and npm under
+# arm64 emulation (QEMU) is slow and can hang.
+FROM --platform=$BUILDPLATFORM node:22-alpine AS ui
 WORKDIR /src
 COPY frontend/package.json frontend/package-lock.json ./
 RUN npm ci --no-audit --no-fund
