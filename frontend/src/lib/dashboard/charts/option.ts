@@ -20,7 +20,8 @@ const num = (v: unknown): number | undefined => {
   return Number.isFinite(n) ? n : undefined;
 };
 
-const fmtTime = (t: number) => new Date(t).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
+/** time labels per level: ECharts picks the level from the span shown (seconds apart → seconds) */
+const TIME_LABELS = { year: '{yyyy}', month: '{MMM}', day: '{d} {MMM}', hour: '{HH}:{mm}', minute: '{HH}:{mm}', second: '{HH}:{mm}:{ss}', millisecond: '{HH}:{mm}:{ss}' };
 
 /** whether a chart's data of this shape has something to draw */
 const HAS_DATA: Record<Shape, (d: Data, kind: Kind) => boolean> = {
@@ -86,7 +87,7 @@ export function chartOption(input: ChartInput, theme: ChartTheme): EChartsOption
   const grid = { left: 8, right: 14, top: legend ? 28 : 10, bottom: kind.family === 'time' ? 22 : 8, containLabel: true };
   const axes: EChartsOption = {};
   if (kind.family === 'time') {
-    axes.xAxis = { type: 'time', axisLabel: { ...text, formatter: (t: number) => fmtTime(t), hideOverlap: true }, axisLine: { lineStyle: { color: theme.border } }, splitLine: { show: false } };
+    axes.xAxis = { type: 'time', axisLabel: { ...text, formatter: TIME_LABELS, hideOverlap: true }, axisLine: { lineStyle: { color: theme.border } }, splitLine: { show: false } };
     axes.yAxis = values;
     axes.graphic = input.kind === 'area' ? [{ type: 'text', right: 14, bottom: 2, style: { text: 'now', fill: theme.muted, font: `10.5px ${theme.font}` } }] : [];
   } else if (kind.family === 'xy') {

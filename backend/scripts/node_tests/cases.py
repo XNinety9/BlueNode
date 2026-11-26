@@ -812,6 +812,13 @@ CHARTS = Family(
         Case("Heatmap takes a cell", watched(chart("heatmap"), "complete"), send={"x": "8h", "y": "Mon", "value": 3}, pick="payload.value", expect=3),
         Case("Calendar takes a day by topic", watched(chart("calendar"), "complete"), msgs=[{"topic": "2026-11-26", "payload": 12.4}], pick="topic", expect="2026-11-26"),
         Case("Calendar refuses a bad date", watched(chart("calendar"), "catch"), send={"26/11/2026": 1}, pick="error.source.type", expect="ui-chart"),
+        Case("Box plot takes numbers", watched(chart("boxplot"), "complete"), msgs=[{"payload": v} for v in (1, 5, 3)], count=3, expect=[1, 5, 3]),
+        Case("Candlesticks take numbers", watched(chart("candlestick", period=60), "complete"), send=21.5, expect=21.5),
+        Case("Sankey takes links", watched(chart("sankey"), "complete"), send=[{"from": "Solar", "to": "House", "value": 3}], expect=[{"from": "Solar", "to": "House", "value": 3}]),
+        Case("Sankey refuses a loop", watched(chart("sankey"), "catch"), send={"from": "A", "to": "A", "value": 1}, pick="error.source.type", expect="ui-chart"),
+        Case("Funnel takes labels", watched(chart("funnel"), "complete"), send={"Visits": 100, "Carts": 30}, pick="payload.Carts", expect=30),
+        Case("Treemap takes labels", watched(chart("treemap"), "complete"), send={"Heating": 12}, pick="payload.Heating", expect=12),
+        Case("Kept after restart: the setting is accepted", watched(chart("line", persist=True), "complete"), send=1, expect=1),
         Case("Histogram counts numbers", watched(chart("histogram", bins=5), "complete"), msgs=[{"payload": v} for v in (1, 2, 2)], count=3, expect=[1, 2, 2]),
     ],
 )

@@ -748,10 +748,336 @@ nodes:
     label: Charts · Calendar refuses a bad date
     property: ok
   wires: []
-- id: charts-histogram-counts-numbers-in
+- id: charts-box-plot-takes-numbers-in
   type: inject
   x: 0
   y: 1350
+  config:
+    name: Box plot takes numbers
+    once: true
+    payload: 'null'
+  wires: [[charts-box-plot-takes-numbers-feed]]
+- id: charts-box-plot-takes-numbers-feed
+  type: function
+  x: 230
+  y: 1350
+  config:
+    name: feed
+    code:
+      $file: charts/charts-box-plot-takes-numbers-feed.py
+  wires: [[charts-box-plot-takes-numbers-w]]
+- id: charts-box-plot-takes-numbers-w
+  type: ui-chart
+  x: 460
+  y: 1350
+  config:
+    group: Widgets
+    kind: boxplot
+    label: Test boxplot
+  wires: []
+- id: charts-box-plot-takes-numbers-n1
+  type: complete
+  x: 690
+  y: 1350
+  config:
+    nodes:
+    - charts-box-plot-takes-numbers-w
+  wires: [[charts-box-plot-takes-numbers-check]]
+- id: charts-box-plot-takes-numbers-check
+  type: function
+  x: 1610
+  y: 1350
+  config:
+    name: 'check: Box plot takes numbers'
+    code:
+      $file: charts/charts-box-plot-takes-numbers-check.py
+  wires: [[charts-box-plot-takes-numbers-light, charts-results, charts-report]]
+- id: charts-box-plot-takes-numbers-light
+  type: ui-light
+  x: 1840
+  y: 1350
+  config:
+    name: Box plot takes numbers
+    group: Tests
+    label: Charts · Box plot takes numbers
+    property: ok
+  wires: []
+- id: charts-candlesticks-take-numbers-in
+  type: inject
+  x: 0
+  y: 1440
+  config:
+    name: Candlesticks take numbers
+    once: true
+    payload: '21.5'
+  wires: [[charts-candlesticks-take-numbers-w]]
+- id: charts-candlesticks-take-numbers-w
+  type: ui-chart
+  x: 230
+  y: 1440
+  config:
+    group: Widgets
+    kind: candlestick
+    label: Test candlestick
+  wires: []
+- id: charts-candlesticks-take-numbers-n1
+  type: complete
+  x: 460
+  y: 1440
+  config:
+    nodes:
+    - charts-candlesticks-take-numbers-w
+  wires: [[charts-candlesticks-take-numbers-check]]
+- id: charts-candlesticks-take-numbers-check
+  type: function
+  x: 1610
+  y: 1440
+  config:
+    name: 'check: Candlesticks take numbers'
+    code:
+      $file: charts/charts-candlesticks-take-numbers-check.py
+  wires: [[charts-candlesticks-take-numbers-light, charts-results, charts-report]]
+- id: charts-candlesticks-take-numbers-light
+  type: ui-light
+  x: 1840
+  y: 1440
+  config:
+    name: Candlesticks take numbers
+    group: Tests
+    label: Charts · Candlesticks take numbers
+    property: ok
+  wires: []
+- id: charts-sankey-takes-links-in
+  type: inject
+  x: 0
+  y: 1530
+  config:
+    name: Sankey takes links
+    once: true
+    payload: '[{"from": "Solar", "to": "House", "value": 3}]'
+  wires: [[charts-sankey-takes-links-w]]
+- id: charts-sankey-takes-links-w
+  type: ui-chart
+  x: 230
+  y: 1530
+  config:
+    group: Widgets
+    kind: sankey
+    label: Test sankey
+  wires: []
+- id: charts-sankey-takes-links-n1
+  type: complete
+  x: 460
+  y: 1530
+  config:
+    nodes:
+    - charts-sankey-takes-links-w
+  wires: [[charts-sankey-takes-links-check]]
+- id: charts-sankey-takes-links-check
+  type: function
+  x: 1610
+  y: 1530
+  config:
+    name: 'check: Sankey takes links'
+    code:
+      $file: charts/charts-sankey-takes-links-check.py
+  wires: [[charts-sankey-takes-links-light, charts-results, charts-report]]
+- id: charts-sankey-takes-links-light
+  type: ui-light
+  x: 1840
+  y: 1530
+  config:
+    name: Sankey takes links
+    group: Tests
+    label: Charts · Sankey takes links
+    property: ok
+  wires: []
+- id: charts-sankey-refuses-a-loop-in
+  type: inject
+  x: 0
+  y: 1620
+  config:
+    name: Sankey refuses a loop
+    once: true
+    payload: '{"from": "A", "to": "A", "value": 1}'
+  wires: [[charts-sankey-refuses-a-loop-w]]
+- id: charts-sankey-refuses-a-loop-w
+  type: ui-chart
+  x: 230
+  y: 1620
+  config:
+    group: Widgets
+    kind: sankey
+    label: Test sankey
+  wires: []
+- id: charts-sankey-refuses-a-loop-n1
+  type: catch
+  x: 460
+  y: 1620
+  config:
+    scope: selected nodes
+    nodes:
+    - charts-sankey-refuses-a-loop-w
+  wires: [[charts-sankey-refuses-a-loop-check]]
+- id: charts-sankey-refuses-a-loop-check
+  type: function
+  x: 1610
+  y: 1620
+  config:
+    name: 'check: Sankey refuses a loop'
+    code:
+      $file: charts/charts-sankey-refuses-a-loop-check.py
+  wires: [[charts-sankey-refuses-a-loop-light, charts-results, charts-report]]
+- id: charts-sankey-refuses-a-loop-light
+  type: ui-light
+  x: 1840
+  y: 1620
+  config:
+    name: Sankey refuses a loop
+    group: Tests
+    label: Charts · Sankey refuses a loop
+    property: ok
+  wires: []
+- id: charts-funnel-takes-labels-in
+  type: inject
+  x: 0
+  y: 1710
+  config:
+    name: Funnel takes labels
+    once: true
+    payload: '{"Visits": 100, "Carts": 30}'
+  wires: [[charts-funnel-takes-labels-w]]
+- id: charts-funnel-takes-labels-w
+  type: ui-chart
+  x: 230
+  y: 1710
+  config:
+    group: Widgets
+    kind: funnel
+    label: Test funnel
+  wires: []
+- id: charts-funnel-takes-labels-n1
+  type: complete
+  x: 460
+  y: 1710
+  config:
+    nodes:
+    - charts-funnel-takes-labels-w
+  wires: [[charts-funnel-takes-labels-check]]
+- id: charts-funnel-takes-labels-check
+  type: function
+  x: 1610
+  y: 1710
+  config:
+    name: 'check: Funnel takes labels'
+    code:
+      $file: charts/charts-funnel-takes-labels-check.py
+  wires: [[charts-funnel-takes-labels-light, charts-results, charts-report]]
+- id: charts-funnel-takes-labels-light
+  type: ui-light
+  x: 1840
+  y: 1710
+  config:
+    name: Funnel takes labels
+    group: Tests
+    label: Charts · Funnel takes labels
+    property: ok
+  wires: []
+- id: charts-treemap-takes-labels-in
+  type: inject
+  x: 0
+  y: 1800
+  config:
+    name: Treemap takes labels
+    once: true
+    payload: '{"Heating": 12}'
+  wires: [[charts-treemap-takes-labels-w]]
+- id: charts-treemap-takes-labels-w
+  type: ui-chart
+  x: 230
+  y: 1800
+  config:
+    group: Widgets
+    kind: treemap
+    label: Test treemap
+  wires: []
+- id: charts-treemap-takes-labels-n1
+  type: complete
+  x: 460
+  y: 1800
+  config:
+    nodes:
+    - charts-treemap-takes-labels-w
+  wires: [[charts-treemap-takes-labels-check]]
+- id: charts-treemap-takes-labels-check
+  type: function
+  x: 1610
+  y: 1800
+  config:
+    name: 'check: Treemap takes labels'
+    code:
+      $file: charts/charts-treemap-takes-labels-check.py
+  wires: [[charts-treemap-takes-labels-light, charts-results, charts-report]]
+- id: charts-treemap-takes-labels-light
+  type: ui-light
+  x: 1840
+  y: 1800
+  config:
+    name: Treemap takes labels
+    group: Tests
+    label: Charts · Treemap takes labels
+    property: ok
+  wires: []
+- id: charts-kept-after-restart-the-setting-is-accept-in
+  type: inject
+  x: 0
+  y: 1890
+  config:
+    name: 'Kept after restart: the setting is accepted'
+    once: true
+    payload: '1'
+  wires: [[charts-kept-after-restart-the-setting-is-accept-w]]
+- id: charts-kept-after-restart-the-setting-is-accept-w
+  type: ui-chart
+  x: 230
+  y: 1890
+  config:
+    group: Widgets
+    kind: line
+    label: Test line
+    persist: true
+  wires: []
+- id: charts-kept-after-restart-the-setting-is-accept-n1
+  type: complete
+  x: 460
+  y: 1890
+  config:
+    nodes:
+    - charts-kept-after-restart-the-setting-is-accept-w
+  wires: [[charts-kept-after-restart-the-setting-is-accept-check]]
+- id: charts-kept-after-restart-the-setting-is-accept-check
+  type: function
+  x: 1610
+  y: 1890
+  config:
+    name: 'check: Kept after restart: the setting is accepted'
+    code:
+      $file: charts/charts-kept-after-restart-the-setting-is-accept-check.py
+  wires: [[charts-kept-after-restart-the-setting-is-accept-light, charts-results, charts-report]]
+- id: charts-kept-after-restart-the-setting-is-accept-light
+  type: ui-light
+  x: 1840
+  y: 1890
+  config:
+    name: 'Kept after restart: the setting is accepted'
+    group: Tests
+    label: 'Charts · Kept after restart: the setting is accepted'
+    property: ok
+  wires: []
+- id: charts-histogram-counts-numbers-in
+  type: inject
+  x: 0
+  y: 1980
   config:
     name: Histogram counts numbers
     once: true
@@ -760,7 +1086,7 @@ nodes:
 - id: charts-histogram-counts-numbers-feed
   type: function
   x: 230
-  y: 1350
+  y: 1980
   config:
     name: feed
     code:
@@ -769,7 +1095,7 @@ nodes:
 - id: charts-histogram-counts-numbers-w
   type: ui-chart
   x: 460
-  y: 1350
+  y: 1980
   config:
     group: Widgets
     kind: histogram
@@ -779,7 +1105,7 @@ nodes:
 - id: charts-histogram-counts-numbers-n1
   type: complete
   x: 690
-  y: 1350
+  y: 1980
   config:
     nodes:
     - charts-histogram-counts-numbers-w
@@ -787,7 +1113,7 @@ nodes:
 - id: charts-histogram-counts-numbers-check
   type: function
   x: 1610
-  y: 1350
+  y: 1980
   config:
     name: 'check: Histogram counts numbers'
     code:
@@ -796,7 +1122,7 @@ nodes:
 - id: charts-histogram-counts-numbers-light
   type: ui-light
   x: 1840
-  y: 1350
+  y: 1980
   config:
     name: Histogram counts numbers
     group: Tests

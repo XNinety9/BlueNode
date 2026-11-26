@@ -321,7 +321,7 @@ const sankey: Kind = {
     return [
       {
         type: 'sankey',
-        data: nodes.map((n) => ({ name: n })),
+        data: nodes.map((n, i) => ({ name: n, itemStyle: { color: colour(ctx, i) } })),
         links: links.map((l) => ({ source: l.from, target: l.to, value: l.value })),
         left: 8,
         right: 90,

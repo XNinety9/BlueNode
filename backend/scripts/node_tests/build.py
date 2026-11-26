@@ -423,7 +423,22 @@ def on_message(msg, send):
     return {"payload": {(today - datetime.timedelta(days=i)).isoformat(): round(8 + 4 * math.cos(i / 9) + (i % 7 > 4) * 3, 1)
                         for i in range(120)}}
 """,
+    "links": """def on_message(msg, send):
+    return {"payload": [{"from": "Solar", "to": "House", "value": 3.2}, {"from": "Solar", "to": "Battery", "value": 1.4},
+                        {"from": "Grid", "to": "House", "value": 1.1}, {"from": "Battery", "to": "House", "value": 0.6},
+                        {"from": "House", "to": "Heating", "value": 2.3}, {"from": "House", "to": "Appliances", "value": 2.6}]}
+""",
 }
+# a candlestick builds its candles over time: a value every second, a candle every 5 s
+CANDLE_FEED = """import random
+
+
+def on_message(msg, send):
+    last = context.get("last", 20.0)
+    value = round(last + random.uniform(-1, 1), 2)
+    context.set("last", value)
+    return {"payload": value}
+"""
 CHARTS_PAGE = "Charts"
 
 
@@ -439,11 +454,18 @@ def build_chart_kinds(built: Built) -> None:
         defs.append(node(f"{flow}-go-{shape}", "inject", flow, {"name": f"{shape} data", "once": True}, 0, i * ROW, [[feeds[shape]]]))
     charts: dict[str, list[str]] = {shape: [] for shape in CHART_SAMPLES}
     for j, (name, kind) in enumerate(KINDS.items()):
-        if kind.shape not in CHART_SAMPLES:
-            continue
         cid = f"{flow}-{name}"
-        charts[kind.shape].append(cid)
-        defs.append(node(cid, "ui-chart", flow, {"name": kind.label, "group": CHARTS_PAGE, "label": kind.label, "kind": name}, 2 * COL, j * ROW * 0.6))
+        cfg = {"name": kind.label, "group": CHARTS_PAGE, "label": kind.label, "kind": name}
+        if name == "candlestick":
+            cfg["period"] = 5
+            tick = f"{flow}-sample-tick"
+            defs.append(node(tick, "inject", flow, {"name": "every second", "repeat": "interval", "interval": 1, "once": True}, 0, len(CHART_SAMPLES) * ROW, [[f"{flow}-sample-walk"]]))
+            defs.append(node(f"{flow}-sample-walk", "function", flow, {"name": "random walk", "code": CANDLE_FEED}, COL, len(CHART_SAMPLES) * ROW, [[cid]]))
+        elif kind.shape in CHART_SAMPLES:
+            charts[kind.shape].append(cid)
+        else:
+            continue
+        defs.append(node(cid, "ui-chart", flow, cfg, 2 * COL, j * ROW * 0.6))
         built.charts.append((cid, name))
     for i, (shape, code) in enumerate(CHART_SAMPLES.items()):
         defs.append(node(feeds[shape], "function", flow, {"name": f"sample {shape}", "code": code}, COL, i * ROW, [charts[shape]]))
@@ -506,7 +528,7 @@ def main() -> None:
     ROOT.mkdir(parents=True, exist_ok=True)
     order = [f.id for f in built.flows]
     write_file(ROOT / "bluenode.yaml", yaml.safe_dump({"name": "node-tests", "flows": order}, sort_keys=False))
-    write_file(ROOT / ".gitignore", ".test-files/\n")
+    write_file(ROOT / ".gitignore", ".test-files/\ncharts/\n")  # charts/: the chart kept after restart
     project = Project(ROOT, default_registry())
     project.save_flows(built.flows, [build_subflow(s) for s in SUBFLOWS])
     project.save_dashboard(dashboard(built))

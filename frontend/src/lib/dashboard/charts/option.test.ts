@@ -287,3 +287,18 @@ describe('chartOption: lot 3', () => {
     expect(chartOption(val('sankey', 'links', { links: [] }), theme)).toBeNull();
   });
 });
+
+describe('time labels and sankey colours', () => {
+  it('the time axis shows seconds when points are seconds apart (ECharts picks the level)', () => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const f = (chartOption(time('line'), theme) as any).xAxis.axisLabel.formatter;
+    expect(typeof f).toBe('object');
+    expect(f.second).toContain('{ss}');
+    expect(f.minute).not.toContain('{ss}');
+  });
+
+  it('sankey nodes take the theme palette', () => {
+    const s = seriesOf(chartOption(val('sankey', 'links', { links: [{ from: 'A', to: 'B', value: 1 }] }), theme)!)[0];
+    expect(s.data.map((n: { itemStyle: { color: string } }) => n.itemStyle.color)).toEqual([theme.palette[0], theme.palette[1]]);
+  });
+});

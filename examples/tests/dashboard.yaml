@@ -1100,9 +1100,44 @@ layouts:
     y: 60
     w: 3
     h: 1
-  - id: charts-histogram-counts-numbers-light
+  - id: charts-box-plot-takes-numbers-light
     x: 9
     y: 60
+    w: 3
+    h: 1
+  - id: charts-candlesticks-take-numbers-light
+    x: 0
+    y: 61
+    w: 3
+    h: 1
+  - id: charts-sankey-takes-links-light
+    x: 3
+    y: 61
+    w: 3
+    h: 1
+  - id: charts-sankey-refuses-a-loop-light
+    x: 6
+    y: 61
+    w: 3
+    h: 1
+  - id: charts-funnel-takes-labels-light
+    x: 9
+    y: 61
+    w: 3
+    h: 1
+  - id: charts-treemap-takes-labels-light
+    x: 0
+    y: 62
+    w: 3
+    h: 1
+  - id: charts-kept-after-restart-the-setting-is-accept-light
+    x: 3
+    y: 62
+    w: 3
+    h: 1
+  - id: charts-histogram-counts-numbers-light
+    x: 6
+    y: 62
     w: 3
     h: 1
   Widgets:
@@ -1281,9 +1316,44 @@ layouts:
     y: 28
     w: 3
     h: 2
-  - id: charts-histogram-counts-numbers-w
+  - id: charts-box-plot-takes-numbers-w
     x: 9
     y: 28
+    w: 3
+    h: 2
+  - id: charts-candlesticks-take-numbers-w
+    x: 0
+    y: 30
+    w: 3
+    h: 2
+  - id: charts-sankey-takes-links-w
+    x: 3
+    y: 30
+    w: 3
+    h: 2
+  - id: charts-sankey-refuses-a-loop-w
+    x: 6
+    y: 30
+    w: 3
+    h: 2
+  - id: charts-funnel-takes-labels-w
+    x: 9
+    y: 30
+    w: 3
+    h: 2
+  - id: charts-treemap-takes-labels-w
+    x: 0
+    y: 32
+    w: 3
+    h: 2
+  - id: charts-kept-after-restart-the-setting-is-accept-w
+    x: 3
+    y: 32
+    w: 3
+    h: 2
+  - id: charts-histogram-counts-numbers-w
+    x: 6
+    y: 32
     w: 3
     h: 2
   Charts:
@@ -1322,64 +1392,89 @@ layouts:
     y: 9
     w: 6
     h: 3
-  - id: chart-kinds-bars
+  - id: chart-kinds-boxplot
     x: 6
     y: 9
     w: 6
     h: 3
-  - id: chart-kinds-hbars
+  - id: chart-kinds-candlestick
     x: 0
     y: 12
+    w: 6
+    h: 3
+  - id: chart-kinds-bars
+    x: 6
+    y: 12
+    w: 6
+    h: 3
+  - id: chart-kinds-hbars
+    x: 0
+    y: 15
     w: 6
     h: 3
   - id: chart-kinds-grouped-bars
     x: 6
-    y: 12
+    y: 15
     w: 6
     h: 3
   - id: chart-kinds-stacked-bars
     x: 0
-    y: 15
+    y: 18
     w: 6
     h: 3
   - id: chart-kinds-pie
     x: 6
-    y: 15
+    y: 18
     w: 4
     h: 4
   - id: chart-kinds-donut
     x: 0
-    y: 19
+    y: 22
     w: 4
     h: 4
   - id: chart-kinds-radar
     x: 4
-    y: 19
+    y: 22
     w: 4
     h: 4
-  - id: chart-kinds-scatter
+  - id: chart-kinds-funnel
+    x: 8
+    y: 22
+    w: 4
+    h: 4
+  - id: chart-kinds-treemap
     x: 0
-    y: 23
+    y: 26
+    w: 6
+    h: 4
+  - id: chart-kinds-scatter
+    x: 6
+    y: 26
     w: 6
     h: 3
   - id: chart-kinds-bubble
-    x: 6
-    y: 23
+    x: 0
+    y: 30
     w: 6
     h: 3
   - id: chart-kinds-xy-line
-    x: 0
-    y: 26
+    x: 6
+    y: 30
     w: 6
     h: 3
   - id: chart-kinds-heatmap
-    x: 6
-    y: 26
+    x: 0
+    y: 33
     w: 6
     h: 4
   - id: chart-kinds-calendar
+    x: 6
+    y: 33
+    w: 6
+    h: 4
+  - id: chart-kinds-sankey
     x: 0
-    y: 30
+    y: 37
     w: 6
     h: 4
   Light colours:
