@@ -42,6 +42,8 @@ def main() -> None:
     ui_dir = ui.resolve() if ui else None
     # relative paths in nodes (e.g. File out "errors.log") are relative to the project
     os.chdir(project)
+    # flows can call their own server: ${BLUENODE_PORT} is the port really served, even with --port
+    os.environ["BLUENODE_PORT"] = str(args.port)
     app = create_app(project, ui_dir)
     print(f"BlueNode — project {project} — http://localhost:{args.port}")  # noqa: T201
     uvicorn.run(app, host=args.host, port=args.port, log_level="warning")
