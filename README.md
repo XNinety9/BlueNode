@@ -84,7 +84,8 @@ cd frontend && npm run check       # type-check the UI
 
 **The test project** `examples/tests` checks every node end to end, in real flows: about 190 checks,
 one per behaviour, each a row "inject → node(s) under test → check → Light". Open it with
-`uv run bluenode run ../examples/tests` (the tab MQTT needs a broker on `localhost:1883`): the
+`cd backend && uv run python scripts/node_tests/run.py` (add `--build` to regenerate it first): it
+starts a small MQTT broker on `localhost:1883` when none runs there, then the project. The
 dashboard page **Tests** has one Light per check and a summary, the page **Widgets** the widgets under
 test. `backend/tests/test_example_tests.py` serves it for real (with a small in-memory MQTT broker)
 and requires every check to be green. The project is generated: add a case to
