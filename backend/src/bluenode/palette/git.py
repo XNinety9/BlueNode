@@ -32,7 +32,7 @@ from ..project import ignore_in_git, write_file
 from ..studio.service import NAME_RE, Studio, pack_package
 from . import deps
 from .files import WARNING, first_error, problems_of
-from ..widgets import check_folder as check_widgets
+from ..widgets import BUILTIN, check_folder as check_widgets
 
 WARNING_DEPS = (
     "This code, and the Python packages it lists, will run on the BlueNode server, with the server's rights. "
@@ -113,7 +113,7 @@ def pack_name(url: str, taken: set[str]) -> str:
 
 def _taken(studio: Studio) -> set[str]:
     names = {p.name for p in studio.packs_dir.iterdir()} if studio.packs_dir.is_dir() else set()
-    return names | set(_records(studio))
+    return names | set(_records(studio)) | {BUILTIN}  # bluenode/<name> are BlueNode's own widgets
 
 
 def _types(studio: Studio, pack: str) -> list[str]:

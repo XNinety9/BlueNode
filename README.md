@@ -190,6 +190,13 @@ another node shows its status and last message.
 the KO color, and any CSS color is shown as is; `msg.label` overrides its text, and **Property** picks
 which message property is read (e.g. `ok`).
 
+**Ready-made widgets** — **Clock** (hands or digits; a click switches), **Timer** (a countdown with preset
+buttons, run by the server: its **done** output fires even with no dashboard open), **Calendar** (a month,
+your events — `{"2026-12-24": "Christmas Eve"}` — and optionally France's public holidays; a click on a day
+sends it out) and **Alerts** (a list to acknowledge: a text, `{level, text, source}` or a Catch node's
+message adds one; wire a Link in to collect alerts from every tab). They are HTML widgets shipped with
+BlueNode (`bluenode/clock`…, read-only); the Widgets tab of `examples/home` uses all four.
+
 **Custom widgets** — a widget with its own look: one file `widgets/<name>.html` in the project (HTML, CSS and
 JavaScript inline; an SVG pasted in, images as `data:` URLs; 2 MB at most), made in the Node Studio or by an
 AI. Show it with a **Custom widget** node: it keeps one value per message topic (`topic` `salon`, `payload`

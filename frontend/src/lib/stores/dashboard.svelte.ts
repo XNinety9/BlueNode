@@ -25,6 +25,7 @@ const DEFAULT_SIZE: Record<string, { w: number; h: number }> = {
   flow: { w: 6, h: 3 },
   light: { w: 3, h: 2 },
   html: { w: 4, h: 3 },
+  'html:bluenode/calendar': { w: 4, h: 5 },
 };
 
 let saveTimer: ReturnType<typeof setTimeout> | undefined;
@@ -105,7 +106,7 @@ class DashboardStore {
 
   place(id: string, type: string) {
     const kind = this.widgetOf(type) ?? '';
-    const size = DEFAULT_SIZE[kind.startsWith('html') ? 'html' : kind] ?? { w: 3, h: 2 };
+    const size = DEFAULT_SIZE[kind] ?? DEFAULT_SIZE[kind.startsWith('html') ? 'html' : kind] ?? { w: 3, h: 2 };
     for (let y = 0; y < 100; y++) {
       for (let x = 0; x <= COLS - size.w; x++) {
         const p = { id, x, y, ...size };

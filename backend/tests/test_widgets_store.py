@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from bluenode.widgets import AI_MARKER, MAX_BYTES, WidgetError, WidgetInfo, WidgetNotFound, WidgetStore
+from bluenode.widgets import AI_MARKER, BUILTIN, BUILTIN_DIR, MAX_BYTES, WidgetError, WidgetInfo, WidgetNotFound, WidgetStore
 
 
 def store(root: Path) -> WidgetStore:
@@ -100,3 +100,36 @@ def test_rename(tmp_path: Path) -> None:
         s.rename("b", "c")  # never overwrites
     with pytest.raises(WidgetNotFound):
         s.rename("nope", "d")
+
+
+# ------------------------------------------------------------------ BlueNode's own widgets
+
+
+def test_bluenode_widgets_are_read_only_and_not_listed(tmp_path: Path) -> None:
+    builtin = tmp_path / "builtin"
+    builtin.mkdir()
+    (builtin / "clock.html").write_text("<p>tick</p>")
+    s = WidgetStore(tmp_path, tmp_path / "nodes" / "packs", builtin)
+    assert s.read("bluenode/clock") == "<p>tick</p>" and s.exists("bluenode/clock")
+    assert s.resolve("bluenode/clock", None) == "bluenode/clock"
+    assert not s.exists("bluenode/other")
+    assert s.list() == []
+    with pytest.raises(WidgetError, match="belongs to BlueNode"):
+        s.write("bluenode/clock", "<p/>")
+    with pytest.raises(WidgetError):
+        s.delete("bluenode/clock")
+
+
+def test_a_pack_folder_named_bluenode_does_not_shadow_them(tmp_path: Path) -> None:
+    fake = tmp_path / "nodes" / "packs" / BUILTIN / "widgets"
+    fake.mkdir(parents=True)
+    (fake / "clock.html").write_text("<p>not ours</p>")
+    s = WidgetStore(tmp_path, tmp_path / "nodes" / "packs", tmp_path / "none")
+    assert not s.exists("bluenode/clock") and s.list() == []
+
+
+def test_the_package_ships_the_four_widgets() -> None:
+    assert sorted(p.stem for p in BUILTIN_DIR.glob("*.html")) == ["alerts", "calendar", "clock", "timer"]
+    for p in BUILTIN_DIR.glob("*.html"):
+        html = p.read_text()
+        assert "bluenode.onValue" in html and AI_MARKER not in html

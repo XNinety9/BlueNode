@@ -327,3 +327,14 @@ def test_ext_transport_never_runs_a_command(client: TestClient, tmp_path: Path) 
     r = client.post(PREVIEW, json={"url": f"ext::{script}"})
     assert r.status_code == 400, r.text
     assert not (tmp_path / "pwned").exists()
+
+
+def test_a_repository_named_bluenode_gets_another_pack_name(client: TestClient, tmp_path: Path) -> None:
+    """bluenode/<name> are BlueNode's own widgets: no pack may be called bluenode."""
+    bare = tmp_path / "remote" / "bluenode.git"
+    bare.parent.mkdir()
+    git(tmp_path, "init", "-q", "--bare", "-b", "main", str(bare))
+    work = author(tmp_path, bare)
+    publish(work, {"demo_node.py": node("demo-pack-node")})
+    p = client.post(PREVIEW, json={"url": str(bare)}).json()
+    assert p["name"] == "bluenode-2"

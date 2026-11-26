@@ -1,7 +1,8 @@
 """HTML widgets: one file per dashboard widget, with its own look.
 
 `widgets/<name>.html` in the project; a pack may ship `widgets/<name>.html` at its root, named
-`<pack>/<name>` and read-only. The dashboard shows a widget in a sandboxed iframe (see the frontend's
+`<pack>/<name>` and read-only. BlueNode's own widgets (those of the built-in Clock, Timer… nodes) are
+`bluenode/<name>`, read-only too, in `assets/widgets/` of the package. The dashboard shows a widget in a sandboxed iframe (see the frontend's
 `htmlwidget.ts`); here are the files, their names, their size, and who may change them: a widget an AI
 wrote through the MCP starts with `AI_MARKER`, and the AI may change only those.
 """
@@ -9,6 +10,7 @@ wrote through the MCP starts with `AI_MARKER`, and the AI may change only those.
 from __future__ import annotations
 
 import re
+import sys
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -21,6 +23,9 @@ NAME_RE = re.compile(r"^[a-z][a-z0-9_-]{0,63}$")
 PACK_RE = re.compile(r"^[a-z][a-z0-9_-]{0,63}$")  # the palette's pack name rule
 DIR = "widgets"
 SUFFIX = ".html"
+BUILTIN = "bluenode"  # the "pack" name of BlueNode's own widgets: no pack may take it
+# the frozen desktop app unpacks the package's assets/ at the root of its bundle
+BUILTIN_DIR = Path(getattr(sys, "_MEIPASS", Path(__file__).parent)) / "assets" / DIR
 
 
 class WidgetError(ValueError):
@@ -52,9 +57,10 @@ def check_name(name: str) -> str:
 
 
 class WidgetStore:
-    def __init__(self, root: Path, packs_dir: Path) -> None:
+    def __init__(self, root: Path, packs_dir: Path, builtin_dir: Path = BUILTIN_DIR) -> None:
         self.dir = root / DIR
         self.packs_dir = packs_dir
+        self.builtin_dir = builtin_dir
 
     # ------------------------------------------------------------------ reading
 
@@ -63,6 +69,8 @@ class WidgetStore:
         pack, sep, short = name.rpartition("/")
         if not NAME_RE.match(short) or (sep and not PACK_RE.match(pack)):
             raise WidgetNotFound(name)
+        if sep and pack == BUILTIN:
+            return self.builtin_dir / f"{short}{SUFFIX}", pack
         if sep:
             return self.packs_dir / pack / DIR / f"{short}{SUFFIX}", pack
         return self.dir / f"{short}{SUFFIX}", None
@@ -89,10 +97,11 @@ class WidgetStore:
         return WidgetInfo(name, path.stat().st_size, owner_of(head), pack)
 
     def list(self) -> list[WidgetInfo]:
+        """The project's widgets and the packs' (BlueNode's own belong to their nodes: not listed)."""
         out = [self._info(p.stem, p, None) for p in self._files(self.dir)]
         if self.packs_dir.is_dir():
             for pack in sorted(self.packs_dir.iterdir()):
-                if pack.is_dir() and not pack.is_symlink() and PACK_RE.match(pack.name):
+                if pack.is_dir() and not pack.is_symlink() and PACK_RE.match(pack.name) and pack.name != BUILTIN:
                     out += [self._info(f"{pack.name}/{p.stem}", p, pack.name) for p in self._files(pack / DIR)]
         return out
 
@@ -115,7 +124,8 @@ class WidgetStore:
     def _own(self, name: str) -> Path:
         """The project file of `name`, for a change; pack widgets are read-only."""
         if "/" in name:
-            raise WidgetError(f"widget {name!r} belongs to a pack: it is read-only")
+            owner = "BlueNode" if name.startswith(f"{BUILTIN}/") else "a pack"
+            raise WidgetError(f"widget {name!r} belongs to {owner}: it is read-only")
         return self.dir / f"{check_name(name)}{SUFFIX}"
 
     def write(self, name: str, html: str, *, as_ai: bool = False) -> WidgetInfo:
