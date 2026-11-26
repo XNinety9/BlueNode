@@ -1,0 +1,358 @@
+id: widgets
+label: Dashboard widgets
+nodes:
+- id: widgets-about
+  type: comment
+  x: 0
+  y: -90
+  config:
+    name: Dashboard widgets
+    text: 'Widgets of the page Widgets: inputs pass through, statuses and completions are checked (their
+      drawing is not).'
+  wires: []
+- id: widgets-results
+  type: debug
+  x: 1840
+  y: -90
+  config:
+    name: Results
+  wires: []
+- id: widgets-report
+  type: link-out
+  x: 2070
+  y: -90
+  config:
+    name: to the summary
+    channel: node-tests-results
+  wires: []
+- id: widgets-button-passes-its-input-in
+  type: inject
+  x: 0
+  y: 0
+  config:
+    name: Button passes its input
+    once: true
+    payload: '5'
+  wires: [[widgets-button-passes-its-input-n0]]
+- id: widgets-button-passes-its-input-n0
+  type: ui-button
+  x: 230
+  y: 0
+  config:
+    group: Widgets
+    label: Test button
+  wires: [[widgets-button-passes-its-input-check]]
+- id: widgets-button-passes-its-input-check
+  type: function
+  x: 1610
+  y: 0
+  config:
+    name: 'check: Button passes its input'
+    code:
+      $file: widgets/widgets-button-passes-its-input-check.py
+  wires: [[widgets-button-passes-its-input-light, widgets-results, widgets-report]]
+- id: widgets-button-passes-its-input-light
+  type: ui-light
+  x: 1840
+  y: 0
+  config:
+    name: Button passes its input
+    group: Tests
+    label: Dashboard widgets · Button passes its input
+    property: ok
+  wires: []
+- id: widgets-slider-passes-its-input-in
+  type: inject
+  x: 0
+  y: 90
+  config:
+    name: Slider passes its input
+    once: true
+    payload: '"42"'
+  wires: [[widgets-slider-passes-its-input-n0]]
+- id: widgets-slider-passes-its-input-n0
+  type: ui-slider
+  x: 230
+  y: 90
+  config:
+    group: Widgets
+    label: Test slider
+  wires: [[widgets-slider-passes-its-input-check]]
+- id: widgets-slider-passes-its-input-check
+  type: function
+  x: 1610
+  y: 90
+  config:
+    name: 'check: Slider passes its input'
+    code:
+      $file: widgets/widgets-slider-passes-its-input-check.py
+  wires: [[widgets-slider-passes-its-input-light, widgets-results, widgets-report]]
+- id: widgets-slider-passes-its-input-light
+  type: ui-light
+  x: 1840
+  y: 90
+  config:
+    name: Slider passes its input
+    group: Tests
+    label: Dashboard widgets · Slider passes its input
+    property: ok
+  wires: []
+- id: widgets-switch-passes-its-input-in
+  type: inject
+  x: 0
+  y: 180
+  config:
+    name: Switch passes its input
+    once: true
+    payload: '"on"'
+  wires: [[widgets-switch-passes-its-input-n0]]
+- id: widgets-switch-passes-its-input-n0
+  type: ui-switch
+  x: 230
+  y: 180
+  config:
+    group: Widgets
+    label: Test switch
+  wires: [[widgets-switch-passes-its-input-check]]
+- id: widgets-switch-passes-its-input-check
+  type: function
+  x: 1610
+  y: 180
+  config:
+    name: 'check: Switch passes its input'
+    code:
+      $file: widgets/widgets-switch-passes-its-input-check.py
+  wires: [[widgets-switch-passes-its-input-light, widgets-results, widgets-report]]
+- id: widgets-switch-passes-its-input-light
+  type: ui-light
+  x: 1840
+  y: 180
+  config:
+    name: Switch passes its input
+    group: Tests
+    label: Dashboard widgets · Switch passes its input
+    property: ok
+  wires: []
+- id: widgets-text-shows-the-message-in
+  type: inject
+  x: 0
+  y: 270
+  config:
+    name: Text shows the message
+    once: true
+    payload: '21.5'
+  wires: [[widgets-text-shows-the-message-w]]
+- id: widgets-text-shows-the-message-w
+  type: ui-text
+  x: 230
+  y: 270
+  config:
+    group: Widgets
+    label: Test text
+    format: '{{ payload }} °C'
+  wires: []
+- id: widgets-text-shows-the-message-n1
+  type: complete
+  x: 460
+  y: 270
+  config:
+    nodes:
+    - widgets-text-shows-the-message-w
+  wires: [[widgets-text-shows-the-message-check]]
+- id: widgets-text-shows-the-message-check
+  type: function
+  x: 1610
+  y: 270
+  config:
+    name: 'check: Text shows the message'
+    code:
+      $file: widgets/widgets-text-shows-the-message-check.py
+  wires: [[widgets-text-shows-the-message-light, widgets-results, widgets-report]]
+- id: widgets-text-shows-the-message-light
+  type: ui-light
+  x: 1840
+  y: 270
+  config:
+    name: Text shows the message
+    group: Tests
+    label: Dashboard widgets · Text shows the message
+    property: ok
+  wires: []
+- id: widgets-gauge-refuses-text-in
+  type: inject
+  x: 0
+  y: 360
+  config:
+    name: Gauge refuses text
+    once: true
+    payload: '"warm"'
+  wires: [[widgets-gauge-refuses-text-w]]
+- id: widgets-gauge-refuses-text-w
+  type: ui-gauge
+  x: 230
+  y: 360
+  config:
+    group: Widgets
+    label: Test gauge
+  wires: []
+- id: widgets-gauge-refuses-text-n1
+  type: status
+  x: 460
+  y: 360
+  config:
+    scope: selected nodes
+    nodes:
+    - widgets-gauge-refuses-text-w
+  wires: [[widgets-gauge-refuses-text-check]]
+- id: widgets-gauge-refuses-text-check
+  type: function
+  x: 1610
+  y: 360
+  config:
+    name: 'check: Gauge refuses text'
+    code:
+      $file: widgets/widgets-gauge-refuses-text-check.py
+  wires: [[widgets-gauge-refuses-text-light, widgets-results, widgets-report]]
+- id: widgets-gauge-refuses-text-light
+  type: ui-light
+  x: 1840
+  y: 360
+  config:
+    name: Gauge refuses text
+    group: Tests
+    label: Dashboard widgets · Gauge refuses text
+    property: ok
+  wires: []
+- id: widgets-gauge-takes-a-number-in
+  type: inject
+  x: 0
+  y: 450
+  config:
+    name: Gauge takes a number
+    once: true
+    payload: '42'
+  wires: [[widgets-gauge-takes-a-number-w]]
+- id: widgets-gauge-takes-a-number-w
+  type: ui-gauge
+  x: 230
+  y: 450
+  config:
+    group: Widgets
+    label: Test gauge 2
+  wires: []
+- id: widgets-gauge-takes-a-number-n1
+  type: complete
+  x: 460
+  y: 450
+  config:
+    nodes:
+    - widgets-gauge-takes-a-number-w
+  wires: [[widgets-gauge-takes-a-number-check]]
+- id: widgets-gauge-takes-a-number-check
+  type: function
+  x: 1610
+  y: 450
+  config:
+    name: 'check: Gauge takes a number'
+    code:
+      $file: widgets/widgets-gauge-takes-a-number-check.py
+  wires: [[widgets-gauge-takes-a-number-light, widgets-results, widgets-report]]
+- id: widgets-gauge-takes-a-number-light
+  type: ui-light
+  x: 1840
+  y: 450
+  config:
+    name: Gauge takes a number
+    group: Tests
+    label: Dashboard widgets · Gauge takes a number
+    property: ok
+  wires: []
+- id: widgets-chart-ignores-text-in
+  type: inject
+  x: 0
+  y: 540
+  config:
+    name: Chart ignores text
+    once: true
+    payload: '"warm"'
+  wires: [[widgets-chart-ignores-text-w]]
+- id: widgets-chart-ignores-text-w
+  type: ui-chart
+  x: 230
+  y: 540
+  config:
+    group: Widgets
+    label: Test chart
+  wires: []
+- id: widgets-chart-ignores-text-n1
+  type: status
+  x: 460
+  y: 540
+  config:
+    scope: selected nodes
+    nodes:
+    - widgets-chart-ignores-text-w
+  wires: [[widgets-chart-ignores-text-check]]
+- id: widgets-chart-ignores-text-check
+  type: function
+  x: 1610
+  y: 540
+  config:
+    name: 'check: Chart ignores text'
+    code:
+      $file: widgets/widgets-chart-ignores-text-check.py
+  wires: [[widgets-chart-ignores-text-light, widgets-results, widgets-report]]
+- id: widgets-chart-ignores-text-light
+  type: ui-light
+  x: 1840
+  y: 540
+  config:
+    name: Chart ignores text
+    group: Tests
+    label: Dashboard widgets · Chart ignores text
+    property: ok
+  wires: []
+- id: widgets-notification-in
+  type: inject
+  x: 0
+  y: 630
+  config:
+    name: Notification
+    once: true
+    payload: '"Node tests: a notification"'
+  wires: [[widgets-notification-w]]
+- id: widgets-notification-w
+  type: ui-notification
+  x: 230
+  y: 630
+  config:
+    level: success
+    duration: 1
+  wires: []
+- id: widgets-notification-n1
+  type: complete
+  x: 460
+  y: 630
+  config:
+    nodes:
+    - widgets-notification-w
+  wires: [[widgets-notification-check]]
+- id: widgets-notification-check
+  type: function
+  x: 1610
+  y: 630
+  config:
+    name: 'check: Notification'
+    code:
+      $file: widgets/widgets-notification-check.py
+  wires: [[widgets-notification-light, widgets-results, widgets-report]]
+- id: widgets-notification-light
+  type: ui-light
+  x: 1840
+  y: 630
+  config:
+    name: Notification
+    group: Tests
+    label: Dashboard widgets · Notification
+    property: ok
+  wires: []

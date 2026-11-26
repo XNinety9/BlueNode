@@ -1,0 +1,405 @@
+id: events
+label: Catch, Status, Complete
+nodes:
+- id: events-about
+  type: comment
+  x: 0
+  y: -90
+  config:
+    name: Catch, Status, Complete
+    text: 'Nodes that watch the others: errors (Catch), statuses (Status), messages finished (Complete).'
+  wires: []
+- id: events-results
+  type: debug
+  x: 1840
+  y: -90
+  config:
+    name: Results
+  wires: []
+- id: events-report
+  type: link-out
+  x: 2070
+  y: -90
+  config:
+    name: to the summary
+    channel: node-tests-results
+  wires: []
+- id: events-catch-the-error-message-in
+  type: inject
+  x: 0
+  y: 0
+  config:
+    name: Catch the error message
+    once: true
+    payload: '3'
+  wires: [[events-catch-the-error-message-bad]]
+- id: events-catch-the-error-message-bad
+  type: function
+  x: 230
+  y: 0
+  config:
+    code:
+      $file: events/events-catch-the-error-message-bad.py
+  wires: [[]]
+- id: events-catch-the-error-message-n1
+  type: catch
+  x: 460
+  y: 0
+  config:
+    scope: selected nodes
+    nodes:
+    - events-catch-the-error-message-bad
+  wires: [[events-catch-the-error-message-check]]
+- id: events-catch-the-error-message-check
+  type: function
+  x: 1610
+  y: 0
+  config:
+    name: 'check: Catch the error message'
+    code:
+      $file: events/events-catch-the-error-message-check.py
+  wires: [[events-catch-the-error-message-light, events-results, events-report]]
+- id: events-catch-the-error-message-light
+  type: ui-light
+  x: 1840
+  y: 0
+  config:
+    name: Catch the error message
+    group: Tests
+    label: Catch, Status, Complete · Catch the error message
+    property: ok
+  wires: []
+- id: events-catch-keeps-the-message-in
+  type: inject
+  x: 0
+  y: 90
+  config:
+    name: Catch keeps the message
+    once: true
+    payload: '1'
+    topic: sensor/1
+  wires: [[events-catch-keeps-the-message-bad]]
+- id: events-catch-keeps-the-message-bad
+  type: function
+  x: 230
+  y: 90
+  config:
+    code:
+      $file: events/events-catch-keeps-the-message-bad.py
+  wires: [[]]
+- id: events-catch-keeps-the-message-n1
+  type: catch
+  x: 460
+  y: 90
+  config:
+    scope: selected nodes
+    nodes:
+    - events-catch-keeps-the-message-bad
+  wires: [[events-catch-keeps-the-message-check]]
+- id: events-catch-keeps-the-message-check
+  type: function
+  x: 1610
+  y: 90
+  config:
+    name: 'check: Catch keeps the message'
+    code:
+      $file: events/events-catch-keeps-the-message-check.py
+  wires: [[events-catch-keeps-the-message-light, events-results, events-report]]
+- id: events-catch-keeps-the-message-light
+  type: ui-light
+  x: 1840
+  y: 90
+  config:
+    name: Catch keeps the message
+    group: Tests
+    label: Catch, Status, Complete · Catch keeps the message
+    property: ok
+  wires: []
+- id: events-catch-names-the-failing-node-in
+  type: inject
+  x: 0
+  y: 180
+  config:
+    name: Catch names the failing node
+    once: true
+    payload: '1'
+  wires: [[events-catch-names-the-failing-node-bad]]
+- id: events-catch-names-the-failing-node-bad
+  type: function
+  x: 230
+  y: 180
+  config:
+    code:
+      $file: events/events-catch-names-the-failing-node-bad.py
+    name: odd refuser
+  wires: [[]]
+- id: events-catch-names-the-failing-node-n1
+  type: catch
+  x: 460
+  y: 180
+  config:
+    scope: selected nodes
+    nodes:
+    - events-catch-names-the-failing-node-bad
+  wires: [[events-catch-names-the-failing-node-check]]
+- id: events-catch-names-the-failing-node-check
+  type: function
+  x: 1610
+  y: 180
+  config:
+    name: 'check: Catch names the failing node'
+    code:
+      $file: events/events-catch-names-the-failing-node-check.py
+  wires: [[events-catch-names-the-failing-node-light, events-results, events-report]]
+- id: events-catch-names-the-failing-node-light
+  type: ui-light
+  x: 1840
+  y: 180
+  config:
+    name: Catch names the failing node
+    group: Tests
+    label: Catch, Status, Complete · Catch names the failing node
+    property: ok
+  wires: []
+- id: events-a-failed-message-does-not-stop-the-node-in
+  type: inject
+  x: 0
+  y: 270
+  config:
+    name: A failed message does not stop the node
+    once: true
+    payload: 'null'
+  wires: [[events-a-failed-message-does-not-stop-the-node-feed]]
+- id: events-a-failed-message-does-not-stop-the-node-feed
+  type: function
+  x: 230
+  y: 270
+  config:
+    name: feed
+    code:
+      $file: events/events-a-failed-message-does-not-stop-the-node-feed.py
+  wires: [[events-a-failed-message-does-not-stop-the-node-bad]]
+- id: events-a-failed-message-does-not-stop-the-node-bad
+  type: function
+  x: 460
+  y: 270
+  config:
+    code:
+      $file: events/events-a-failed-message-does-not-stop-the-node-bad.py
+  wires: [[events-a-failed-message-does-not-stop-the-node-check]]
+- id: events-a-failed-message-does-not-stop-the-node-check
+  type: function
+  x: 1610
+  y: 270
+  config:
+    name: 'check: A failed message does not stop the node'
+    code:
+      $file: events/events-a-failed-message-does-not-stop-the-node-check.py
+  wires: [[events-a-failed-message-does-not-stop-the-node-light, events-results, events-report]]
+- id: events-a-failed-message-does-not-stop-the-node-light
+  type: ui-light
+  x: 1840
+  y: 270
+  config:
+    name: A failed message does not stop the node
+    group: Tests
+    label: Catch, Status, Complete · A failed message does not stop the node
+    property: ok
+  wires: []
+- id: events-status-reports-the-text-in
+  type: inject
+  x: 0
+  y: 360
+  config:
+    name: Status reports the text
+    once: true
+    payload: '0'
+  wires: [[events-status-reports-the-text-talker]]
+- id: events-status-reports-the-text-talker
+  type: function
+  x: 230
+  y: 360
+  config:
+    code:
+      $file: events/events-status-reports-the-text-talker.py
+  wires: [[]]
+- id: events-status-reports-the-text-n1
+  type: status
+  x: 460
+  y: 360
+  config:
+    scope: selected nodes
+    nodes:
+    - events-status-reports-the-text-talker
+  wires: [[events-status-reports-the-text-check]]
+- id: events-status-reports-the-text-check
+  type: function
+  x: 1610
+  y: 360
+  config:
+    name: 'check: Status reports the text'
+    code:
+      $file: events/events-status-reports-the-text-check.py
+  wires: [[events-status-reports-the-text-light, events-results, events-report]]
+- id: events-status-reports-the-text-light
+  type: ui-light
+  x: 1840
+  y: 360
+  config:
+    name: Status reports the text
+    group: Tests
+    label: Catch, Status, Complete · Status reports the text
+    property: ok
+  wires: []
+- id: events-status-reports-the-colour-in
+  type: inject
+  x: 0
+  y: 450
+  config:
+    name: Status reports the colour
+    once: true
+    payload: '0'
+  wires: [[events-status-reports-the-colour-talker]]
+- id: events-status-reports-the-colour-talker
+  type: function
+  x: 230
+  y: 450
+  config:
+    code:
+      $file: events/events-status-reports-the-colour-talker.py
+  wires: [[]]
+- id: events-status-reports-the-colour-n1
+  type: status
+  x: 460
+  y: 450
+  config:
+    scope: selected nodes
+    nodes:
+    - events-status-reports-the-colour-talker
+  wires: [[events-status-reports-the-colour-check]]
+- id: events-status-reports-the-colour-check
+  type: function
+  x: 1610
+  y: 450
+  config:
+    name: 'check: Status reports the colour'
+    code:
+      $file: events/events-status-reports-the-colour-check.py
+  wires: [[events-status-reports-the-colour-light, events-results, events-report]]
+- id: events-status-reports-the-colour-light
+  type: ui-light
+  x: 1840
+  y: 450
+  config:
+    name: Status reports the colour
+    group: Tests
+    label: Catch, Status, Complete · Status reports the colour
+    property: ok
+  wires: []
+- id: events-status-is-not-repeated-in
+  type: inject
+  x: 0
+  y: 540
+  config:
+    name: Status is not repeated
+    once: true
+    payload: 'null'
+  wires: [[events-status-is-not-repeated-feed]]
+- id: events-status-is-not-repeated-feed
+  type: function
+  x: 230
+  y: 540
+  config:
+    name: feed
+    code:
+      $file: events/events-status-is-not-repeated-feed.py
+  wires: [[events-status-is-not-repeated-talker]]
+- id: events-status-is-not-repeated-talker
+  type: function
+  x: 460
+  y: 540
+  config:
+    code:
+      $file: events/events-status-is-not-repeated-talker.py
+  wires: [[]]
+- id: events-status-is-not-repeated-n1
+  type: status
+  x: 690
+  y: 540
+  config:
+    scope: selected nodes
+    nodes:
+    - events-status-is-not-repeated-talker
+  wires: [[events-status-is-not-repeated-check]]
+- id: events-status-is-not-repeated-check
+  type: function
+  x: 1610
+  y: 540
+  config:
+    name: 'check: Status is not repeated'
+    code:
+      $file: events/events-status-is-not-repeated-check.py
+  wires: [[events-status-is-not-repeated-light, events-results, events-report]]
+- id: events-status-is-not-repeated-light
+  type: ui-light
+  x: 1840
+  y: 540
+  config:
+    name: Status is not repeated
+    group: Tests
+    label: Catch, Status, Complete · Status is not repeated
+    property: ok
+  wires: []
+- id: events-complete-skips-failed-messages-in
+  type: inject
+  x: 0
+  y: 630
+  config:
+    name: Complete skips failed messages
+    once: true
+    payload: 'null'
+  wires: [[events-complete-skips-failed-messages-feed]]
+- id: events-complete-skips-failed-messages-feed
+  type: function
+  x: 230
+  y: 630
+  config:
+    name: feed
+    code:
+      $file: events/events-complete-skips-failed-messages-feed.py
+  wires: [[events-complete-skips-failed-messages-bad]]
+- id: events-complete-skips-failed-messages-bad
+  type: function
+  x: 460
+  y: 630
+  config:
+    code:
+      $file: events/events-complete-skips-failed-messages-bad.py
+  wires: [[]]
+- id: events-complete-skips-failed-messages-n1
+  type: complete
+  x: 690
+  y: 630
+  config:
+    nodes:
+    - events-complete-skips-failed-messages-bad
+  wires: [[events-complete-skips-failed-messages-check]]
+- id: events-complete-skips-failed-messages-check
+  type: function
+  x: 1610
+  y: 630
+  config:
+    name: 'check: Complete skips failed messages'
+    code:
+      $file: events/events-complete-skips-failed-messages-check.py
+  wires: [[events-complete-skips-failed-messages-light, events-results, events-report]]
+- id: events-complete-skips-failed-messages-light
+  type: ui-light
+  x: 1840
+  y: 630
+  config:
+    name: Complete skips failed messages
+    group: Tests
+    label: Catch, Status, Complete · Complete skips failed messages
+    property: ok
+  wires: []

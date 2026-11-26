@@ -1,0 +1,467 @@
+id: change
+label: Change
+nodes:
+- id: change-about
+  type: comment
+  x: 0
+  y: -90
+  config:
+    name: Change
+    text: Set, change (search & replace), move and delete message properties.
+  wires: []
+- id: change-results
+  type: debug
+  x: 1840
+  y: -90
+  config:
+    name: Results
+  wires: []
+- id: change-report
+  type: link-out
+  x: 2070
+  y: -90
+  config:
+    name: to the summary
+    channel: node-tests-results
+  wires: []
+- id: change-set-a-number-in
+  type: inject
+  x: 0
+  y: 0
+  config:
+    name: Set a number
+    once: true
+    payload: '"x"'
+  wires: [[change-set-a-number-n0]]
+- id: change-set-a-number-n0
+  type: change
+  x: 230
+  y: 0
+  config:
+    to: '42'
+  wires: [[change-set-a-number-check]]
+- id: change-set-a-number-check
+  type: function
+  x: 1610
+  y: 0
+  config:
+    name: 'check: Set a number'
+    code:
+      $file: change/change-set-a-number-check.py
+  wires: [[change-set-a-number-light, change-results, change-report]]
+- id: change-set-a-number-light
+  type: ui-light
+  x: 1840
+  y: 0
+  config:
+    name: Set a number
+    group: Tests
+    label: Change · Set a number
+    property: ok
+  wires: []
+- id: change-set-an-object-in
+  type: inject
+  x: 0
+  y: 90
+  config:
+    name: Set an object
+    once: true
+    payload: '"x"'
+  wires: [[change-set-an-object-n0]]
+- id: change-set-an-object-n0
+  type: change
+  x: 230
+  y: 90
+  config:
+    to: '{"unit": "C"}'
+  wires: [[change-set-an-object-check]]
+- id: change-set-an-object-check
+  type: function
+  x: 1610
+  y: 90
+  config:
+    name: 'check: Set an object'
+    code:
+      $file: change/change-set-an-object-check.py
+  wires: [[change-set-an-object-light, change-results, change-report]]
+- id: change-set-an-object-light
+  type: ui-light
+  x: 1840
+  y: 90
+  config:
+    name: Set an object
+    group: Tests
+    label: Change · Set an object
+    property: ok
+  wires: []
+- id: change-set-text-in
+  type: inject
+  x: 0
+  y: 180
+  config:
+    name: Set text
+    once: true
+    payload: '1'
+  wires: [[change-set-text-n0]]
+- id: change-set-text-n0
+  type: change
+  x: 230
+  y: 180
+  config:
+    to: hello world
+  wires: [[change-set-text-check]]
+- id: change-set-text-check
+  type: function
+  x: 1610
+  y: 180
+  config:
+    name: 'check: Set text'
+    code:
+      $file: change/change-set-text-check.py
+  wires: [[change-set-text-light, change-results, change-report]]
+- id: change-set-text-light
+  type: ui-light
+  x: 1840
+  y: 180
+  config:
+    name: Set text
+    group: Tests
+    label: Change · Set text
+    property: ok
+  wires: []
+- id: change-set-timestamp-is-text-in
+  type: inject
+  x: 0
+  y: 270
+  config:
+    name: Set timestamp is text
+    once: true
+    payload: '1'
+  wires: [[change-set-timestamp-is-text-n0]]
+- id: change-set-timestamp-is-text-n0
+  type: change
+  x: 230
+  y: 270
+  config:
+    to: timestamp
+  wires: [[change-set-timestamp-is-text-check]]
+- id: change-set-timestamp-is-text-check
+  type: function
+  x: 1610
+  y: 270
+  config:
+    name: 'check: Set timestamp is text'
+    code:
+      $file: change/change-set-timestamp-is-text-check.py
+  wires: [[change-set-timestamp-is-text-light, change-results, change-report]]
+- id: change-set-timestamp-is-text-light
+  type: ui-light
+  x: 1840
+  y: 270
+  config:
+    name: Set timestamp is text
+    group: Tests
+    label: Change · Set timestamp is text
+    property: ok
+  wires: []
+- id: change-set-a-nested-property-in
+  type: inject
+  x: 0
+  y: 360
+  config:
+    name: Set a nested property
+    once: true
+    payload: '1'
+  wires: [[change-set-a-nested-property-n0]]
+- id: change-set-a-nested-property-n0
+  type: change
+  x: 230
+  y: 360
+  config:
+    property: msg.data.temp
+    to: '21.5'
+  wires: [[change-set-a-nested-property-check]]
+- id: change-set-a-nested-property-check
+  type: function
+  x: 1610
+  y: 360
+  config:
+    name: 'check: Set a nested property'
+    code:
+      $file: change/change-set-a-nested-property-check.py
+  wires: [[change-set-a-nested-property-light, change-results, change-report]]
+- id: change-set-a-nested-property-light
+  type: ui-light
+  x: 1840
+  y: 360
+  config:
+    name: Set a nested property
+    group: Tests
+    label: Change · Set a nested property
+    property: ok
+  wires: []
+- id: change-set-the-topic-in
+  type: inject
+  x: 0
+  y: 450
+  config:
+    name: Set the topic
+    once: true
+    payload: '1'
+  wires: [[change-set-the-topic-n0]]
+- id: change-set-the-topic-n0
+  type: change
+  x: 230
+  y: 450
+  config:
+    property: msg.topic
+    to: kitchen
+  wires: [[change-set-the-topic-check]]
+- id: change-set-the-topic-check
+  type: function
+  x: 1610
+  y: 450
+  config:
+    name: 'check: Set the topic'
+    code:
+      $file: change/change-set-the-topic-check.py
+  wires: [[change-set-the-topic-light, change-results, change-report]]
+- id: change-set-the-topic-light
+  type: ui-light
+  x: 1840
+  y: 450
+  config:
+    name: Set the topic
+    group: Tests
+    label: Change · Set the topic
+    property: ok
+  wires: []
+- id: change-change-replaces-text-in
+  type: inject
+  x: 0
+  y: 540
+  config:
+    name: Change replaces text
+    once: true
+    payload: '"banana"'
+  wires: [[change-change-replaces-text-n0]]
+- id: change-change-replaces-text-n0
+  type: change
+  x: 230
+  y: 540
+  config:
+    action: change
+    search: a
+    to: o
+  wires: [[change-change-replaces-text-check]]
+- id: change-change-replaces-text-check
+  type: function
+  x: 1610
+  y: 540
+  config:
+    name: 'check: Change replaces text'
+    code:
+      $file: change/change-change-replaces-text-check.py
+  wires: [[change-change-replaces-text-light, change-results, change-report]]
+- id: change-change-replaces-text-light
+  type: ui-light
+  x: 1840
+  y: 540
+  config:
+    name: Change replaces text
+    group: Tests
+    label: Change · Change replaces text
+    property: ok
+  wires: []
+- id: change-change-a-whole-number-in
+  type: inject
+  x: 0
+  y: 630
+  config:
+    name: Change a whole number
+    once: true
+    payload: '5'
+  wires: [[change-change-a-whole-number-n0]]
+- id: change-change-a-whole-number-n0
+  type: change
+  x: 230
+  y: 630
+  config:
+    action: change
+    search: '5'
+    to: five
+  wires: [[change-change-a-whole-number-check]]
+- id: change-change-a-whole-number-check
+  type: function
+  x: 1610
+  y: 630
+  config:
+    name: 'check: Change a whole number'
+    code:
+      $file: change/change-change-a-whole-number-check.py
+  wires: [[change-change-a-whole-number-light, change-results, change-report]]
+- id: change-change-a-whole-number-light
+  type: ui-light
+  x: 1840
+  y: 630
+  config:
+    name: Change a whole number
+    group: Tests
+    label: Change · Change a whole number
+    property: ok
+  wires: []
+- id: change-change-with-nothing-to-find-in
+  type: inject
+  x: 0
+  y: 720
+  config:
+    name: Change with nothing to find
+    once: true
+    payload: '"banana"'
+  wires: [[change-change-with-nothing-to-find-n0]]
+- id: change-change-with-nothing-to-find-n0
+  type: change
+  x: 230
+  y: 720
+  config:
+    action: change
+    search: z
+    to: o
+  wires: [[change-change-with-nothing-to-find-check]]
+- id: change-change-with-nothing-to-find-check
+  type: function
+  x: 1610
+  y: 720
+  config:
+    name: 'check: Change with nothing to find'
+    code:
+      $file: change/change-change-with-nothing-to-find-check.py
+  wires: [[change-change-with-nothing-to-find-light, change-results, change-report]]
+- id: change-change-with-nothing-to-find-light
+  type: ui-light
+  x: 1840
+  y: 720
+  config:
+    name: Change with nothing to find
+    group: Tests
+    label: Change · Change with nothing to find
+    property: ok
+  wires: []
+- id: change-move-a-property-in
+  type: inject
+  x: 0
+  y: 810
+  config:
+    name: Move a property
+    once: true
+    payload: '"v"'
+  wires: [[change-move-a-property-n0]]
+- id: change-move-a-property-n0
+  type: change
+  x: 230
+  y: 810
+  config:
+    action: move
+    to: msg.reading
+  wires: [[change-move-a-property-check]]
+- id: change-move-a-property-check
+  type: function
+  x: 1610
+  y: 810
+  config:
+    name: 'check: Move a property'
+    code:
+      $file: change/change-move-a-property-check.py
+  wires: [[change-move-a-property-light, change-results, change-report]]
+- id: change-move-a-property-light
+  type: ui-light
+  x: 1840
+  y: 810
+  config:
+    name: Move a property
+    group: Tests
+    label: Change · Move a property
+    property: ok
+  wires: []
+- id: change-delete-a-property-in
+  type: inject
+  x: 0
+  y: 900
+  config:
+    name: Delete a property
+    once: true
+    payload: '1'
+    topic: t
+  wires: [[change-delete-a-property-n0]]
+- id: change-delete-a-property-n0
+  type: change
+  x: 230
+  y: 900
+  config:
+    action: delete
+    property: msg.topic
+  wires: [[change-delete-a-property-check]]
+- id: change-delete-a-property-check
+  type: function
+  x: 1610
+  y: 900
+  config:
+    name: 'check: Delete a property'
+    code:
+      $file: change/change-delete-a-property-check.py
+  wires: [[change-delete-a-property-light, change-results, change-report]]
+- id: change-delete-a-property-light
+  type: ui-light
+  x: 1840
+  y: 900
+  config:
+    name: Delete a property
+    group: Tests
+    label: Change · Delete a property
+    property: ok
+  wires: []
+- id: change-an-invalid-path-is-an-error-in
+  type: inject
+  x: 0
+  y: 990
+  config:
+    name: An invalid path is an error
+    once: true
+    payload: 'null'
+  wires: [[change-an-invalid-path-is-an-error-bad]]
+- id: change-an-invalid-path-is-an-error-bad
+  type: change
+  x: 230
+  y: 990
+  config:
+    property: msg..temp
+    to: '1'
+  wires: [[]]
+- id: change-an-invalid-path-is-an-error-n1
+  type: catch
+  x: 460
+  y: 990
+  config:
+    scope: selected nodes
+    nodes:
+    - change-an-invalid-path-is-an-error-bad
+  wires: [[change-an-invalid-path-is-an-error-check]]
+- id: change-an-invalid-path-is-an-error-check
+  type: function
+  x: 1610
+  y: 990
+  config:
+    name: 'check: An invalid path is an error'
+    code:
+      $file: change/change-an-invalid-path-is-an-error-check.py
+  wires: [[change-an-invalid-path-is-an-error-light, change-results, change-report]]
+- id: change-an-invalid-path-is-an-error-light
+  type: ui-light
+  x: 1840
+  y: 990
+  config:
+    name: An invalid path is an error
+    group: Tests
+    label: Change · An invalid path is an error
+    property: ok
+  wires: []

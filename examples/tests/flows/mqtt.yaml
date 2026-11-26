@@ -1,0 +1,365 @@
+id: mqtt
+label: MQTT
+nodes:
+- id: mqtt-about
+  type: comment
+  x: 0
+  y: -90
+  config:
+    name: MQTT
+    text: MQTT out publishes, MQTT in receives, through the broker ${MQTT_TEST_BROKER:-localhost:1883}.
+  wires: []
+- id: mqtt-results
+  type: debug
+  x: 1840
+  y: -90
+  config:
+    name: Results
+  wires: []
+- id: mqtt-report
+  type: link-out
+  x: 2070
+  y: -90
+  config:
+    name: to the summary
+    channel: node-tests-results
+  wires: []
+- id: mqtt-text-in
+  type: inject
+  x: 0
+  y: 0
+  config:
+    name: Text
+    once: true
+    payload: 'null'
+  wires: [[mqtt-text-feed]]
+- id: mqtt-text-feed
+  type: function
+  x: 230
+  y: 0
+  config:
+    name: feed
+    code:
+      $file: mqtt/mqtt-text-feed.py
+  wires: [[mqtt-text-n0]]
+- id: mqtt-text-n0
+  type: mqtt-out
+  x: 460
+  y: 0
+  config:
+    topic: node-tests/text
+  wires: []
+  uses:
+    broker: mqtt-fx0-b
+- id: mqtt-text-n1
+  type: mqtt-in
+  x: 460
+  y: 70
+  config:
+    topic: node-tests/text
+  wires: [[mqtt-text-check]]
+  uses:
+    broker: mqtt-fx0-b
+- id: mqtt-text-check
+  type: function
+  x: 1610
+  y: 0
+  config:
+    name: 'check: Text'
+    code:
+      $file: mqtt/mqtt-text-check.py
+  wires: [[mqtt-text-light, mqtt-results, mqtt-report]]
+- id: mqtt-text-light
+  type: ui-light
+  x: 1840
+  y: 0
+  config:
+    name: Text
+    group: Tests
+    label: MQTT · Text
+    property: ok
+  wires: []
+- id: mqtt-number-in
+  type: inject
+  x: 0
+  y: 160
+  config:
+    name: Number
+    once: true
+    payload: 'null'
+  wires: [[mqtt-number-feed]]
+- id: mqtt-number-feed
+  type: function
+  x: 230
+  y: 160
+  config:
+    name: feed
+    code:
+      $file: mqtt/mqtt-number-feed.py
+  wires: [[mqtt-number-n0]]
+- id: mqtt-number-n0
+  type: mqtt-out
+  x: 460
+  y: 160
+  config:
+    topic: node-tests/number
+  wires: []
+  uses:
+    broker: mqtt-fx0-b
+- id: mqtt-number-n1
+  type: mqtt-in
+  x: 460
+  y: 230
+  config:
+    topic: node-tests/number
+  wires: [[mqtt-number-check]]
+  uses:
+    broker: mqtt-fx0-b
+- id: mqtt-number-check
+  type: function
+  x: 1610
+  y: 160
+  config:
+    name: 'check: Number'
+    code:
+      $file: mqtt/mqtt-number-check.py
+  wires: [[mqtt-number-light, mqtt-results, mqtt-report]]
+- id: mqtt-number-light
+  type: ui-light
+  x: 1840
+  y: 160
+  config:
+    name: Number
+    group: Tests
+    label: MQTT · Number
+    property: ok
+  wires: []
+- id: mqtt-json-object-in
+  type: inject
+  x: 0
+  y: 320
+  config:
+    name: JSON object
+    once: true
+    payload: 'null'
+  wires: [[mqtt-json-object-feed]]
+- id: mqtt-json-object-feed
+  type: function
+  x: 230
+  y: 320
+  config:
+    name: feed
+    code:
+      $file: mqtt/mqtt-json-object-feed.py
+  wires: [[mqtt-json-object-n0]]
+- id: mqtt-json-object-n0
+  type: mqtt-out
+  x: 460
+  y: 320
+  config:
+    topic: node-tests/json
+  wires: []
+  uses:
+    broker: mqtt-fx0-b
+- id: mqtt-json-object-n1
+  type: mqtt-in
+  x: 460
+  y: 390
+  config:
+    topic: node-tests/json
+  wires: [[mqtt-json-object-check]]
+  uses:
+    broker: mqtt-fx0-b
+- id: mqtt-json-object-check
+  type: function
+  x: 1610
+  y: 320
+  config:
+    name: 'check: JSON object'
+    code:
+      $file: mqtt/mqtt-json-object-check.py
+  wires: [[mqtt-json-object-light, mqtt-results, mqtt-report]]
+- id: mqtt-json-object-light
+  type: ui-light
+  x: 1840
+  y: 320
+  config:
+    name: JSON object
+    group: Tests
+    label: MQTT · JSON object
+    property: ok
+  wires: []
+- id: mqtt-text-output-in
+  type: inject
+  x: 0
+  y: 480
+  config:
+    name: Text output
+    once: true
+    payload: 'null'
+  wires: [[mqtt-text-output-feed]]
+- id: mqtt-text-output-feed
+  type: function
+  x: 230
+  y: 480
+  config:
+    name: feed
+    code:
+      $file: mqtt/mqtt-text-output-feed.py
+  wires: [[mqtt-text-output-n0]]
+- id: mqtt-text-output-n0
+  type: mqtt-out
+  x: 460
+  y: 480
+  config:
+    topic: node-tests/string
+  wires: []
+  uses:
+    broker: mqtt-fx0-b
+- id: mqtt-text-output-n1
+  type: mqtt-in
+  x: 460
+  y: 550
+  config:
+    topic: node-tests/string
+    output: string
+  wires: [[mqtt-text-output-check]]
+  uses:
+    broker: mqtt-fx0-b
+- id: mqtt-text-output-check
+  type: function
+  x: 1610
+  y: 480
+  config:
+    name: 'check: Text output'
+    code:
+      $file: mqtt/mqtt-text-output-check.py
+  wires: [[mqtt-text-output-light, mqtt-results, mqtt-report]]
+- id: mqtt-text-output-light
+  type: ui-light
+  x: 1840
+  y: 480
+  config:
+    name: Text output
+    group: Tests
+    label: MQTT · Text output
+    property: ok
+  wires: []
+- id: mqtt-topic-wildcard-in
+  type: inject
+  x: 0
+  y: 640
+  config:
+    name: Topic wildcard
+    once: true
+    payload: 'null'
+  wires: [[mqtt-topic-wildcard-feed]]
+- id: mqtt-topic-wildcard-feed
+  type: function
+  x: 230
+  y: 640
+  config:
+    name: feed
+    code:
+      $file: mqtt/mqtt-topic-wildcard-feed.py
+  wires: [[mqtt-topic-wildcard-n0]]
+- id: mqtt-topic-wildcard-n0
+  type: mqtt-out
+  x: 460
+  y: 640
+  config:
+    topic: node-tests/plus/kitchen/temp
+  wires: []
+  uses:
+    broker: mqtt-fx0-b
+- id: mqtt-topic-wildcard-n1
+  type: mqtt-in
+  x: 460
+  y: 710
+  config:
+    topic: node-tests/plus/+/temp
+  wires: [[mqtt-topic-wildcard-check]]
+  uses:
+    broker: mqtt-fx0-b
+- id: mqtt-topic-wildcard-check
+  type: function
+  x: 1610
+  y: 640
+  config:
+    name: 'check: Topic wildcard'
+    code:
+      $file: mqtt/mqtt-topic-wildcard-check.py
+  wires: [[mqtt-topic-wildcard-light, mqtt-results, mqtt-report]]
+- id: mqtt-topic-wildcard-light
+  type: ui-light
+  x: 1840
+  y: 640
+  config:
+    name: Topic wildcard
+    group: Tests
+    label: MQTT · Topic wildcard
+    property: ok
+  wires: []
+- id: mqtt-multi-level-wildcard-in
+  type: inject
+  x: 0
+  y: 800
+  config:
+    name: Multi-level wildcard
+    once: true
+    payload: 'null'
+  wires: [[mqtt-multi-level-wildcard-feed]]
+- id: mqtt-multi-level-wildcard-feed
+  type: function
+  x: 230
+  y: 800
+  config:
+    name: feed
+    code:
+      $file: mqtt/mqtt-multi-level-wildcard-feed.py
+  wires: [[mqtt-multi-level-wildcard-n0]]
+- id: mqtt-multi-level-wildcard-n0
+  type: mqtt-out
+  x: 460
+  y: 800
+  config:
+    topic: node-tests/hash/a/b
+  wires: []
+  uses:
+    broker: mqtt-fx0-b
+- id: mqtt-multi-level-wildcard-n1
+  type: mqtt-in
+  x: 460
+  y: 870
+  config:
+    topic: node-tests/hash/#
+  wires: [[mqtt-multi-level-wildcard-check]]
+  uses:
+    broker: mqtt-fx0-b
+- id: mqtt-multi-level-wildcard-check
+  type: function
+  x: 1610
+  y: 800
+  config:
+    name: 'check: Multi-level wildcard'
+    code:
+      $file: mqtt/mqtt-multi-level-wildcard-check.py
+  wires: [[mqtt-multi-level-wildcard-light, mqtt-results, mqtt-report]]
+- id: mqtt-multi-level-wildcard-light
+  type: ui-light
+  x: 1840
+  y: 800
+  config:
+    name: Multi-level wildcard
+    group: Tests
+    label: MQTT · Multi-level wildcard
+    property: ok
+  wires: []
+- id: mqtt-fx0-b
+  type: mqtt-broker
+  x: 0
+  y: 960
+  config:
+    name: test broker
+    address: ${MQTT_TEST_BROKER:-localhost:1883}
+  wires: []

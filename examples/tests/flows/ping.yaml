@@ -1,81 +1,229 @@
 id: ping
 label: Ping
 nodes:
+- id: ping-about
+  type: comment
+  x: 0
+  y: -90
+  config:
+    name: Ping
+    text: 'ICMP echo: needs unprivileged ICMP sockets (the pytest skips this tab where they are not allowed).'
+  wires: []
 - id: ping-results
   type: debug
-  x: 810
-  y: 0
+  x: 1840
+  y: -90
   config:
     name: Results
   wires: []
-- id: ping-ping-localhost-answers-in
+- id: ping-report
+  type: link-out
+  x: 2070
+  y: -90
+  config:
+    name: to the summary
+    channel: node-tests-results
+  wires: []
+- id: ping-localhost-answers-in
   type: inject
   x: 0
   y: 0
   config:
-    name: Ping localhost answers
-    payload: '""'
+    name: Localhost answers
     once: true
-  wires: [[ping-ping-localhost-answers-0]]
-- id: ping-ping-localhost-answers-0
+    payload: '""'
+  wires: [[ping-localhost-answers-n0]]
+- id: ping-localhost-answers-tag0
+  type: function
+  x: 1380
+  y: 0
+  config:
+    name: output 1
+    code:
+      $file: ping/ping-localhost-answers-tag0.py
+  wires: [[ping-localhost-answers-check]]
+- id: ping-localhost-answers-tag1
+  type: function
+  x: 1380
+  y: 70
+  config:
+    name: output 2
+    code:
+      $file: ping/ping-localhost-answers-tag1.py
+  wires: [[ping-localhost-answers-check]]
+- id: ping-localhost-answers-n0
   type: ping
-  x: 270
+  x: 230
   y: 0
   config:
     host: 127.0.0.1
-  wires: [[ping-ping-localhost-answers-check], [ping-ping-localhost-answers-check]]
-- id: ping-ping-localhost-answers-check
+  wires: [[ping-localhost-answers-tag0], [ping-localhost-answers-tag1]]
+- id: ping-localhost-answers-check
   type: function
-  x: 540
+  x: 1610
   y: 0
   config:
-    name: 'check: Ping localhost answers'
+    name: 'check: Localhost answers'
     code:
-      $file: ping/ping-ping-localhost-answers-check.py
-  wires: [[ping-ping-localhost-answers-light, ping-results]]
-- id: ping-ping-localhost-answers-light
+      $file: ping/ping-localhost-answers-check.py
+  wires: [[ping-localhost-answers-light, ping-results, ping-report]]
+- id: ping-localhost-answers-light
   type: ui-light
-  x: 810
-  y: 84
+  x: 1840
+  y: 0
   config:
-    name: Ping localhost answers
+    name: Localhost answers
     group: Tests
-    label: Ping · Ping localhost answers
+    label: Ping · Localhost answers
     property: ok
   wires: []
-- id: ping-ping-a-dead-address-times-out-in
+- id: ping-host-from-the-payload-in
   type: inject
   x: 0
-  y: 84
+  y: 160
   config:
-    name: Ping a dead address times out
-    payload: '""'
+    name: Host from the payload
     once: true
-  wires: [[ping-ping-a-dead-address-times-out-0]]
-- id: ping-ping-a-dead-address-times-out-0
+    payload: '"127.0.0.1"'
+  wires: [[ping-host-from-the-payload-n0]]
+- id: ping-host-from-the-payload-tag0
+  type: function
+  x: 1380
+  y: 160
+  config:
+    name: output 1
+    code:
+      $file: ping/ping-host-from-the-payload-tag0.py
+  wires: [[ping-host-from-the-payload-check]]
+- id: ping-host-from-the-payload-tag1
+  type: function
+  x: 1380
+  y: 230
+  config:
+    name: output 2
+    code:
+      $file: ping/ping-host-from-the-payload-tag1.py
+  wires: [[ping-host-from-the-payload-check]]
+- id: ping-host-from-the-payload-n0
   type: ping
-  x: 270
-  y: 84
+  x: 230
+  y: 160
+  config: {}
+  wires: [[ping-host-from-the-payload-tag0], [ping-host-from-the-payload-tag1]]
+- id: ping-host-from-the-payload-check
+  type: function
+  x: 1610
+  y: 160
+  config:
+    name: 'check: Host from the payload'
+    code:
+      $file: ping/ping-host-from-the-payload-check.py
+  wires: [[ping-host-from-the-payload-light, ping-results, ping-report]]
+- id: ping-host-from-the-payload-light
+  type: ui-light
+  x: 1840
+  y: 160
+  config:
+    name: Host from the payload
+    group: Tests
+    label: Ping · Host from the payload
+    property: ok
+  wires: []
+- id: ping-a-dead-address-times-out-in
+  type: inject
+  x: 0
+  y: 320
+  config:
+    name: A dead address times out
+    once: true
+    payload: '""'
+  wires: [[ping-a-dead-address-times-out-n0]]
+- id: ping-a-dead-address-times-out-tag0
+  type: function
+  x: 1380
+  y: 320
+  config:
+    name: output 1
+    code:
+      $file: ping/ping-a-dead-address-times-out-tag0.py
+  wires: [[ping-a-dead-address-times-out-check]]
+- id: ping-a-dead-address-times-out-tag1
+  type: function
+  x: 1380
+  y: 390
+  config:
+    name: output 2
+    code:
+      $file: ping/ping-a-dead-address-times-out-tag1.py
+  wires: [[ping-a-dead-address-times-out-check]]
+- id: ping-a-dead-address-times-out-n0
+  type: ping
+  x: 230
+  y: 320
   config:
     host: 192.0.2.1
     timeout: 0.5
-  wires: [[ping-ping-a-dead-address-times-out-check], [ping-ping-a-dead-address-times-out-check]]
-- id: ping-ping-a-dead-address-times-out-check
+  wires: [[ping-a-dead-address-times-out-tag0], [ping-a-dead-address-times-out-tag1]]
+- id: ping-a-dead-address-times-out-check
   type: function
-  x: 540
-  y: 84
+  x: 1610
+  y: 320
   config:
-    name: 'check: Ping a dead address times out'
+    name: 'check: A dead address times out'
     code:
-      $file: ping/ping-ping-a-dead-address-times-out-check.py
-  wires: [[ping-ping-a-dead-address-times-out-light, ping-results]]
-- id: ping-ping-a-dead-address-times-out-light
+      $file: ping/ping-a-dead-address-times-out-check.py
+  wires: [[ping-a-dead-address-times-out-light, ping-results, ping-report]]
+- id: ping-a-dead-address-times-out-light
   type: ui-light
-  x: 810
-  y: 168
+  x: 1840
+  y: 320
   config:
-    name: Ping a dead address times out
+    name: A dead address times out
     group: Tests
-    label: Ping · Ping a dead address times out
+    label: Ping · A dead address times out
+    property: ok
+  wires: []
+- id: ping-unknown-host-is-an-error-in
+  type: inject
+  x: 0
+  y: 480
+  config:
+    name: Unknown host is an error
+    once: true
+    payload: '""'
+  wires: [[ping-unknown-host-is-an-error-bad]]
+- id: ping-unknown-host-is-an-error-bad
+  type: ping
+  x: 230
+  y: 480
+  config:
+    host: nowhere.invalid
+  wires: [[], []]
+- id: ping-unknown-host-is-an-error-n1
+  type: catch
+  x: 460
+  y: 480
+  config:
+    scope: selected nodes
+    nodes:
+    - ping-unknown-host-is-an-error-bad
+  wires: [[ping-unknown-host-is-an-error-check]]
+- id: ping-unknown-host-is-an-error-check
+  type: function
+  x: 1610
+  y: 480
+  config:
+    name: 'check: Unknown host is an error'
+    code:
+      $file: ping/ping-unknown-host-is-an-error-check.py
+  wires: [[ping-unknown-host-is-an-error-light, ping-results, ping-report]]
+- id: ping-unknown-host-is-an-error-light
+  type: ui-light
+  x: 1840
+  y: 480
+  config:
+    name: Unknown host is an error
+    group: Tests
+    label: Ping · Unknown host is an error
     property: ok
   wires: []
