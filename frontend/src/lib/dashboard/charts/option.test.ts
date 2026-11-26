@@ -1,0 +1,157 @@
+import { describe, expect, it } from 'vitest';
+import { chartOption, type ChartInput } from './option';
+import type { ChartTheme } from './theme';
+
+const theme: ChartTheme = {
+  text: '#111',
+  muted: '#777',
+  border: '#ddd',
+  accent: '#3b7bff',
+  surface: '#fff',
+  font: 'Inter',
+  palette: ['#3b7bff', '#f59e0b', '#10b981'],
+};
+
+const time = (kind: string, config: Record<string, unknown> = {}, series: Record<string, number[]> = { '': [1, 2, 3] }): ChartInput => ({
+  kind,
+  config,
+  history: Object.fromEntries(Object.entries(series).map(([k, vs]) => [k, vs.map((v, i) => ({ t: 1000 * i, v }))])),
+});
+
+const cats = (kind: string, series: Record<string, Record<string, number>> = { '': { a: 1, b: 2 } }, config: Record<string, unknown> = {}): ChartInput => ({
+  kind,
+  config,
+  value: { shape: 'categories', data: { series, labels: [...new Set(Object.values(series).flatMap((s) => Object.keys(s)))] } },
+});
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+const seriesOf = (o: any) => o.series as any[];
+
+describe('chartOption: empty and mismatched data', () => {
+  it('is null without data', () => {
+    expect(chartOption({ kind: 'area', config: {} }, theme)).toBeNull();
+    expect(chartOption(time('area', {}, { '': [] }), theme)).toBeNull();
+    expect(chartOption(cats('pie', {}), theme)).toBeNull();
+  });
+
+  it('is null for data of another shape (the Type changed)', () => {
+    expect(chartOption({ ...time('pie'), kind: 'pie' }, theme)).toBeNull();
+    expect(chartOption({ ...cats('bars'), kind: 'line' }, theme)).toBeNull();
+  });
+
+  it('is null for an unknown kind', () => {
+    expect(chartOption(time('sundial'), theme)).toBeNull();
+  });
+});
+
+describe('chartOption: over time', () => {
+  it('area keeps its look: gradient, smooth, halo on the last point, "now"', () => {
+    const o = chartOption(time('area'), theme)!;
+    const [line, halo] = seriesOf(o);
+    expect(line.type).toBe('line');
+    expect(line.areaStyle.color.colorStops.map((s: { offset: number }) => s.offset)).toEqual([0, 1]);
+    expect(line.smooth).toBe(true);
+    expect(halo.type).toBe('effectScatter');
+    expect(halo.data).toEqual([[2000, 3]]);
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    expect(JSON.stringify((o as any).graphic)).toContain('now');
+  });
+
+  it('line has no area; smooth follows the setting', () => {
+    const [line] = seriesOf(chartOption(time('line', { smooth: false }), theme)!);
+    expect(line.areaStyle).toBeUndefined();
+    expect(line.smooth).toBe(false);
+  });
+
+  it('step, stacked areas, bars and points', () => {
+    expect(seriesOf(chartOption(time('step'), theme)!)[0].step).toBe('end');
+    const stacked = seriesOf(chartOption(time('stacked-area', {}, { a: [1], b: [2] }), theme)!);
+    expect(stacked.map((s) => s.stack)).toEqual(['total', 'total']);
+    expect(stacked.every((s) => s.areaStyle)).toBe(true);
+    expect(seriesOf(chartOption(time('bar'), theme)!)[0].type).toBe('bar');
+    expect(seriesOf(chartOption(time('scatter-time'), theme)!)[0].type).toBe('scatter');
+  });
+
+  it('points are [time, value] on a time axis', () => {
+    const o = chartOption(time('line'), theme)!;
+    expect(seriesOf(o)[0].data).toEqual([[0, 1], [1000, 2], [2000, 3]]);
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    expect((o as any).xAxis.type).toBe('time');
+  });
+
+  it('a series per name, named; the default one takes the label', () => {
+    const s = seriesOf(chartOption(time('line', { label: 'Temp' }, { '': [1], hum: [2] }), theme)!);
+    expect(s.map((x) => x.name)).toEqual(['Temp', 'hum']);
+  });
+
+  it('legend: auto shows it for several series only; show and hide force it', () => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const legend = (i: ChartInput) => (chartOption(i, theme) as any).legend.show;
+    expect(legend(time('line'))).toBe(false);
+    expect(legend(time('line', {}, { a: [1], b: [2] }))).toBe(true);
+    expect(legend(time('line', { legend: 'show' }))).toBe(true);
+    expect(legend(time('line', { legend: 'hide' }, { a: [1], b: [2] }))).toBe(false);
+  });
+
+  it('unit and bounds of the values axis', () => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const y = (chartOption(time('line', { unit: '°C', y_min: '0', y_max: '40' }), theme) as any).yAxis;
+    expect(y.min).toBe(0);
+    expect(y.max).toBe(40);
+    expect(y.axisLabel.formatter(21)).toBe('21 °C');
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    expect((chartOption(time('line'), theme) as any).yAxis.min).toBeUndefined();
+  });
+
+  it('candles have no v: they are not drawn as lines', () => {
+    const i: ChartInput = { kind: 'line', config: {}, history: { '': [{ t: 1, o: 1, h: 2, l: 0, c: 1 }] } };
+    expect(chartOption(i, theme)).toBeNull(); // the empty state, not an empty line
+  });
+});
+
+describe('chartOption: by category', () => {
+  it('bars: labels on the x axis, one bar series per series', () => {
+    const o = chartOption(cats('bars', { '2025': { a: 1, b: 2 }, '2026': { b: 3 } }), theme)!;
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    expect((o as any).xAxis.data).toEqual(['a', 'b']);
+    expect(seriesOf(o).map((s) => [s.type, s.name, s.data])).toEqual([
+      ['bar', '2025', [1, 2]],
+      ['bar', '2026', [null, 3]],
+    ]);
+  });
+
+  it('horizontal bars swap the axes', () => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const o = chartOption(cats('hbars'), theme) as any;
+    expect(o.yAxis.data).toEqual(['a', 'b']);
+    expect(o.xAxis.type).toBe('value');
+  });
+
+  it('grouped and stacked bars', () => {
+    expect(seriesOf(chartOption(cats('grouped-bars', { x: { a: 1 }, y: { a: 2 } }), theme)!).every((s) => !s.stack)).toBe(true);
+    expect(seriesOf(chartOption(cats('stacked-bars', { x: { a: 1 }, y: { a: 2 } }), theme)!).map((s) => s.stack)).toEqual(['total', 'total']);
+  });
+
+  it('pie and donut draw the first series as slices', () => {
+    const pie = seriesOf(chartOption(cats('pie'), theme)!)[0];
+    expect(pie.type).toBe('pie');
+    expect(pie.data).toEqual([{ name: 'a', value: 1 }, { name: 'b', value: 2 }]);
+    expect(seriesOf(chartOption(cats('donut'), theme)!)[0].radius).toHaveLength(2);
+  });
+
+  it('radar: one axis per label, scaled to the largest value', () => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const o = chartOption(cats('radar', { x: { a: 1, b: 4 } }), theme) as any;
+    expect(o.radar.indicator.map((i: { name: string }) => i.name)).toEqual(['a', 'b']);
+    expect(o.radar.indicator[0].max).toBeGreaterThanOrEqual(4);
+    expect(o.series[0].data).toEqual([{ name: 'x', value: [1, 4] }]);
+  });
+
+  it('uses the theme', () => {
+    const o = chartOption(cats('bars'), theme)!;
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    expect((o as any).color).toEqual(theme.palette);
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    expect((o as any).textStyle.fontFamily).toBe('Inter');
+  });
+});
