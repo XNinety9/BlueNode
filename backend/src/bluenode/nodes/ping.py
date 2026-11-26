@@ -1,3 +1,7 @@
+"""Ping: ICMP echo to a host, routed by the answer (unprivileged ICMP sockets, no root)."""
+
+from __future__ import annotations
+
 import asyncio
 import socket
 import struct
@@ -5,7 +9,7 @@ import time
 
 from pydantic import Field
 
-from bluenode.node import Node
+from bluenode.node import Msg, Node, SendFn
 
 
 class Ping(Node):
@@ -39,10 +43,10 @@ class Ping(Node):
         host: str = Field(default="", title="Host")
         timeout: float = Field(default=1.0, title="Timeout (s)", gt=0, le=30)
 
-    async def on_start(self):
+    async def on_start(self) -> None:
         self.seq = 0
 
-    async def on_message(self, msg, send):
+    async def on_message(self, msg: Msg, send: SendFn) -> None:
         host = (self.config.host or str(msg.get("payload") or "")).strip()
         if not host:
             raise ValueError("no host: fill in Host, or send the host as the payload")
@@ -65,7 +69,8 @@ class Ping(Node):
         msg["ok"] = True
         await send(msg, 0)
 
-    async def ping(self, host, seq):
+    async def ping(self, host: str, seq: int) -> float:
+        """The round-trip time to `host`, in ms; TimeoutError when no answer comes in time."""
         loop = asyncio.get_running_loop()
         infos = await loop.getaddrinfo(host, None, family=socket.AF_INET)
         address = infos[0][4][0]
@@ -73,8 +78,14 @@ class Ping(Node):
             sock.setblocking(False)
             # Wait for the replies with add_reader: uvloop (the server's event loop) has no
             # sock_sendto / sock_recvfrom. A single small datagram is sent at once.
-            replies = asyncio.Queue()
-            loop.add_reader(sock.fileno(), lambda: replies.put_nowait(sock.recv(1024)))
+            replies: asyncio.Queue[bytes] = asyncio.Queue()
+            def readable() -> None:
+                try:
+                    replies.put_nowait(sock.recv(1024))
+                except BlockingIOError:  # a spurious wake-up: nothing to read yet
+                    pass
+
+            loop.add_reader(sock.fileno(), readable)
             try:
                 started = time.perf_counter()
                 # ICMP echo request (type 8): the kernel fills in the checksum and the identifier
@@ -87,3 +98,6 @@ class Ping(Node):
                             return round((time.perf_counter() - started) * 1000, 2)
             finally:
                 loop.remove_reader(sock.fileno())
+
+
+NODES = [Ping]
