@@ -24,7 +24,7 @@ export function addPoint(h: History | undefined, ev: PointEvent, now: number): H
   else points.push(ev.point);
   if (ev.window != null) {
     const oldest = now - ev.window * 1000;
-    points = points.filter((p) => p.t >= oldest);
+    points = [...points.slice(0, -1).filter((p) => p.t >= oldest), ...points.slice(-1)]; // never the newest
   }
   return { ...h, [name]: points.slice(-ev.keep) };
 }

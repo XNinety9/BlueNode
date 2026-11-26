@@ -160,7 +160,7 @@ def test_chart_points_bounds_are_accepted(points) -> None:
     assert UiChart.Config(points=points).points == points
 
 
-@pytest.mark.parametrize("kind", ["pie", "LINE", ""])
+@pytest.mark.parametrize("kind", ["sundial", "LINE", ""])
 def test_chart_unknown_kind_is_rejected(kind) -> None:
     with pytest.raises(ValidationError):
         UiChart.Config(kind=kind)
@@ -526,7 +526,7 @@ async def test_gauge_non_numeric_unicode_payload_is_yellow() -> None:
     assert h.status == {"color": "yellow", "text": "payload is not a number"}
 
 
-@pytest.mark.parametrize("payload", ["n/a", None, {"v": 1}])
+@pytest.mark.parametrize("payload", ["n/a", None, [1]])
 async def test_chart_non_numeric_payload_is_not_plotted(payload) -> None:
     h = NodeHarness(UiChart)
     await h.start()

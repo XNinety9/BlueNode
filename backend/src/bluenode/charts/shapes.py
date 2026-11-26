@@ -174,7 +174,7 @@ class TimeShape(Shape):
             points.append(point)
         if self.opts.window is not None:
             oldest = (now - self.opts.window) * 1000
-            points[:] = [p for p in points if p["t"] >= oldest]
+            points[:] = [p for p in points[:-1] if p["t"] >= oldest] + points[-1:]  # never the newest
         del points[: -self.opts.keep]
 
     def _replace(self, nr: tuple[list[str], list[list[Any]], list[Any]]) -> None:

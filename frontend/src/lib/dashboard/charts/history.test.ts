@@ -28,4 +28,9 @@ describe('addPoint', () => {
     addPoint(before, { point: { t: 2, v: 2 }, keep: 1 }, 10);
     expect(before).toEqual({ '': [{ t: 1, v: 1 }] });
   });
+
+  it('never drops the newest point to the window', () => {
+    const h = addPoint(undefined, { point: { t: 0, v: 1 }, keep: 5, window: 10 }, 60000);
+    expect(h[''].map((p) => p.v)).toEqual([1]);
+  });
 });

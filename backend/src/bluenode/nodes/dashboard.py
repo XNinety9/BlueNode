@@ -6,14 +6,19 @@
 
 from __future__ import annotations
 
+import asyncio
 import colorsys
 import math
 import re
+import time
 from typing import Any, Literal
 
 import jinja2
+from pydantic import field_validator
 
-from ..node import Field, Msg, Node, SendFn, StatusColor
+from ..charts.kinds import KINDS
+from ..charts.shapes import SHAPES, ChartOpts, NotANumber
+from ..node import Field, Msg, Node, SendFn, StatusColor, show_if
 from .common import parse_value
 
 
@@ -438,24 +443,55 @@ class UiGauge(Node):
         self.ui.set(v)
 
 
-class UiChart(Node):
-    """Plots values over time.
+TIME_KINDS = [k for k, v in KINDS.items() if v.shape == "time"]
+AXIS_KINDS = [k for k, v in KINDS.items() if v.family in ("time", "categories", "xy")]
+SMOOTH_KINDS = ["line", "area", "stacked-area"]
+ChartKind = Literal[tuple(KINDS)]  # type: ignore[valid-type]
 
-    Draws a chart of the numbers that arrive: each message adds a point, and the oldest points are dropped.
+
+def _axis_bound(v: str) -> str:
+    if v.strip() and _num(v) is None:
+        raise ValueError(f"{v!r}: a number, or empty for automatic")
+    return v.strip()
+
+
+class UiChart(Node):
+    """Draws a chart: values over time, by category, and more.
+
+    One node for every kind of chart. Pick the **Type**: it says what the node reads from its messages, and
+    the editor shows only the settings of that type. A message with `reset` true clears the chart.
 
     ### Inputs
-    - `payload` — a number, or numeric text. Anything else is ignored, and the node shows a yellow status.
+    - **Over time** (Area, Line, Steps, Stacked areas, Bars over time, Points over time) — each message adds
+      a point, timed when it arrives: `payload` a number (or numeric text), in the series named by `msg.topic`;
+      or `payload` `{"temp": 21, "hum": 40}`, a point in each series.
+    - **By category** (Bars, Horizontal bars, Grouped bars, Stacked bars, Pie, Donut, Radar) — each message
+      replaces the chart: `payload` `{"Living room": 21, "Kitchen": 19}`, or several series
+      `{"2025": {"Jan": 3, "Feb": 4}, "2026": {"Jan": 5}}`.
+    - Both accept Node-RED's chart data, `[{series: [...], data: [[...]], labels: [...]}]`, which replaces
+      everything.
 
     ### Configuration
     - **Dashboard page** — the dashboard page where the chart appears. Default `Home`.
     - **Label** — title of the chart. Default `History`.
-    - **Points kept** — how many points are shown, from 2 to 1000. Default 40.
-    - **Type** — drawing style: `line`, `area` (default) or `bar`.
+    - **Type** — the kind of chart. Default `Area`.
+    - **Points kept** — over time: how many points each series keeps, from 2 to 1000. Default 40.
+    - **Window** — over time: keep a number of points (default), or the points of the last **Window (s)**.
+    - **Window (s)** — over time: the length of the window, in seconds. Default 3600.
+    - **Aggregate** — over time: `none` (default) draws each value; `avg`, `min`, `max` or `sum` draws one
+      point per **Period**, updated as values arrive.
+    - **Period (s)** — the length of a period when aggregating, in seconds. Default 60.
+    - **Unit** — shown on the values' axis, such as `°C`.
+    - **Y min** / **Y max** — the bounds of the values' axis; empty (default) for automatic.
+    - **Legend** — `auto` (default) shows it when there are several series; `show` or `hide` it always.
+    - **Smooth** — Line, Area and Stacked areas: a smooth curve (default) or straight segments.
 
     ### Details
-    - This node has no output.
-    - Each point is timestamped with the time it arrived.
-    - Points are kept in memory and are lost when the runtime restarts.
+    - Over time: a payload that is not a number is not drawn and the node shows a yellow status, until the
+      next number. A chart has 20 series at most: a new one beyond that is an error.
+    - By category: a payload of another form is an error: a Catch node gets it, and the chart keeps what
+      it showed. 500 labels at most.
+    - The data is kept in memory: it is lost when the runtime restarts or the node is redeployed.
     """
 
     type = "ui-chart"
@@ -468,16 +504,89 @@ class UiChart(Node):
     class Config(Node.Config):
         group: str = page_field()
         label: str = Field(default="History", title="Label")
-        points: int = Field(default=40, title="Points kept", ge=2, le=1000)
-        kind: Literal["line", "area", "bar"] = Field(default="area", title="Type")
+        kind: ChartKind = Field(  # type: ignore[valid-type]
+            default="area", title="Type", json_schema_extra={"enumLabels": [k.label for k in KINDS.values()]}
+        )
+        points: int = Field(default=40, title="Points kept", ge=2, le=1000, json_schema_extra=show_if(kind=TIME_KINDS))
+        window: Literal["points", "duration"] = Field(
+            default="points",
+            title="Window",
+            json_schema_extra={**show_if(kind=TIME_KINDS), "enumLabels": ["Number of points", "Duration"]},
+        )
+        window_s: float = Field(default=3600.0, gt=0, title="Window (s)", json_schema_extra=show_if(kind=TIME_KINDS, window="duration"))
+        aggregate: Literal["none", "avg", "min", "max", "sum"] = Field(
+            default="none",
+            title="Aggregate",
+            json_schema_extra={**show_if(kind=TIME_KINDS), "enumLabels": ["None", "Average", "Minimum", "Maximum", "Sum"]},
+        )
+        period: float = Field(default=60.0, gt=0, title="Period (s)", json_schema_extra=show_if(kind=TIME_KINDS, aggregate=["avg", "min", "max", "sum"]))
+        unit: str = Field(default="", title="Unit", json_schema_extra=show_if(kind=AXIS_KINDS))
+        y_min: str = Field(default="", title="Y min", json_schema_extra=show_if(kind=AXIS_KINDS))
+        y_max: str = Field(default="", title="Y max", json_schema_extra=show_if(kind=AXIS_KINDS))
+        legend: Literal["auto", "show", "hide"] = Field(default="auto", title="Legend", json_schema_extra={"enumLabels": ["Auto", "Show", "Hide"]})
+        smooth: bool = Field(default=True, title="Smooth", json_schema_extra=show_if(kind=SMOOTH_KINDS))
+
+        _bounds = field_validator("y_min", "y_max")(classmethod(lambda cls, v: _axis_bound(v)))
+
+    UPDATE_EVERY = 0.25  # seconds between two values sent to the dashboard (non-streaming kinds)
+
+    async def on_start(self) -> None:
+        c = self.config
+        opts = ChartOpts(
+            keep=c.points,
+            append=self.ui.append,
+            set_series=self.ui.set_series,
+            window=c.window_s if c.window == "duration" else None,
+            aggregate=c.aggregate,
+        )
+        if c.aggregate != "none":
+            opts.period = c.period
+        self._shape = SHAPES[KINDS[c.kind].shape](opts)
+        self._sent_at = 0.0
+        self._pending: asyncio.Task[None] | None = None
+        if self._shape.streams:
+            self.ui.set({"shape": self._shape.name})
+        else:
+            self._send()
+            self._sent_at = 0.0  # the empty chart of the start does not hold back the first message
+
+    async def on_stop(self) -> None:
+        if self._pending is not None:
+            self._pending.cancel()
+            self._pending = None
 
     async def on_message(self, msg: Msg, send: SendFn) -> None:
-        v = _num(msg.get("payload"))
-        if v is None:
-            self.status("yellow", "payload is not a number")
-            return
+        if msg.get("reset") is True:
+            self._shape.reset()
+        else:
+            try:
+                self._shape.read(msg)
+            except NotANumber as exc:
+                self.status("yellow", str(exc))
+                return
+            except ValueError as exc:
+                self.status("yellow", str(exc))
+                raise
         self.clear_status()
-        self.ui.append(v, keep=self.config.points)
+        if not self._shape.streams:
+            self._update()
+
+    def _update(self) -> None:
+        """Send the data now, or once the last send is UPDATE_EVERY old: the last state always goes."""
+        wait = self._sent_at + self.UPDATE_EVERY - time.monotonic()
+        if wait <= 0 and self._pending is None:
+            self._send()
+        elif self._pending is None:
+            self._pending = self.create_task(self._later(max(wait, 0.0)))
+
+    async def _later(self, wait: float) -> None:
+        await asyncio.sleep(wait)
+        self._pending = None
+        self._send()
+
+    def _send(self) -> None:
+        self._sent_at = time.monotonic()
+        self.ui.set({"shape": self._shape.name, "data": self._shape.snapshot()})
 
 
 class UiNotification(Node):

@@ -127,3 +127,8 @@ async def test_handle_set_series() -> None:
     h.node.ui.append(1.0)
     h.node.ui.set_series({})
     assert h.rt.widget_series["n1"] == {}
+
+
+def test_window_never_drops_the_newest_point(rt: Runtime) -> None:
+    rt.append_widget_point("n", {"t": 0.0, "v": 1.0}, keep=5, window=10)  # a period that started long ago
+    assert [p["v"] for p in rt.widget_series["n"][""]] == [1.0]

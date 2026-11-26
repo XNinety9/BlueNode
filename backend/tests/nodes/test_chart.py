@@ -1,0 +1,187 @@
+"""Tests for the Chart node (ui-chart) on the chart shapes: one node for every kind of chart.
+
+Sections follow the checklist in tests/README.md. Time kinds stream their points (`rt.widget_series`); the
+other kinds send their whole data as the widget value. Not applicable: 5 (the node has no output).
+The drawing is the frontend's (charts/option.test.ts).
+"""
+
+from __future__ import annotations
+
+import asyncio
+
+import pytest
+from pydantic import ValidationError
+
+from bluenode.charts.kinds import KINDS
+from bluenode.nodes.dashboard import UiChart
+from bluenode.testing import NodeHarness
+
+
+def value(h: NodeHarness):  # noqa: ANN201
+    return h.rt.widget_values.get(h.node.id)
+
+
+async def started(**config: object) -> NodeHarness:
+    h = NodeHarness(UiChart, config)
+    await h.start()
+    return h
+
+
+# ------------------------------------------------------------------ 1. metadata & schema
+
+
+def test_metadata() -> None:
+    d = UiChart.describe()
+    assert (d["type"], d["inputs"], d["outputs"], d["widget"]) == ("ui-chart", 1, 0, "chart")
+
+
+def test_every_field_has_a_title_and_a_default() -> None:
+    for key, p in UiChart.Config.model_json_schema()["properties"].items():
+        assert p.get("title") and "default" in p, key
+
+
+def test_type_offers_every_kind_with_its_label() -> None:
+    p = UiChart.Config.model_json_schema()["properties"]["kind"]
+    assert p["enum"] == list(KINDS) and p["enumLabels"] == [k.label for k in KINDS.values()]
+    assert p["default"] == "area"
+
+
+def test_time_settings_only_for_time_kinds() -> None:
+    props = UiChart.Config.model_json_schema()["properties"]
+    time_kinds = [k for k, v in KINDS.items() if v.shape == "time"]
+    assert set(props["window"]["x-show-if"]["kind"]) == set(time_kinds)
+    assert "pie" not in props["aggregate"]["x-show-if"]["kind"]
+
+
+# ------------------------------------------------------------------ 2. config validation
+
+
+@pytest.mark.parametrize(
+    "config",
+    [{"kind": "sundial"}, {"points": 1}, {"points": 1001}, {"y_min": "abc"}, {"window_s": 0}, {"period": -1}, {"legend": "maybe"}],
+)
+def test_bad_settings_refused(config: dict) -> None:
+    with pytest.raises(ValidationError):
+        UiChart.Config(**config)
+
+
+@pytest.mark.parametrize("config", [{"y_min": ""}, {"y_min": "-5", "y_max": "40.5"}, {"points": 2}, {"points": 1000}, {"window_s": 0.5}])
+def test_good_settings_accepted(config: dict) -> None:
+    UiChart.Config(**config)
+
+
+# ------------------------------------------------------------------ 3. happy path, every family
+
+
+async def test_time_kind_streams_its_points() -> None:
+    h = await started(kind="line", points=3)
+    for v in range(5):
+        await h.input({"payload": v})
+    assert h.rt.points(h.node.id) == [2.0, 3.0, 4.0]
+    assert value(h) == {"shape": "time"}
+
+
+async def test_series_by_topic() -> None:
+    h = await started(kind="stacked-area")
+    await h.input({"payload": 1, "topic": "salon"})
+    await h.input({"payload": {"cuisine": 2, "salon": 3}})
+    assert h.rt.points(h.node.id, "salon") == [1.0, 3.0] and h.rt.points(h.node.id, "cuisine") == [2.0]
+
+
+async def test_window_and_aggregate_reach_the_shape() -> None:
+    h = await started(kind="line", window="duration", window_s=120, aggregate="avg", period=3600)
+    await h.input({"payload": 2})
+    await h.input({"payload": 4})
+    assert h.rt.points(h.node.id) == [3.0]
+    assert h.rt.point_events[-1]["window"] == 120 and h.rt.point_events[-1]["replace"] is True
+
+
+@pytest.mark.parametrize("kind", ["bars", "pie", "radar", "stacked-bars"])
+async def test_category_kind_sends_its_data(kind: str) -> None:
+    h = await started(kind=kind)
+    await h.input({"payload": {"Salon": 21, "Cuisine": 19}})
+    assert value(h) == {"shape": "categories", "data": {"series": {"": {"Salon": 21.0, "Cuisine": 19.0}}, "labels": ["Salon", "Cuisine"]}}
+
+
+async def test_category_kind_starts_empty() -> None:
+    h = await started(kind="pie")
+    assert value(h) == {"shape": "categories", "data": {"series": {}, "labels": []}}
+
+
+# ------------------------------------------------------------------ 4. input edge cases, 6. errors, 7. status
+
+
+@pytest.mark.parametrize("payload", ["warm", None, float("nan"), True, {"v": "x"}])
+async def test_time_kind_not_a_number_yellow_then_cleared(payload: object) -> None:
+    h = await started(kind="area")
+    await h.input({"payload": payload})
+    assert h.status["color"] == "yellow" and "not a number" in h.status["text"]
+    assert h.rt.points(h.node.id) == []
+    await h.input({"payload": "21.5"})
+    assert h.status is None and h.rt.points(h.node.id) == [21.5]
+
+
+async def test_twenty_first_series_is_an_error_with_a_status() -> None:
+    h = await started(kind="line")
+    for i in range(20):
+        await h.input({"payload": i, "topic": f"s{i}"})
+    with pytest.raises(ValueError, match="20 series at most"):
+        await h.input({"payload": 1, "topic": "more"})
+    assert h.status == {"color": "yellow", "text": "20 series at most"}
+
+
+@pytest.mark.parametrize("payload", [3, "x", {"a": "hot"}, None])
+async def test_bad_category_payload_is_an_error_and_keeps_the_data(payload: object) -> None:
+    h = await started(kind="bars")
+    await h.input({"payload": {"a": 1}})
+    with pytest.raises(ValueError):
+        await h.input({"payload": payload})
+    assert value(h)["data"]["series"] == {"": {"a": 1.0}}
+    assert h.status["color"] == "yellow"
+
+
+async def test_reset_clears_both_families() -> None:
+    t = await started(kind="line")
+    await t.input({"payload": 1})
+    await t.input({"reset": True})
+    assert t.rt.widget_series[t.node.id] == {}
+    c = await started(kind="pie")
+    await c.input({"payload": {"a": 1}})
+    await c.input({"reset": True})
+    await asyncio.sleep(0.3)
+    assert value(c)["data"] == {"series": {}, "labels": []}
+
+
+# ------------------------------------------------------------------ 8. lifecycle, 9. timing
+
+
+async def test_a_burst_ends_on_the_last_state() -> None:
+    h = await started(kind="bars")
+    sent: list[object] = []
+    real = h.rt.set_widget_value
+    h.rt.set_widget_value = lambda nid, v: (sent.append(v), real(nid, v))  # type: ignore[method-assign]
+    for i in range(10):
+        await h.input({"payload": {"a": i}})
+    assert len(sent) <= 2  # at most 4 a second
+    await asyncio.sleep(0.3)
+    assert value(h)["data"]["series"][""] == {"a": 9.0}
+    assert len(sent) <= 3
+
+
+async def test_stop_cancels_the_pending_update() -> None:
+    h = await started(kind="bars")
+    for i in range(3):
+        await h.input({"payload": {"a": i}})
+    await h.stop()
+    before = value(h)
+    await asyncio.sleep(0.3)
+    assert value(h) == before
+
+
+async def test_restart_starts_empty() -> None:
+    h = await started(kind="line")
+    await h.input({"payload": 1})
+    await h.stop()
+    await h.start()
+    await h.input({"payload": 2})
+    assert h.rt.points(h.node.id)[-1] == 2.0

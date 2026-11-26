@@ -149,7 +149,7 @@ def add_chart_point(
 
     A number gives `{t, v}`; a dict (`{t, o, h, l, c}` for a candle) is kept as given, timed now when it has
     no `t`. `replace` swaps the series' last point (a period being aggregated); `window` (seconds) drops
-    older points; then `keep` cuts the series."""
+    older points but never the newest; then `keep` cuts the series."""
     now = time.time() * 1000
     p = {"t": now, "v": float(point)} if not isinstance(point, dict) else {"t": now, **point}
     points = store.setdefault(node_id, {}).setdefault(series, [])
@@ -159,7 +159,7 @@ def add_chart_point(
         points.append(p)
     if window is not None:
         oldest = now - window * 1000
-        points[:] = [q for q in points if q["t"] >= oldest]
+        points[:] = [q for q in points[:-1] if q["t"] >= oldest] + points[-1:]  # never the newest
     del points[:-keep]
     event: dict[str, Any] = {"t": "point", "node": node_id, "point": p, "keep": keep}
     if series:

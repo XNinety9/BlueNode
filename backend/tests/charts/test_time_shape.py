@@ -106,3 +106,10 @@ def test_disk_round_trip(opts, rec) -> None:  # noqa: ANN001
     b.from_disk(a.to_disk())
     assert [p["v"] for p in b.to_disk()["series"]["x"]] == [2.0, 3.0, 4.0]
     assert rec.replaced[-1] == b.to_disk()["series"]  # restored points go to the dashboard
+
+
+def test_a_period_longer_than_the_window_still_shows(opts, rec) -> None:  # noqa: ANN001
+    s = TimeShape(opts(aggregate="avg", period=3600, window=120))
+    rec.now = 7200.0 + 1800
+    s.read({"payload": 2})
+    assert [p["v"] for p in s.to_disk()["series"][""]] == [2.0]
