@@ -467,7 +467,8 @@ class UiChart(Node):
       or `payload` `{"temp": 21, "hum": 40}`, a point in each series.
     - **By category** (Bars, Horizontal bars, Grouped bars, Stacked bars, Pie, Donut, Radar) — each message
       replaces the chart: `payload` `{"Living room": 21, "Kitchen": 19}`, or several series
-      `{"2025": {"Jan": 3, "Feb": 4}, "2026": {"Jan": 5}}`.
+      `{"2025": {"Jan": 3, "Feb": 4}, "2026": {"Jan": 5}}`. A number with `msg.topic` sets that one label, as
+      in Node-RED.
     - Both accept Node-RED's chart data, `[{series: [...], data: [[...]], labels: [...]}]`, which replaces
       everything.
 

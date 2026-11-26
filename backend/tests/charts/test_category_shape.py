@@ -35,7 +35,7 @@ def test_node_red_form(opts) -> None:  # noqa: ANN001
 
 @pytest.mark.parametrize(
     "payload",
-    [None, 3, "text", [], {"a": "hot"}, {"a": True}, {"a": float("nan")}, {"s": {"a": "x"}}, {"a": 1, "s": {"b": 2}},
+    [None, "text", [], {"a": "hot"}, {"a": True}, {"a": float("nan")}, {"s": {"a": "x"}}, {"a": 1, "s": {"b": 2}},
      [{"series": ["A"], "data": [[1, 2]], "labels": ["x"]}]],
 )
 def test_bad_payloads(opts, payload) -> None:  # noqa: ANN001
@@ -62,3 +62,16 @@ def test_reset_and_disk(opts) -> None:  # noqa: ANN001
     assert b.snapshot() == a.snapshot()
     a.reset()
     assert a.snapshot() == {"series": {}, "labels": []}
+
+
+def test_a_number_with_a_topic_sets_that_label(opts) -> None:  # noqa: ANN001
+    s = CategoryShape(opts())
+    s.read({"payload": {"a": 1}})
+    s.read({"topic": "b", "payload": "2"})
+    s.read({"topic": "a", "payload": 5})
+    assert s.snapshot() == {"series": {"": {"a": 5.0, "b": 2.0}}, "labels": ["a", "b"]}
+
+
+def test_a_number_without_a_topic_is_an_error(opts) -> None:  # noqa: ANN001
+    with pytest.raises(ValueError, match="topic"):
+        CategoryShape(opts()).read({"payload": 3})

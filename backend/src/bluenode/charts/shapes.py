@@ -216,7 +216,8 @@ class TimeShape(Shape):
 
 
 class CategoryShape(Shape):
-    """Values by label: `{label: number}`, or `{series: {label: number}}`; each message replaces them all."""
+    """Values by label: `{label: number}`, or `{series: {label: number}}`, replace them all; a number with
+    `msg.topic` sets that one label."""
 
     name = "categories"
 
@@ -227,6 +228,9 @@ class CategoryShape(Shape):
 
     def read(self, msg: dict[str, Any]) -> None:
         payload = msg.get("payload")
+        if not isinstance(payload, dict | list) and payload is not None:
+            self._one_label(msg)
+            return
         nr = node_red_series(payload)
         if nr is not None:
             series = self._from_node_red(nr)
@@ -237,6 +241,17 @@ class CategoryShape(Shape):
         else:
             raise ValueError('payload: {"label": number, ...}, or {"series": {"label": number, ...}, ...}')
         self._set(series)
+
+    def _one_label(self, msg: dict[str, Any]) -> None:
+        """`payload` a number and `msg.topic` its label: that label of the default series (Node-RED's way)."""
+        label, v = msg.get("topic"), number(msg.get("payload"))
+        if not isinstance(label, str) or not label:
+            raise ValueError("payload: a number needs msg.topic, its label; or send {\"label\": number, ...}")
+        if v is None:
+            raise ValueError(f"payload: {msg.get('payload')!r} is not a number")
+        values = dict(self.series.get("", {}))
+        values[label] = v
+        self._set({**self.series, "": values})
 
     @staticmethod
     def _values(name: str, values: dict[Any, Any]) -> dict[str, float]:
