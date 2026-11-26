@@ -435,7 +435,7 @@ async def test_chart_keeps_only_the_last_points_values() -> None:
     await h.start()
     for v in range(1, 6):
         await h.input({"payload": v})
-    assert h.rt.widget_series[h.node.id] == [3.0, 4.0, 5.0]
+    assert h.rt.points(h.node.id) == [3.0, 4.0, 5.0]
     assert h.sent == []
 
 
@@ -444,7 +444,7 @@ async def test_chart_default_keeps_40_points() -> None:
     await h.start()
     for v in range(45):
         await h.input({"payload": v})
-    series = h.rt.widget_series[h.node.id]
+    series = h.rt.points(h.node.id)
     assert len(series) == 40
     assert series[0] == 5.0 and series[-1] == 44.0
 
@@ -454,7 +454,7 @@ async def test_chart_with_two_points_keeps_the_last_two() -> None:
     await h.start()
     for v in ("1", "2", "3"):
         await h.input({"payload": v})
-    assert h.rt.widget_series[h.node.id] == [2.0, 3.0]
+    assert h.rt.points(h.node.id) == [2.0, 3.0]
 
 
 @pytest.mark.parametrize(("level", "text"), [("info", "Door open"), ("success", "Door open")])
@@ -743,7 +743,7 @@ async def test_gauge_and_chart_are_fed_by_an_inject_node(rt: Runtime) -> None:
     )
     rt.inject("inj")
     await until(lambda: rt.widget_values.get("g") == 21.5 and rt.widget_series.get("c"))
-    point = rt.widget_series["c"][-1]
+    point = rt.widget_series["c"][""][-1]
     assert point["v"] == 21.5
     assert set(point) == {"t", "v"}
 

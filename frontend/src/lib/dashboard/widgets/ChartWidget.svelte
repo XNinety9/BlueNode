@@ -8,7 +8,7 @@
   let hoverX = $state<number | null>(null);
 
   const PAD = { l: 34, r: 12, t: 10, b: 20 };
-  const data = $derived(live.history.get(nodeId) ?? []);
+  const data = $derived((live.history.get(nodeId)?.[''] ?? []).map((p) => ({ t: p.t, v: p.v ?? 0 })));
 
   const scale = $derived.by(() => {
     if (data.length < 2 || w === 0) return null;

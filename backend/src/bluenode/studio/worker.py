@@ -192,8 +192,11 @@ async def run(req: dict[str, Any]) -> dict[str, Any]:
         rt.widget_values[node_id] = value  # self.ui.value reads it back, as in the runtime
         events.append({"t": ms(t0), "kind": "widget", "value": sanitize(value)})
 
-    def append_widget_point(node_id: str, value: float, keep: int = 50) -> None:
-        events.append({"t": ms(t0), "kind": "point", "value": sanitize(value)})
+    def append_widget_point(node_id: str, value: float | dict[str, float], keep: int = 50, series: str = "", **_: Any) -> None:
+        event = {"t": ms(t0), "kind": "point", "value": sanitize(value)}
+        if series:
+            event["series"] = series
+        events.append(event)
 
     def toast(text: str, level: str = "info", duration: float | None = None) -> None:
         events.append({"t": ms(t0), "kind": "toast", "text": sanitize(text), "level": sanitize(level)})
