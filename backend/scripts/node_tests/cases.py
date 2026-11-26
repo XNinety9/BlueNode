@@ -785,4 +785,29 @@ READY = Family(
     ],
 )
 
-FAMILIES = [INJECT, FUNCTION, CHANGE, SWITCH, FILTER, TEMPLATE, TIMING, SEQUENCE, PARSERS, LINKS, LINKS_CALLED, EVENTS, CATCH_ALL, ENV, FILES, HTTP, MQTT, MQTT_REF, PING, WIDGETS, READY]
+# ------------------------------------------------------------------ Charts
+
+
+def chart(kind: str, **cfg: object) -> N:
+    return widget("ui-chart", {"kind": kind, "label": f"Test {kind}", **cfg})
+
+
+CHARTS = Family(
+    "charts",
+    "Charts",
+    "The Chart node, every family of kinds (page Widgets): what it takes, refuses and reports; the drawing is the frontend's.",
+    [
+        Case("Line takes a number", watched(chart("line"), "complete"), send=21.5, expect=21.5),
+        Case("Series by topic", watched(chart("stacked-area"), "complete"), msgs=[{"topic": "salon", "payload": 1}, {"topic": "cuisine", "payload": 2}], pick="topic", count=2, expect=["salon", "cuisine"]),
+        Case("An object is one point per series", watched(chart("line"), "complete"), send={"temp": 21, "hum": 40}, pick="payload.hum", expect=40),
+        Case("Text is not a number", watched(chart("area"), "status"), send="warm", expect="payload is not a number"),
+        Case("Aggregates per period", watched(chart("line", aggregate="avg", period=60), "complete"), msgs=[{"payload": 2}, {"payload": 4}], count=2, expect=[2, 4]),
+        Case("Bars take labels", watched(chart("bars"), "complete"), send={"Salon": 21, "Cuisine": 19}, pick="payload.Cuisine", expect=19),
+        Case("Pie takes one label per message", watched(chart("pie"), "complete"), msgs=[{"topic": "Heating", "payload": 12}, {"topic": "Water", "payload": 4}], pick="topic", count=2, expect=["Heating", "Water"]),
+        Case("Several series by label", watched(chart("stacked-bars"), "complete"), send={"2025": {"Jan": 3}, "2026": {"Jan": 5}}, pick="payload.2026.Jan", expect=5),
+        Case("Radar refuses a lone number", watched(chart("radar"), "catch"), send=3, pick="error.message", expect="ValueError: payload: a number needs msg.topic, its label; or send {\"label\": number, ...}"),
+        Case("Reset is accepted", watched(chart("donut"), "complete"), msgs=[{"reset": True}], pick="reset", expect=True),
+    ],
+)
+
+FAMILIES = [INJECT, FUNCTION, CHANGE, SWITCH, FILTER, TEMPLATE, TIMING, SEQUENCE, PARSERS, LINKS, LINKS_CALLED, EVENTS, CATCH_ALL, ENV, FILES, HTTP, MQTT, MQTT_REF, PING, WIDGETS, READY, CHARTS]

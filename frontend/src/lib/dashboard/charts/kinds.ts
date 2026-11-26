@@ -2,7 +2,7 @@
 // (the backend's charts/kinds.py has the same rows); kinds of a family share their helpers.
 import type { SeriesOption } from 'echarts';
 import type { History } from './history';
-import type { ChartTheme } from './theme';
+import { withAlpha, type ChartTheme } from './theme';
 
 export type Family = 'time' | 'categories' | 'round';
 
@@ -50,8 +50,8 @@ function gradient(color: string) {
     x2: 0,
     y2: 1,
     colorStops: [
-      { offset: 0, color: `${color}47` }, // 0.28
-      { offset: 1, color: `${color}00` },
+      { offset: 0, color: withAlpha(color, 0.28) },
+      { offset: 1, color: withAlpha(color, 0) },
     ],
   };
 }

@@ -195,6 +195,19 @@ in edit mode. The **Flow view** widget shows a flow tab, live, in a cell: status
 on the wires. Tapping an Inject node injects, a Button presses it, a Switch toggles it; tapping
 another node shows its status and last message.
 
+**Chart** draws every kind of chart from one node: pick its **Type**, and the node reads what that type
+needs (the editor shows only the settings that apply).
+
+| Types | Each message |
+|---|---|
+| Area, Line, Steps, Stacked areas, Bars over time, Points over time | adds a point: `payload` a number, in the series `msg.topic`; or `{"temp": 21, "hum": 40}`, a point per series |
+| Bars, Horizontal bars, Grouped bars, Stacked bars, Pie, Donut, Radar | replaces the chart: `{"Living room": 21, "Kitchen": 19}`, or series `{"2025": {"Jan": 3}, "2026": {"Jan": 5}}`; a number with `msg.topic` sets that label |
+
+Over time, a chart keeps a number of points or a window (the last hour…), and can aggregate per period
+(average, min, max or sum per minute…). Every chart takes a unit, Y bounds, a legend, and Node-RED's chart
+data; `msg.reset` clears it. Charts are drawn by ECharts, fetched the first time a page shows one; the
+page **Charts** of `examples/tests` has one of each.
+
 **Light** is a status light: `true`, `ok`, `on` or `1` shows the OK color, `false`, `ko`, `off` or `0`
 the KO color, and any CSS color is shown as is; `msg.label` overrides its text, and **Property** picks
 which message property is read (e.g. `ok`).

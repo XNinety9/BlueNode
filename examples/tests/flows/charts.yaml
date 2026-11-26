@@ -1,0 +1,515 @@
+id: charts
+label: Charts
+nodes:
+- id: charts-about
+  type: comment
+  x: 0
+  y: -90
+  config:
+    name: Charts
+    text: 'The Chart node, every family of kinds (page Widgets): what it takes, refuses and reports; the
+      drawing is the frontend''s.'
+  wires: []
+- id: charts-results
+  type: debug
+  x: 1840
+  y: -90
+  config:
+    name: Results
+  wires: []
+- id: charts-report
+  type: link-out
+  x: 2070
+  y: -90
+  config:
+    name: to the summary
+    channel: node-tests-results
+  wires: []
+- id: charts-line-takes-a-number-in
+  type: inject
+  x: 0
+  y: 0
+  config:
+    name: Line takes a number
+    once: true
+    payload: '21.5'
+  wires: [[charts-line-takes-a-number-w]]
+- id: charts-line-takes-a-number-w
+  type: ui-chart
+  x: 230
+  y: 0
+  config:
+    group: Widgets
+    kind: line
+    label: Test line
+  wires: []
+- id: charts-line-takes-a-number-n1
+  type: complete
+  x: 460
+  y: 0
+  config:
+    nodes:
+    - charts-line-takes-a-number-w
+  wires: [[charts-line-takes-a-number-check]]
+- id: charts-line-takes-a-number-check
+  type: function
+  x: 1610
+  y: 0
+  config:
+    name: 'check: Line takes a number'
+    code:
+      $file: charts/charts-line-takes-a-number-check.py
+  wires: [[charts-line-takes-a-number-light, charts-results, charts-report]]
+- id: charts-line-takes-a-number-light
+  type: ui-light
+  x: 1840
+  y: 0
+  config:
+    name: Line takes a number
+    group: Tests
+    label: Charts · Line takes a number
+    property: ok
+  wires: []
+- id: charts-series-by-topic-in
+  type: inject
+  x: 0
+  y: 90
+  config:
+    name: Series by topic
+    once: true
+    payload: 'null'
+  wires: [[charts-series-by-topic-feed]]
+- id: charts-series-by-topic-feed
+  type: function
+  x: 230
+  y: 90
+  config:
+    name: feed
+    code:
+      $file: charts/charts-series-by-topic-feed.py
+  wires: [[charts-series-by-topic-w]]
+- id: charts-series-by-topic-w
+  type: ui-chart
+  x: 460
+  y: 90
+  config:
+    group: Widgets
+    kind: stacked-area
+    label: Test stacked-area
+  wires: []
+- id: charts-series-by-topic-n1
+  type: complete
+  x: 690
+  y: 90
+  config:
+    nodes:
+    - charts-series-by-topic-w
+  wires: [[charts-series-by-topic-check]]
+- id: charts-series-by-topic-check
+  type: function
+  x: 1610
+  y: 90
+  config:
+    name: 'check: Series by topic'
+    code:
+      $file: charts/charts-series-by-topic-check.py
+  wires: [[charts-series-by-topic-light, charts-results, charts-report]]
+- id: charts-series-by-topic-light
+  type: ui-light
+  x: 1840
+  y: 90
+  config:
+    name: Series by topic
+    group: Tests
+    label: Charts · Series by topic
+    property: ok
+  wires: []
+- id: charts-an-object-is-one-point-per-series-in
+  type: inject
+  x: 0
+  y: 180
+  config:
+    name: An object is one point per series
+    once: true
+    payload: '{"temp": 21, "hum": 40}'
+  wires: [[charts-an-object-is-one-point-per-series-w]]
+- id: charts-an-object-is-one-point-per-series-w
+  type: ui-chart
+  x: 230
+  y: 180
+  config:
+    group: Widgets
+    kind: line
+    label: Test line
+  wires: []
+- id: charts-an-object-is-one-point-per-series-n1
+  type: complete
+  x: 460
+  y: 180
+  config:
+    nodes:
+    - charts-an-object-is-one-point-per-series-w
+  wires: [[charts-an-object-is-one-point-per-series-check]]
+- id: charts-an-object-is-one-point-per-series-check
+  type: function
+  x: 1610
+  y: 180
+  config:
+    name: 'check: An object is one point per series'
+    code:
+      $file: charts/charts-an-object-is-one-point-per-series-check.py
+  wires: [[charts-an-object-is-one-point-per-series-light, charts-results, charts-report]]
+- id: charts-an-object-is-one-point-per-series-light
+  type: ui-light
+  x: 1840
+  y: 180
+  config:
+    name: An object is one point per series
+    group: Tests
+    label: Charts · An object is one point per series
+    property: ok
+  wires: []
+- id: charts-text-is-not-a-number-in
+  type: inject
+  x: 0
+  y: 270
+  config:
+    name: Text is not a number
+    once: true
+    payload: '"warm"'
+  wires: [[charts-text-is-not-a-number-w]]
+- id: charts-text-is-not-a-number-w
+  type: ui-chart
+  x: 230
+  y: 270
+  config:
+    group: Widgets
+    label: Test area
+  wires: []
+- id: charts-text-is-not-a-number-n1
+  type: status
+  x: 460
+  y: 270
+  config:
+    scope: selected nodes
+    nodes:
+    - charts-text-is-not-a-number-w
+  wires: [[charts-text-is-not-a-number-check]]
+- id: charts-text-is-not-a-number-check
+  type: function
+  x: 1610
+  y: 270
+  config:
+    name: 'check: Text is not a number'
+    code:
+      $file: charts/charts-text-is-not-a-number-check.py
+  wires: [[charts-text-is-not-a-number-light, charts-results, charts-report]]
+- id: charts-text-is-not-a-number-light
+  type: ui-light
+  x: 1840
+  y: 270
+  config:
+    name: Text is not a number
+    group: Tests
+    label: Charts · Text is not a number
+    property: ok
+  wires: []
+- id: charts-aggregates-per-period-in
+  type: inject
+  x: 0
+  y: 360
+  config:
+    name: Aggregates per period
+    once: true
+    payload: 'null'
+  wires: [[charts-aggregates-per-period-feed]]
+- id: charts-aggregates-per-period-feed
+  type: function
+  x: 230
+  y: 360
+  config:
+    name: feed
+    code:
+      $file: charts/charts-aggregates-per-period-feed.py
+  wires: [[charts-aggregates-per-period-w]]
+- id: charts-aggregates-per-period-w
+  type: ui-chart
+  x: 460
+  y: 360
+  config:
+    group: Widgets
+    kind: line
+    label: Test line
+    aggregate: avg
+  wires: []
+- id: charts-aggregates-per-period-n1
+  type: complete
+  x: 690
+  y: 360
+  config:
+    nodes:
+    - charts-aggregates-per-period-w
+  wires: [[charts-aggregates-per-period-check]]
+- id: charts-aggregates-per-period-check
+  type: function
+  x: 1610
+  y: 360
+  config:
+    name: 'check: Aggregates per period'
+    code:
+      $file: charts/charts-aggregates-per-period-check.py
+  wires: [[charts-aggregates-per-period-light, charts-results, charts-report]]
+- id: charts-aggregates-per-period-light
+  type: ui-light
+  x: 1840
+  y: 360
+  config:
+    name: Aggregates per period
+    group: Tests
+    label: Charts · Aggregates per period
+    property: ok
+  wires: []
+- id: charts-bars-take-labels-in
+  type: inject
+  x: 0
+  y: 450
+  config:
+    name: Bars take labels
+    once: true
+    payload: '{"Salon": 21, "Cuisine": 19}'
+  wires: [[charts-bars-take-labels-w]]
+- id: charts-bars-take-labels-w
+  type: ui-chart
+  x: 230
+  y: 450
+  config:
+    group: Widgets
+    kind: bars
+    label: Test bars
+  wires: []
+- id: charts-bars-take-labels-n1
+  type: complete
+  x: 460
+  y: 450
+  config:
+    nodes:
+    - charts-bars-take-labels-w
+  wires: [[charts-bars-take-labels-check]]
+- id: charts-bars-take-labels-check
+  type: function
+  x: 1610
+  y: 450
+  config:
+    name: 'check: Bars take labels'
+    code:
+      $file: charts/charts-bars-take-labels-check.py
+  wires: [[charts-bars-take-labels-light, charts-results, charts-report]]
+- id: charts-bars-take-labels-light
+  type: ui-light
+  x: 1840
+  y: 450
+  config:
+    name: Bars take labels
+    group: Tests
+    label: Charts · Bars take labels
+    property: ok
+  wires: []
+- id: charts-pie-takes-one-label-per-message-in
+  type: inject
+  x: 0
+  y: 540
+  config:
+    name: Pie takes one label per message
+    once: true
+    payload: 'null'
+  wires: [[charts-pie-takes-one-label-per-message-feed]]
+- id: charts-pie-takes-one-label-per-message-feed
+  type: function
+  x: 230
+  y: 540
+  config:
+    name: feed
+    code:
+      $file: charts/charts-pie-takes-one-label-per-message-feed.py
+  wires: [[charts-pie-takes-one-label-per-message-w]]
+- id: charts-pie-takes-one-label-per-message-w
+  type: ui-chart
+  x: 460
+  y: 540
+  config:
+    group: Widgets
+    kind: pie
+    label: Test pie
+  wires: []
+- id: charts-pie-takes-one-label-per-message-n1
+  type: complete
+  x: 690
+  y: 540
+  config:
+    nodes:
+    - charts-pie-takes-one-label-per-message-w
+  wires: [[charts-pie-takes-one-label-per-message-check]]
+- id: charts-pie-takes-one-label-per-message-check
+  type: function
+  x: 1610
+  y: 540
+  config:
+    name: 'check: Pie takes one label per message'
+    code:
+      $file: charts/charts-pie-takes-one-label-per-message-check.py
+  wires: [[charts-pie-takes-one-label-per-message-light, charts-results, charts-report]]
+- id: charts-pie-takes-one-label-per-message-light
+  type: ui-light
+  x: 1840
+  y: 540
+  config:
+    name: Pie takes one label per message
+    group: Tests
+    label: Charts · Pie takes one label per message
+    property: ok
+  wires: []
+- id: charts-several-series-by-label-in
+  type: inject
+  x: 0
+  y: 630
+  config:
+    name: Several series by label
+    once: true
+    payload: '{"2025": {"Jan": 3}, "2026": {"Jan": 5}}'
+  wires: [[charts-several-series-by-label-w]]
+- id: charts-several-series-by-label-w
+  type: ui-chart
+  x: 230
+  y: 630
+  config:
+    group: Widgets
+    kind: stacked-bars
+    label: Test stacked-bars
+  wires: []
+- id: charts-several-series-by-label-n1
+  type: complete
+  x: 460
+  y: 630
+  config:
+    nodes:
+    - charts-several-series-by-label-w
+  wires: [[charts-several-series-by-label-check]]
+- id: charts-several-series-by-label-check
+  type: function
+  x: 1610
+  y: 630
+  config:
+    name: 'check: Several series by label'
+    code:
+      $file: charts/charts-several-series-by-label-check.py
+  wires: [[charts-several-series-by-label-light, charts-results, charts-report]]
+- id: charts-several-series-by-label-light
+  type: ui-light
+  x: 1840
+  y: 630
+  config:
+    name: Several series by label
+    group: Tests
+    label: Charts · Several series by label
+    property: ok
+  wires: []
+- id: charts-radar-refuses-a-lone-number-in
+  type: inject
+  x: 0
+  y: 720
+  config:
+    name: Radar refuses a lone number
+    once: true
+    payload: '3'
+  wires: [[charts-radar-refuses-a-lone-number-w]]
+- id: charts-radar-refuses-a-lone-number-w
+  type: ui-chart
+  x: 230
+  y: 720
+  config:
+    group: Widgets
+    kind: radar
+    label: Test radar
+  wires: []
+- id: charts-radar-refuses-a-lone-number-n1
+  type: catch
+  x: 460
+  y: 720
+  config:
+    scope: selected nodes
+    nodes:
+    - charts-radar-refuses-a-lone-number-w
+  wires: [[charts-radar-refuses-a-lone-number-check]]
+- id: charts-radar-refuses-a-lone-number-check
+  type: function
+  x: 1610
+  y: 720
+  config:
+    name: 'check: Radar refuses a lone number'
+    code:
+      $file: charts/charts-radar-refuses-a-lone-number-check.py
+  wires: [[charts-radar-refuses-a-lone-number-light, charts-results, charts-report]]
+- id: charts-radar-refuses-a-lone-number-light
+  type: ui-light
+  x: 1840
+  y: 720
+  config:
+    name: Radar refuses a lone number
+    group: Tests
+    label: Charts · Radar refuses a lone number
+    property: ok
+  wires: []
+- id: charts-reset-is-accepted-in
+  type: inject
+  x: 0
+  y: 810
+  config:
+    name: Reset is accepted
+    once: true
+    payload: 'null'
+  wires: [[charts-reset-is-accepted-feed]]
+- id: charts-reset-is-accepted-feed
+  type: function
+  x: 230
+  y: 810
+  config:
+    name: feed
+    code:
+      $file: charts/charts-reset-is-accepted-feed.py
+  wires: [[charts-reset-is-accepted-w]]
+- id: charts-reset-is-accepted-w
+  type: ui-chart
+  x: 460
+  y: 810
+  config:
+    group: Widgets
+    kind: donut
+    label: Test donut
+  wires: []
+- id: charts-reset-is-accepted-n1
+  type: complete
+  x: 690
+  y: 810
+  config:
+    nodes:
+    - charts-reset-is-accepted-w
+  wires: [[charts-reset-is-accepted-check]]
+- id: charts-reset-is-accepted-check
+  type: function
+  x: 1610
+  y: 810
+  config:
+    name: 'check: Reset is accepted'
+    code:
+      $file: charts/charts-reset-is-accepted-check.py
+  wires: [[charts-reset-is-accepted-light, charts-results, charts-report]]
+- id: charts-reset-is-accepted-light
+  type: ui-light
+  x: 1840
+  y: 810
+  config:
+    name: Reset is accepted
+    group: Tests
+    label: Charts · Reset is accepted
+    property: ok
+  wires: []

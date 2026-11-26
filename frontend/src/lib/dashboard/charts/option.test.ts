@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { chartOption, type ChartInput } from './option';
-import type { ChartTheme } from './theme';
+import { withAlpha, type ChartTheme } from './theme';
 
 const theme: ChartTheme = {
   text: '#111',
@@ -153,5 +153,34 @@ describe('chartOption: by category', () => {
     expect((o as any).color).toEqual(theme.palette);
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     expect((o as any).textStyle.fontFamily).toBe('Inter');
+  });
+});
+
+describe('axes start where they should', () => {
+  it('bars start at zero, lines fit their values', () => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const y = (i: ChartInput) => (chartOption(i, theme) as any).yAxis.scale;
+    expect(y(time('line'))).toBe(true);
+    expect(y(time('bar'))).toBe(false);
+    expect(y(cats('bars'))).toBe(false);
+    expect(y(cats('stacked-bars'))).toBe(false);
+  });
+
+  it('horizontal bars read top-down', () => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    expect((chartOption(cats('hbars'), theme) as any).yAxis.inverse).toBe(true);
+  });
+});
+
+describe('withAlpha', () => {
+  it('works on hex, rgb and rgba colours', () => {
+    expect(withAlpha('#3b7bff', 0.28)).toBe('rgba(59, 123, 255, 0.28)');
+    expect(withAlpha('#abc', 0)).toBe('rgba(170, 187, 204, 0)');
+    expect(withAlpha('rgb(1, 2, 3)', 0.5)).toBe('rgba(1, 2, 3, 0.5)');
+    expect(withAlpha('rgba(1, 2, 3, 0.9)', 0.5)).toBe('rgba(1, 2, 3, 0.5)');
+  });
+
+  it('keeps a colour it cannot read (no invalid colour)', () => {
+    expect(withAlpha('oklch(0.6 0.2 260)', 0.3)).toBe('oklch(0.6 0.2 260)');
   });
 });

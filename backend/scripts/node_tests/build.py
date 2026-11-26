@@ -37,6 +37,7 @@ PAGE = "Tests"
 WIDGETS_PAGE = "Widgets"
 # the widgets laid out on the page Widgets, and their size (columns, rows) when not 3 x 2
 WIDGET_TYPES = ("ui-button", "ui-slider", "ui-switch", "ui-text", "ui-gauge", "ui-chart", "ui-clock", "ui-timer", "ui-calendar", "ui-alerts", "ui-html")
+CHART_KIND_SIZE = {"pie": (4, 4), "donut": (4, 4), "radar": (4, 4), "funnel": (4, 4), "heatmap": (6, 4), "calendar": (6, 4), "sankey": (6, 4), "treemap": (6, 4)}
 WIDGET_SIZE = {"ui-clock": (3, 3), "ui-timer": (4, 3), "ui-calendar": (4, 5), "ui-alerts": (4, 4), "ui-html": (3, 3)}
 RESULTS = "node-tests-results"  # link channel from every tab to the summary
 COL, ROW, LANE = 230, 90, 70  # editor layout
@@ -221,7 +222,8 @@ class Built:
     flows: list[FlowDef] = field(default_factory=list)
     subflows: list[SubflowDef] = field(default_factory=list)
     lights: list[tuple[str, str]] = field(default_factory=list)  # (family label, light id)
-    widgets: list[tuple[str, str]] = field(default_factory=list)  # (id, type) of the widgets of the Widgets page
+    widgets: list[tuple[str, str]] = field(default_factory=list)
+    charts: list[tuple[str, str]] = field(default_factory=list)  # (id, kind) of the page Charts  # (id, type) of the widgets of the Widgets page
     checks: int = 0
 
 
@@ -384,6 +386,47 @@ def build_light_colours(built: Built) -> None:
     built.flows.append(FlowDef(id=flow, label="Light colours", nodes=defs))
 
 
+# sample data of each shape, for the page Charts: a Function feeds every chart once at deploy
+CHART_SAMPLES = {
+    "time": """import math, time
+
+
+def on_message(msg, send):
+    now = time.time() * 1000
+    data = [[{"x": now - (40 - i) * 60000, "y": round(20 + 3 * math.sin(i / 5) + s, 2)} for i in range(40)] for s in (0, 2.5)]
+    return {"payload": [{"series": ["Living room", "Kitchen"], "data": data, "labels": [""]}]}
+""",
+    "categories": """def on_message(msg, send):
+    return {"payload": {"Heating": {"Mon": 12, "Tue": 9, "Wed": 14, "Thu": 7, "Fri": 10},
+                        "Water": {"Mon": 4, "Tue": 6, "Wed": 3, "Thu": 5, "Fri": 8}}}
+""",
+}
+CHARTS_PAGE = "Charts"
+
+
+def build_chart_kinds(built: Built) -> None:
+    """Not a check: one chart of each kind, fed with sample data, to look at on the page Charts."""
+    from bluenode.charts.kinds import KINDS  # noqa: PLC0415 - the generator runs with the backend on its path
+
+    flow = "chart-kinds"
+    defs = [node(f"{flow}-about", "comment", flow, {"name": "Chart kinds", "text": "Look at the page **Charts**: one chart of each kind, fed once with sample data."}, 0, -ROW)]
+    feeds = {}
+    for i, shape in enumerate(CHART_SAMPLES):
+        feeds[shape] = f"{flow}-{shape}"
+        defs.append(node(f"{flow}-go-{shape}", "inject", flow, {"name": f"{shape} data", "once": True}, 0, i * ROW, [[feeds[shape]]]))
+    charts: dict[str, list[str]] = {shape: [] for shape in CHART_SAMPLES}
+    for j, (name, kind) in enumerate(KINDS.items()):
+        if kind.shape not in CHART_SAMPLES:
+            continue
+        cid = f"{flow}-{name}"
+        charts[kind.shape].append(cid)
+        defs.append(node(cid, "ui-chart", flow, {"name": kind.label, "group": CHARTS_PAGE, "label": kind.label, "kind": name}, 2 * COL, j * ROW * 0.6))
+        built.charts.append((cid, name))
+    for i, (shape, code) in enumerate(CHART_SAMPLES.items()):
+        defs.append(node(feeds[shape], "function", flow, {"name": f"sample {shape}", "code": code}, COL, i * ROW, [charts[shape]]))
+    built.flows.append(FlowDef(id=flow, label="Chart kinds", nodes=defs))
+
+
 def build_subflow(sf: Subflow) -> SubflowDef:
     defs = place(sf.nodes, sf.id, sf.id, 0, 0, None)
     return SubflowDef(id=sf.id, label=sf.label, params=sf.params, nodes=defs)
@@ -407,7 +450,15 @@ def dashboard(built: Built) -> dict[str, Any]:
             x, y, row = 0, y + row, 0
         widgets.append({"id": wid, "x": x, "y": y, "w": w, "h": h})
         x, row = x + w, max(row, h)
-    return {"pages": [PAGE, WIDGETS_PAGE, "Light colours"], "layouts": {PAGE: tests, WIDGETS_PAGE: widgets, "Light colours": colours}}
+    charts, x, y, row = [], 0, 0, 0
+    for cid, kind in built.charts:
+        w, h = CHART_KIND_SIZE.get(kind, (6, 3))
+        if x + w > 12:
+            x, y, row = 0, y + row, 0
+        charts.append({"id": cid, "x": x, "y": y, "w": w, "h": h})
+        x, row = x + w, max(row, h)
+    pages = [PAGE, WIDGETS_PAGE, CHARTS_PAGE, "Light colours"]
+    return {"pages": pages, "layouts": {PAGE: tests, WIDGETS_PAGE: widgets, CHARTS_PAGE: charts, "Light colours": colours}}
 
 
 def main() -> None:
@@ -419,6 +470,7 @@ def main() -> None:
         build_family(fam, built)
     build_summary(built)
     build_light_colours(built)
+    build_chart_kinds(built)
     built.widgets = [(n.id, n.type) for f in built.flows for n in f.nodes if n.type in WIDGET_TYPES and n.config.get("group") == WIDGETS_PAGE]
 
     for sub in ("flows", "subflows", "nodes"):

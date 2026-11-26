@@ -77,9 +77,10 @@ export function chartOption(input: ChartInput, theme: ChartTheme): EChartsOption
     };
   }
 
+  const bars = series.some((s) => s.type === 'bar');
   const values = {
     type: 'value' as const,
-    scale: true,
+    scale: !bars, // bars start at zero; lines and points fit their values
     min: num(cfg.y_min),
     max: num(cfg.y_max),
     axisLabel: { ...text, formatter: (v: number) => `${v}${unit}` },
@@ -102,5 +103,5 @@ export function chartOption(input: ChartInput, theme: ChartTheme): EChartsOption
     };
   }
   const labels = { type: 'category' as const, data: (data as Categories).labels, axisLabel: text, axisLine: { lineStyle: { color: theme.border } } };
-  return input.kind === 'hbars' ? { ...base, grid, xAxis: values, yAxis: labels } : { ...base, grid, xAxis: labels, yAxis: values };
+  return input.kind === 'hbars' ? { ...base, grid, xAxis: values, yAxis: { ...labels, inverse: true } } : { ...base, grid, xAxis: labels, yAxis: values };
 }
