@@ -33,12 +33,14 @@ from pydantic import BaseModel, ConfigDict
 from bluenode.fields import Field, check_rule_fields
 
 if TYPE_CHECKING:
+    from pathlib import Path
+
     from .runtime import Runtime
 
 Msg = dict[str, Any]
 SendFn = Callable[..., Awaitable[None]]
 StatusColor = Literal["green", "blue", "yellow", "red", "grey"]
-Category = Literal["common", "function", "logic", "network", "parser", "sequence", "dashboard", "storage", "desktop", "servers"]
+Category = Literal["common", "function", "logic", "network", "home", "parser", "sequence", "dashboard", "storage", "desktop", "voice", "servers"]
 
 log = logging.getLogger("bluenode.node")
 
@@ -320,6 +322,11 @@ class Node:
             "provides": getattr(cls, "provides", None),
             "config": cls.Config.model_json_schema(),
         }
+
+    def data_dir(self, name: str) -> Path:
+        """`<project>/<name>/`, created and added to the project's .gitignore: for the node's own files
+        (pairing keys, caches…) that must survive a restart. `name`: lowercase letters, digits, - and _."""
+        return self._rt.data_dir(name)
 
     def server(self, slot: str) -> Server | None:
         """The server wired to this node's service port `slot`, or None when nothing is connected."""

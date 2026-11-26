@@ -199,7 +199,16 @@
     white-space: pre-wrap;
   }
   .code.compact {
-    border-radius: var(--radius-sm);
+    border-radius: 8px;
+    background: var(--field-bg, var(--surface-2));
+    transition: border-color var(--dur-fast) var(--ease), box-shadow var(--dur-fast) var(--ease);
+  }
+  .code.compact:hover {
+    border-color: var(--border-strong);
+  }
+  .code.compact:focus-within {
+    border-color: var(--accent);
+    box-shadow: 0 0 0 3px var(--accent-soft);
   }
   .ln {
     display: inline-block;

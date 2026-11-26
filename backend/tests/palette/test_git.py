@@ -75,6 +75,7 @@ def publish(work: Path, files: dict[str, str | None], branch: str = "main", mess
         if code is None:
             (work / name).unlink(missing_ok=True)
         else:
+            (work / name).parent.mkdir(parents=True, exist_ok=True)
             (work / name).write_text(code)
     git(work, "add", "-A")
     git(work, "commit", "-q", "--allow-empty", "-m", message)
@@ -212,7 +213,7 @@ def test_update_preview_and_install(client: TestClient, tmp_path: Path, upstream
 
     r = client.post(f"{PACKS}/demo-pack/update", json={"token": up["token"]})
     assert r.status_code == 200, r.text
-    assert r.json() == {"pack": "demo-pack", "commit": new, "types": ["demo-pack-node"]}
+    assert r.json() == {"pack": "demo-pack", "commit": new, "types": ["demo-pack-node"], "restart": False}
     assert palette(client)["demo-pack-node"]["label"] == "Version two"
     (pack,) = client.get(PACKS).json()
     assert pack["commit"] == new
@@ -244,7 +245,7 @@ def test_remove_pack(client: TestClient, tmp_path: Path, upstream: Path) -> None
     install_demo(client, tmp_path, upstream, {"demo_node.py": node("demo-pack-node")})
     assert "demo-pack-node" in palette(client)
 
-    assert client.delete(f"{PACKS}/demo-pack").json() == {"ok": True}
+    assert client.delete(f"{PACKS}/demo-pack").json() == {"ok": True, "restart": False}
     assert not (tmp_path / "nodes" / "packs" / "demo-pack").exists()
     assert "demo-pack-node" not in palette(client)
     assert client.get(PACKS).json() == []

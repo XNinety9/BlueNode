@@ -1,0 +1,716 @@
+id: switch
+label: Switch
+nodes:
+- id: switch-about
+  type: comment
+  x: 0
+  y: -90
+  config:
+    name: Switch
+    text: 'One rule: matching messages leave on output 1, the others on output 2.'
+  wires: []
+- id: switch-results
+  type: debug
+  x: 1840
+  y: -90
+  config:
+    name: Results
+  wires: []
+- id: switch-report
+  type: link-out
+  x: 2070
+  y: -90
+  config:
+    name: to the summary
+    channel: node-tests-results
+  wires: []
+- id: switch-greater-than-in
+  type: inject
+  x: 0
+  y: 0
+  config:
+    name: Greater than
+    once: true
+    payload: 'null'
+  wires: [[switch-greater-than-feed]]
+- id: switch-greater-than-feed
+  type: function
+  x: 230
+  y: 0
+  config:
+    name: feed
+    code:
+      $file: switch/switch-greater-than-feed.py
+  wires: [[switch-greater-than-n0]]
+- id: switch-greater-than-tag0
+  type: function
+  x: 1380
+  y: 0
+  config:
+    name: output 1
+    code:
+      $file: switch/switch-greater-than-tag0.py
+  wires: [[switch-greater-than-check]]
+- id: switch-greater-than-tag1
+  type: function
+  x: 1380
+  y: 70
+  config:
+    name: output 2
+    code:
+      $file: switch/switch-greater-than-tag1.py
+  wires: [[switch-greater-than-check]]
+- id: switch-greater-than-n0
+  type: switch
+  x: 460
+  y: 0
+  config: {}
+  wires: [[switch-greater-than-tag0], [switch-greater-than-tag1]]
+- id: switch-greater-than-check
+  type: function
+  x: 1610
+  y: 0
+  config:
+    name: 'check: Greater than'
+    code:
+      $file: switch/switch-greater-than-check.py
+  wires: [[switch-greater-than-light, switch-results, switch-report]]
+- id: switch-greater-than-light
+  type: ui-light
+  x: 1840
+  y: 0
+  config:
+    name: Greater than
+    group: Tests
+    label: Switch · Greater than
+    property: ok
+  wires: []
+- id: switch-at-least-numeric-text-in
+  type: inject
+  x: 0
+  y: 160
+  config:
+    name: At least, numeric text
+    once: true
+    payload: 'null'
+  wires: [[switch-at-least-numeric-text-feed]]
+- id: switch-at-least-numeric-text-feed
+  type: function
+  x: 230
+  y: 160
+  config:
+    name: feed
+    code:
+      $file: switch/switch-at-least-numeric-text-feed.py
+  wires: [[switch-at-least-numeric-text-n0]]
+- id: switch-at-least-numeric-text-tag0
+  type: function
+  x: 1380
+  y: 160
+  config:
+    name: output 1
+    code:
+      $file: switch/switch-at-least-numeric-text-tag0.py
+  wires: [[switch-at-least-numeric-text-check]]
+- id: switch-at-least-numeric-text-tag1
+  type: function
+  x: 1380
+  y: 230
+  config:
+    name: output 2
+    code:
+      $file: switch/switch-at-least-numeric-text-tag1.py
+  wires: [[switch-at-least-numeric-text-check]]
+- id: switch-at-least-numeric-text-n0
+  type: switch
+  x: 460
+  y: 160
+  config:
+    operator: '>='
+  wires: [[switch-at-least-numeric-text-tag0], [switch-at-least-numeric-text-tag1]]
+- id: switch-at-least-numeric-text-check
+  type: function
+  x: 1610
+  y: 160
+  config:
+    name: 'check: At least, numeric text'
+    code:
+      $file: switch/switch-at-least-numeric-text-check.py
+  wires: [[switch-at-least-numeric-text-light, switch-results, switch-report]]
+- id: switch-at-least-numeric-text-light
+  type: ui-light
+  x: 1840
+  y: 160
+  config:
+    name: At least, numeric text
+    group: Tests
+    label: Switch · At least, numeric text
+    property: ok
+  wires: []
+- id: switch-less-than-in
+  type: inject
+  x: 0
+  y: 320
+  config:
+    name: Less than
+    once: true
+    payload: 'null'
+  wires: [[switch-less-than-feed]]
+- id: switch-less-than-feed
+  type: function
+  x: 230
+  y: 320
+  config:
+    name: feed
+    code:
+      $file: switch/switch-less-than-feed.py
+  wires: [[switch-less-than-n0]]
+- id: switch-less-than-tag0
+  type: function
+  x: 1380
+  y: 320
+  config:
+    name: output 1
+    code:
+      $file: switch/switch-less-than-tag0.py
+  wires: [[switch-less-than-check]]
+- id: switch-less-than-tag1
+  type: function
+  x: 1380
+  y: 390
+  config:
+    name: output 2
+    code:
+      $file: switch/switch-less-than-tag1.py
+  wires: [[switch-less-than-check]]
+- id: switch-less-than-n0
+  type: switch
+  x: 460
+  y: 320
+  config:
+    operator: <
+    value: '10'
+  wires: [[switch-less-than-tag0], [switch-less-than-tag1]]
+- id: switch-less-than-check
+  type: function
+  x: 1610
+  y: 320
+  config:
+    name: 'check: Less than'
+    code:
+      $file: switch/switch-less-than-check.py
+  wires: [[switch-less-than-light, switch-results, switch-report]]
+- id: switch-less-than-light
+  type: ui-light
+  x: 1840
+  y: 320
+  config:
+    name: Less than
+    group: Tests
+    label: Switch · Less than
+    property: ok
+  wires: []
+- id: switch-text-equals-in
+  type: inject
+  x: 0
+  y: 480
+  config:
+    name: Text equals
+    once: true
+    payload: 'null'
+  wires: [[switch-text-equals-feed]]
+- id: switch-text-equals-feed
+  type: function
+  x: 230
+  y: 480
+  config:
+    name: feed
+    code:
+      $file: switch/switch-text-equals-feed.py
+  wires: [[switch-text-equals-n0]]
+- id: switch-text-equals-tag0
+  type: function
+  x: 1380
+  y: 480
+  config:
+    name: output 1
+    code:
+      $file: switch/switch-text-equals-tag0.py
+  wires: [[switch-text-equals-check]]
+- id: switch-text-equals-tag1
+  type: function
+  x: 1380
+  y: 550
+  config:
+    name: output 2
+    code:
+      $file: switch/switch-text-equals-tag1.py
+  wires: [[switch-text-equals-check]]
+- id: switch-text-equals-n0
+  type: switch
+  x: 460
+  y: 480
+  config:
+    operator: ==
+    value: 'on'
+  wires: [[switch-text-equals-tag0], [switch-text-equals-tag1]]
+- id: switch-text-equals-check
+  type: function
+  x: 1610
+  y: 480
+  config:
+    name: 'check: Text equals'
+    code:
+      $file: switch/switch-text-equals-check.py
+  wires: [[switch-text-equals-light, switch-results, switch-report]]
+- id: switch-text-equals-light
+  type: ui-light
+  x: 1840
+  y: 480
+  config:
+    name: Text equals
+    group: Tests
+    label: Switch · Text equals
+    property: ok
+  wires: []
+- id: switch-numbers-equal-in
+  type: inject
+  x: 0
+  y: 640
+  config:
+    name: Numbers equal
+    once: true
+    payload: 'null'
+  wires: [[switch-numbers-equal-feed]]
+- id: switch-numbers-equal-feed
+  type: function
+  x: 230
+  y: 640
+  config:
+    name: feed
+    code:
+      $file: switch/switch-numbers-equal-feed.py
+  wires: [[switch-numbers-equal-n0]]
+- id: switch-numbers-equal-tag0
+  type: function
+  x: 1380
+  y: 640
+  config:
+    name: output 1
+    code:
+      $file: switch/switch-numbers-equal-tag0.py
+  wires: [[switch-numbers-equal-check]]
+- id: switch-numbers-equal-tag1
+  type: function
+  x: 1380
+  y: 710
+  config:
+    name: output 2
+    code:
+      $file: switch/switch-numbers-equal-tag1.py
+  wires: [[switch-numbers-equal-check]]
+- id: switch-numbers-equal-n0
+  type: switch
+  x: 460
+  y: 640
+  config:
+    operator: ==
+    value: '2'
+  wires: [[switch-numbers-equal-tag0], [switch-numbers-equal-tag1]]
+- id: switch-numbers-equal-check
+  type: function
+  x: 1610
+  y: 640
+  config:
+    name: 'check: Numbers equal'
+    code:
+      $file: switch/switch-numbers-equal-check.py
+  wires: [[switch-numbers-equal-light, switch-results, switch-report]]
+- id: switch-numbers-equal-light
+  type: ui-light
+  x: 1840
+  y: 640
+  config:
+    name: Numbers equal
+    group: Tests
+    label: Switch · Numbers equal
+    property: ok
+  wires: []
+- id: switch-not-equal-matches-a-missing-property-in
+  type: inject
+  x: 0
+  y: 800
+  config:
+    name: Not equal matches a missing property
+    once: true
+    payload: 'null'
+  wires: [[switch-not-equal-matches-a-missing-property-feed]]
+- id: switch-not-equal-matches-a-missing-property-feed
+  type: function
+  x: 230
+  y: 800
+  config:
+    name: feed
+    code:
+      $file: switch/switch-not-equal-matches-a-missing-property-feed.py
+  wires: [[switch-not-equal-matches-a-missing-property-n0]]
+- id: switch-not-equal-matches-a-missing-property-tag0
+  type: function
+  x: 1380
+  y: 800
+  config:
+    name: output 1
+    code:
+      $file: switch/switch-not-equal-matches-a-missing-property-tag0.py
+  wires: [[switch-not-equal-matches-a-missing-property-check]]
+- id: switch-not-equal-matches-a-missing-property-tag1
+  type: function
+  x: 1380
+  y: 870
+  config:
+    name: output 2
+    code:
+      $file: switch/switch-not-equal-matches-a-missing-property-tag1.py
+  wires: [[switch-not-equal-matches-a-missing-property-check]]
+- id: switch-not-equal-matches-a-missing-property-n0
+  type: switch
+  x: 460
+  y: 800
+  config:
+    operator: '!='
+    value: '1'
+    property: msg.data.x
+  wires: [[switch-not-equal-matches-a-missing-property-tag0], [switch-not-equal-matches-a-missing-property-tag1]]
+- id: switch-not-equal-matches-a-missing-property-check
+  type: function
+  x: 1610
+  y: 800
+  config:
+    name: 'check: Not equal matches a missing property'
+    code:
+      $file: switch/switch-not-equal-matches-a-missing-property-check.py
+  wires: [[switch-not-equal-matches-a-missing-property-light, switch-results, switch-report]]
+- id: switch-not-equal-matches-a-missing-property-light
+  type: ui-light
+  x: 1840
+  y: 800
+  config:
+    name: Not equal matches a missing property
+    group: Tests
+    label: Switch · Not equal matches a missing property
+    property: ok
+  wires: []
+- id: switch-contains-in
+  type: inject
+  x: 0
+  y: 960
+  config:
+    name: Contains
+    once: true
+    payload: 'null'
+  wires: [[switch-contains-feed]]
+- id: switch-contains-feed
+  type: function
+  x: 230
+  y: 960
+  config:
+    name: feed
+    code:
+      $file: switch/switch-contains-feed.py
+  wires: [[switch-contains-n0]]
+- id: switch-contains-tag0
+  type: function
+  x: 1380
+  y: 960
+  config:
+    name: output 1
+    code:
+      $file: switch/switch-contains-tag0.py
+  wires: [[switch-contains-check]]
+- id: switch-contains-tag1
+  type: function
+  x: 1380
+  y: 1030
+  config:
+    name: output 2
+    code:
+      $file: switch/switch-contains-tag1.py
+  wires: [[switch-contains-check]]
+- id: switch-contains-n0
+  type: switch
+  x: 460
+  y: 960
+  config:
+    operator: contains
+    value: err
+  wires: [[switch-contains-tag0], [switch-contains-tag1]]
+- id: switch-contains-check
+  type: function
+  x: 1610
+  y: 960
+  config:
+    name: 'check: Contains'
+    code:
+      $file: switch/switch-contains-check.py
+  wires: [[switch-contains-light, switch-results, switch-report]]
+- id: switch-contains-light
+  type: ui-light
+  x: 1840
+  y: 960
+  config:
+    name: Contains
+    group: Tests
+    label: Switch · Contains
+    property: ok
+  wires: []
+- id: switch-regular-expression-in
+  type: inject
+  x: 0
+  y: 1120
+  config:
+    name: Regular expression
+    once: true
+    payload: 'null'
+  wires: [[switch-regular-expression-feed]]
+- id: switch-regular-expression-feed
+  type: function
+  x: 230
+  y: 1120
+  config:
+    name: feed
+    code:
+      $file: switch/switch-regular-expression-feed.py
+  wires: [[switch-regular-expression-n0]]
+- id: switch-regular-expression-tag0
+  type: function
+  x: 1380
+  y: 1120
+  config:
+    name: output 1
+    code:
+      $file: switch/switch-regular-expression-tag0.py
+  wires: [[switch-regular-expression-check]]
+- id: switch-regular-expression-tag1
+  type: function
+  x: 1380
+  y: 1190
+  config:
+    name: output 2
+    code:
+      $file: switch/switch-regular-expression-tag1.py
+  wires: [[switch-regular-expression-check]]
+- id: switch-regular-expression-n0
+  type: switch
+  x: 460
+  y: 1120
+  config:
+    operator: regex
+    value: ^t\d+$
+  wires: [[switch-regular-expression-tag0], [switch-regular-expression-tag1]]
+- id: switch-regular-expression-check
+  type: function
+  x: 1610
+  y: 1120
+  config:
+    name: 'check: Regular expression'
+    code:
+      $file: switch/switch-regular-expression-check.py
+  wires: [[switch-regular-expression-light, switch-results, switch-report]]
+- id: switch-regular-expression-light
+  type: ui-light
+  x: 1840
+  y: 1120
+  config:
+    name: Regular expression
+    group: Tests
+    label: Switch · Regular expression
+    property: ok
+  wires: []
+- id: switch-text-never-compares-as-a-number-in
+  type: inject
+  x: 0
+  y: 1280
+  config:
+    name: Text never compares as a number
+    once: true
+    payload: 'null'
+  wires: [[switch-text-never-compares-as-a-number-feed]]
+- id: switch-text-never-compares-as-a-number-feed
+  type: function
+  x: 230
+  y: 1280
+  config:
+    name: feed
+    code:
+      $file: switch/switch-text-never-compares-as-a-number-feed.py
+  wires: [[switch-text-never-compares-as-a-number-n0]]
+- id: switch-text-never-compares-as-a-number-tag0
+  type: function
+  x: 1380
+  y: 1280
+  config:
+    name: output 1
+    code:
+      $file: switch/switch-text-never-compares-as-a-number-tag0.py
+  wires: [[switch-text-never-compares-as-a-number-check]]
+- id: switch-text-never-compares-as-a-number-tag1
+  type: function
+  x: 1380
+  y: 1350
+  config:
+    name: output 2
+    code:
+      $file: switch/switch-text-never-compares-as-a-number-tag1.py
+  wires: [[switch-text-never-compares-as-a-number-check]]
+- id: switch-text-never-compares-as-a-number-n0
+  type: switch
+  x: 460
+  y: 1280
+  config:
+    value: '1'
+  wires: [[switch-text-never-compares-as-a-number-tag0], [switch-text-never-compares-as-a-number-tag1]]
+- id: switch-text-never-compares-as-a-number-check
+  type: function
+  x: 1610
+  y: 1280
+  config:
+    name: 'check: Text never compares as a number'
+    code:
+      $file: switch/switch-text-never-compares-as-a-number-check.py
+  wires: [[switch-text-never-compares-as-a-number-light, switch-results, switch-report]]
+- id: switch-text-never-compares-as-a-number-light
+  type: ui-light
+  x: 1840
+  y: 1280
+  config:
+    name: Text never compares as a number
+    group: Tests
+    label: Switch · Text never compares as a number
+    property: ok
+  wires: []
+- id: switch-without-otherwise-in
+  type: inject
+  x: 0
+  y: 1440
+  config:
+    name: Without otherwise
+    once: true
+    payload: 'null'
+  wires: [[switch-without-otherwise-feed]]
+- id: switch-without-otherwise-feed
+  type: function
+  x: 230
+  y: 1440
+  config:
+    name: feed
+    code:
+      $file: switch/switch-without-otherwise-feed.py
+  wires: [[switch-without-otherwise-n0]]
+- id: switch-without-otherwise-tag0
+  type: function
+  x: 1380
+  y: 1440
+  config:
+    name: output 1
+    code:
+      $file: switch/switch-without-otherwise-tag0.py
+  wires: [[switch-without-otherwise-check]]
+- id: switch-without-otherwise-tag1
+  type: function
+  x: 1380
+  y: 1510
+  config:
+    name: output 2
+    code:
+      $file: switch/switch-without-otherwise-tag1.py
+  wires: [[switch-without-otherwise-check]]
+- id: switch-without-otherwise-n0
+  type: switch
+  x: 460
+  y: 1440
+  config:
+    otherwise: false
+  wires: [[switch-without-otherwise-tag0], [switch-without-otherwise-tag1]]
+- id: switch-without-otherwise-check
+  type: function
+  x: 1610
+  y: 1440
+  config:
+    name: 'check: Without otherwise'
+    code:
+      $file: switch/switch-without-otherwise-check.py
+  wires: [[switch-without-otherwise-light, switch-results, switch-report]]
+- id: switch-without-otherwise-light
+  type: ui-light
+  x: 1840
+  y: 1440
+  config:
+    name: Without otherwise
+    group: Tests
+    label: Switch · Without otherwise
+    property: ok
+  wires: []
+- id: switch-rule-on-the-topic-in
+  type: inject
+  x: 0
+  y: 1600
+  config:
+    name: Rule on the topic
+    once: true
+    payload: 'null'
+  wires: [[switch-rule-on-the-topic-feed]]
+- id: switch-rule-on-the-topic-feed
+  type: function
+  x: 230
+  y: 1600
+  config:
+    name: feed
+    code:
+      $file: switch/switch-rule-on-the-topic-feed.py
+  wires: [[switch-rule-on-the-topic-n0]]
+- id: switch-rule-on-the-topic-tag0
+  type: function
+  x: 1380
+  y: 1600
+  config:
+    name: output 1
+    code:
+      $file: switch/switch-rule-on-the-topic-tag0.py
+  wires: [[switch-rule-on-the-topic-check]]
+- id: switch-rule-on-the-topic-tag1
+  type: function
+  x: 1380
+  y: 1670
+  config:
+    name: output 2
+    code:
+      $file: switch/switch-rule-on-the-topic-tag1.py
+  wires: [[switch-rule-on-the-topic-check]]
+- id: switch-rule-on-the-topic-n0
+  type: switch
+  x: 460
+  y: 1600
+  config:
+    operator: ==
+    value: a
+    property: msg.topic
+  wires: [[switch-rule-on-the-topic-tag0], [switch-rule-on-the-topic-tag1]]
+- id: switch-rule-on-the-topic-check
+  type: function
+  x: 1610
+  y: 1600
+  config:
+    name: 'check: Rule on the topic'
+    code:
+      $file: switch/switch-rule-on-the-topic-check.py
+  wires: [[switch-rule-on-the-topic-light, switch-results, switch-report]]
+- id: switch-rule-on-the-topic-light
+  type: ui-light
+  x: 1840
+  y: 1600
+  config:
+    name: Rule on the topic
+    group: Tests
+    label: Switch · Rule on the topic
+    property: ok
+  wires: []

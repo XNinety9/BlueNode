@@ -11,6 +11,7 @@ import time
 import traceback
 from collections import deque
 from collections.abc import Callable
+from pathlib import Path
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
@@ -26,6 +27,7 @@ log = logging.getLogger("bluenode.runtime")
 
 DEBUG_BUFFER = 500
 SERVER_REF = "server-ref"  # a shortcut to a server of another tab
+ENV_SLOT = "env"  # the service slot of the wires from an Env node (any number per node)
 STATUS_COLORS = ("green", "blue", "yellow", "red", "grey")
 MAX_STATUS = 300
 
@@ -89,6 +91,7 @@ class NodeDef:
     wires: list[list[str]] = field(default_factory=list)
     env: dict[str, str] | None = None  # subflow parameters seen by the node as ${name}
     uses: dict[str, str] = field(default_factory=dict)  # service slot -> server node id (service wires)
+    env_from: list[str] = field(default_factory=list)  # Env nodes linked to this node (service wires, slot env)
 
     def same_instance(self, other: NodeDef, registry: Registry) -> bool:
         """True if `other` can keep the running instance (only position/wires changed).
@@ -136,6 +139,7 @@ class Runtime:
     def __init__(self, registry: Registry, bus: EventBus | None = None) -> None:
         self.registry = registry
         self.bus = bus or EventBus()
+        self.project_root: Path | None = None  # set by the server: where Node.data_dir() folders go
         self.flows: list[FlowDef] = []  # as edited (subflow instances not expanded)
         self.subflows: list[SubflowDef] = []
         # subflow instance scopes: scope → (parent scope, instance id); scope → top-level tab
@@ -415,6 +419,14 @@ class Runtime:
         return True
 
     # -------------------------------------------------------- node → runtime API
+
+    def data_dir(self, name: str) -> Path:
+        """A folder of the project for nodes' own files, kept out of git (see Node.data_dir)."""
+        from .project import data_dir
+
+        if self.project_root is None:
+            raise RuntimeError("no project folder: this runtime was started without one")
+        return data_dir(self.project_root, name)
 
     def set_status(self, node_id: str, status: dict[str, str] | None) -> None:
         if status is not None:

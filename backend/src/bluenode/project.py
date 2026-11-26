@@ -30,6 +30,8 @@ log = logging.getLogger("bluenode.project")
 
 FILE_REF = "$file"
 SECRETS_FILE = "secrets.yaml"
+ENV_TYPE = "env"  # its secret rows are stored one by one, as `vars.<NAME>`
+ROW_SECRET = "vars."
 _PURE_ENV_REF = re.compile(r"^\$\{[A-Za-z_][A-Za-z0-9_]*(:-[^}]*)?\}$")  # "${VAR}": not a secret itself
 ID_PATTERN = r"^[A-Za-z0-9][A-Za-z0-9_-]*$"  # ids become file names: no dots, no slashes
 _ID_RE = re.compile(ID_PATTERN)
@@ -118,13 +120,14 @@ class Project:
                 id=str(n["id"]),
                 type=str(n["type"]),
                 flow_id=graph_id,
-                config={
-                    **{k: self._resolve(v, base) for k, v in (n.get("config") or {}).items()},
-                    **secrets.get(str(n["id"]), {}),
-                },
+                config=_with_row_secrets(
+                    {k: self._resolve(v, base) for k, v in (n.get("config") or {}).items()},
+                    secrets.get(str(n["id"]), {}),
+                ),
                 position=(float(n.get("x", 0)), float(n.get("y", 0))),
                 wires=[[str(t) for t in out] for out in (n.get("wires") or [])],
                 uses={str(k): str(v) for k, v in (n.get("uses") or {}).items()},
+                env_from=[str(x) for x in (n.get("env_from") or [])],
             )
             for n in data.get("nodes") or []
         ]
@@ -175,8 +178,11 @@ class Project:
             self._dumped.add(n.id)
             config = {}
             defaults = self._defaults(n.type)
-            for key, value in n.config.items():
-                if self._is_secret(n.type, key) and isinstance(value, str) and value and not _PURE_ENV_REF.match(value):
+            items = n.config
+            if n.type == ENV_TYPE and isinstance(n.config.get("vars"), list):
+                items = {**n.config, "vars": self._take_row_secrets(n.id, n.config["vars"])}
+            for key, value in items.items():
+                if self._is_secret(n.type, key, n.id) and isinstance(value, str) and value and not _PURE_ENV_REF.match(value):
                     if self._pending_secrets is not None:
                         self._pending_secrets.setdefault(n.id, {})[key] = value
                     continue  # passwords live in secrets.yaml, not in files shared through git
@@ -202,6 +208,8 @@ class Project:
             }
             if n.uses:
                 entry["uses"] = dict(n.uses)  # service wires: slot -> server node
+            if n.env_from:
+                entry["env_from"] = list(n.env_from)  # Env nodes linked to it
             nodes.append(entry)
         return nodes
 
@@ -281,10 +289,24 @@ class Project:
             return {}
         return {k: f.default for k, f in cls.Config.model_fields.items() if not f.is_required()}
 
-    def _is_secret(self, type_: str, key: str) -> bool:
+    def _take_row_secrets(self, node_id: str, rows: list[Any]) -> list[Any]:
+        """An Env node's rows with secret values blanked; the values go to secrets.yaml as `vars.<NAME>`."""
+        out = []
+        for row in rows:
+            value = row.get("value") if isinstance(row, dict) else None
+            if isinstance(row, dict) and row.get("secret") and isinstance(value, str) and value and not _PURE_ENV_REF.match(value):
+                if self._pending_secrets is not None:
+                    self._pending_secrets.setdefault(node_id, {})[f"{ROW_SECRET}{row.get('name')}"] = value
+                row = {**row, "value": ""}
+            out.append(row)
+        return out
+
+    def _is_secret(self, type_: str, key: str, node_id: str = "") -> bool:
         cls = self.registry.get(type_)
         if cls is None:
-            return False
+            # type not loaded (a pack still installing its dependencies, or failed): what secrets.yaml
+            # holds for this node stays there, never written into a flow file shared through git
+            return key in self.load_secrets().get(node_id, {})
         prop = cls.Config.model_json_schema().get("properties", {}).get(key, {})
         return prop.get("format") == "password"
 
@@ -336,10 +358,7 @@ class Project:
         self._ignore_in_git(SECRETS_FILE)
 
     def _ignore_in_git(self, name: str) -> None:
-        gitignore = self.root / ".gitignore"
-        lines = gitignore.read_text().splitlines() if gitignore.exists() else []
-        if name not in (line.strip() for line in lines):
-            write_file(gitignore, "\n".join([*lines, name]) + "\n")
+        ignore_in_git(self.root, name)
 
     def _is_code(self, type_: str, key: str) -> bool:
         cls = self.registry.get(type_)
@@ -358,3 +377,38 @@ class Project:
     def save_dashboard(self, data: dict[str, Any]) -> None:
         self.root.mkdir(parents=True, exist_ok=True)
         write_file(self.root / "dashboard.yaml", _dump({"pages": data.get("pages", []), "layouts": data.get("layouts", {})}))
+
+
+def ignore_in_git(root: Path, name: str) -> None:
+    """Add `name` to the project's .gitignore (once)."""
+    gitignore = root / ".gitignore"
+    lines = gitignore.read_text().splitlines() if gitignore.exists() else []
+    if name not in (line.strip() for line in lines):
+        write_file(gitignore, "\n".join([*lines, name]) + "\n")
+
+
+DATA_NAME_RE = re.compile(r"^[a-z][a-z0-9_-]{0,63}$")
+RESERVED_DATA_NAMES = {"nodes", "flows", "subflows"}
+
+
+def data_dir(root: Path, name: str) -> Path:
+    """`<root>/<name>/`, created and kept out of git: a folder for nodes' own files (Node.data_dir)."""
+    if not DATA_NAME_RE.match(name) or name in RESERVED_DATA_NAMES:
+        raise ValueError(
+            f"data folder {name!r}: lowercase letters, digits, - and _, starting with a letter, not one of the project's own folders"
+        )
+    folder = root / name
+    folder.mkdir(parents=True, exist_ok=True)
+    ignore_in_git(root, f"{name}/")
+    return folder
+
+
+def _with_row_secrets(config: dict[str, Any], node_secrets: dict[str, str]) -> dict[str, Any]:
+    """A node's config with its secrets put back: fields as they are, Env rows (`vars.<NAME>`) into their row."""
+    rows = {k[len(ROW_SECRET):]: v for k, v in node_secrets.items() if k.startswith(ROW_SECRET)}
+    out = {**config, **{k: v for k, v in node_secrets.items() if not k.startswith(ROW_SECRET)}}
+    if rows and isinstance(out.get("vars"), list):
+        out["vars"] = [
+            {**r, "value": rows[r["name"]]} if isinstance(r, dict) and r.get("name") in rows else r for r in out["vars"]
+        ]
+    return out

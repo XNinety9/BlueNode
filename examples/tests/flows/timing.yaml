@@ -1,0 +1,352 @@
+id: timing
+label: Delay & Trigger
+nodes:
+- id: timing-about
+  type: comment
+  x: 0
+  y: -90
+  config:
+    name: Delay & Trigger
+    text: 'Timers: Delay holds messages back, Trigger sends a second message after a silence.'
+  wires: []
+- id: timing-results
+  type: debug
+  x: 1840
+  y: -90
+  config:
+    name: Results
+  wires: []
+- id: timing-report
+  type: link-out
+  x: 2070
+  y: -90
+  config:
+    name: to the summary
+    channel: node-tests-results
+  wires: []
+- id: timing-delay-holds-the-message-in
+  type: inject
+  x: 0
+  y: 0
+  config:
+    name: Delay holds the message
+    once: true
+  wires: [[timing-delay-holds-the-message-n0]]
+- id: timing-delay-holds-the-message-n0
+  type: delay
+  x: 230
+  y: 0
+  config:
+    seconds: 0.3
+  wires: [[timing-delay-holds-the-message-check]]
+- id: timing-delay-holds-the-message-check
+  type: function
+  x: 1610
+  y: 0
+  config:
+    name: 'check: Delay holds the message'
+    code:
+      $file: timing/timing-delay-holds-the-message-check.py
+  wires: [[timing-delay-holds-the-message-light, timing-results, timing-report]]
+- id: timing-delay-holds-the-message-light
+  type: ui-light
+  x: 1840
+  y: 0
+  config:
+    name: Delay holds the message
+    group: Tests
+    label: Delay & Trigger · Delay holds the message
+    property: ok
+  wires: []
+- id: timing-delay-keeps-the-order-in
+  type: inject
+  x: 0
+  y: 90
+  config:
+    name: Delay keeps the order
+    once: true
+    payload: 'null'
+  wires: [[timing-delay-keeps-the-order-feed]]
+- id: timing-delay-keeps-the-order-feed
+  type: function
+  x: 230
+  y: 90
+  config:
+    name: feed
+    code:
+      $file: timing/timing-delay-keeps-the-order-feed.py
+  wires: [[timing-delay-keeps-the-order-n0]]
+- id: timing-delay-keeps-the-order-n0
+  type: delay
+  x: 460
+  y: 90
+  config:
+    seconds: 0.2
+  wires: [[timing-delay-keeps-the-order-check]]
+- id: timing-delay-keeps-the-order-check
+  type: function
+  x: 1610
+  y: 90
+  config:
+    name: 'check: Delay keeps the order'
+    code:
+      $file: timing/timing-delay-keeps-the-order-check.py
+  wires: [[timing-delay-keeps-the-order-light, timing-results, timing-report]]
+- id: timing-delay-keeps-the-order-light
+  type: ui-light
+  x: 1840
+  y: 90
+  config:
+    name: Delay keeps the order
+    group: Tests
+    label: Delay & Trigger · Delay keeps the order
+    property: ok
+  wires: []
+- id: timing-rate-limit-spaces-messages-in
+  type: inject
+  x: 0
+  y: 180
+  config:
+    name: Rate limit spaces messages
+    once: true
+    payload: 'null'
+  wires: [[timing-rate-limit-spaces-messages-feed]]
+- id: timing-rate-limit-spaces-messages-feed
+  type: function
+  x: 230
+  y: 180
+  config:
+    name: feed
+    code:
+      $file: timing/timing-rate-limit-spaces-messages-feed.py
+  wires: [[timing-rate-limit-spaces-messages-n0]]
+- id: timing-rate-limit-spaces-messages-n0
+  type: delay
+  x: 460
+  y: 180
+  config:
+    mode: rate limit
+    seconds: 0.2
+  wires: [[timing-rate-limit-spaces-messages-check]]
+- id: timing-rate-limit-spaces-messages-check
+  type: function
+  x: 1610
+  y: 180
+  config:
+    name: 'check: Rate limit spaces messages'
+    code:
+      $file: timing/timing-rate-limit-spaces-messages-check.py
+  wires: [[timing-rate-limit-spaces-messages-light, timing-results, timing-report]]
+- id: timing-rate-limit-spaces-messages-light
+  type: ui-light
+  x: 1840
+  y: 180
+  config:
+    name: Rate limit spaces messages
+    group: Tests
+    label: Delay & Trigger · Rate limit spaces messages
+    property: ok
+  wires: []
+- id: timing-trigger-then-in
+  type: inject
+  x: 0
+  y: 270
+  config:
+    name: Trigger then
+    once: true
+    payload: '"motion"'
+  wires: [[timing-trigger-then-n0]]
+- id: timing-trigger-then-n0
+  type: trigger
+  x: 230
+  y: 270
+  config:
+    after: 0.2
+  wires: [[timing-trigger-then-check]]
+- id: timing-trigger-then-check
+  type: function
+  x: 1610
+  y: 270
+  config:
+    name: 'check: Trigger then'
+    code:
+      $file: timing/timing-trigger-then-check.py
+  wires: [[timing-trigger-then-light, timing-results, timing-report]]
+- id: timing-trigger-then-light
+  type: ui-light
+  x: 1840
+  y: 270
+  config:
+    name: Trigger then
+    group: Tests
+    label: Delay & Trigger · Trigger then
+    property: ok
+  wires: []
+- id: timing-trigger-json-values-in
+  type: inject
+  x: 0
+  y: 360
+  config:
+    name: Trigger JSON values
+    once: true
+    payload: '0'
+  wires: [[timing-trigger-json-values-n0]]
+- id: timing-trigger-json-values-n0
+  type: trigger
+  x: 230
+  y: 360
+  config:
+    first: 'true'
+    then: 'false'
+    after: 0.1
+  wires: [[timing-trigger-json-values-check]]
+- id: timing-trigger-json-values-check
+  type: function
+  x: 1610
+  y: 360
+  config:
+    name: 'check: Trigger JSON values'
+    code:
+      $file: timing/timing-trigger-json-values-check.py
+  wires: [[timing-trigger-json-values-light, timing-results, timing-report]]
+- id: timing-trigger-json-values-light
+  type: ui-light
+  x: 1840
+  y: 360
+  config:
+    name: Trigger JSON values
+    group: Tests
+    label: Delay & Trigger · Trigger JSON values
+    property: ok
+  wires: []
+- id: timing-trigger-restarts-its-timer-in
+  type: inject
+  x: 0
+  y: 450
+  config:
+    name: Trigger restarts its timer
+    once: true
+    payload: 'null'
+  wires: [[timing-trigger-restarts-its-timer-feed]]
+- id: timing-trigger-restarts-its-timer-feed
+  type: function
+  x: 230
+  y: 450
+  config:
+    name: feed
+    code:
+      $file: timing/timing-trigger-restarts-its-timer-feed.py
+  wires: [[timing-trigger-restarts-its-timer-n0]]
+- id: timing-trigger-restarts-its-timer-n0
+  type: trigger
+  x: 460
+  y: 450
+  config:
+    after: 0.3
+  wires: [[timing-trigger-restarts-its-timer-check]]
+- id: timing-trigger-restarts-its-timer-check
+  type: function
+  x: 1610
+  y: 450
+  config:
+    name: 'check: Trigger restarts its timer'
+    code:
+      $file: timing/timing-trigger-restarts-its-timer-check.py
+  wires: [[timing-trigger-restarts-its-timer-light, timing-results, timing-report]]
+- id: timing-trigger-restarts-its-timer-light
+  type: ui-light
+  x: 1840
+  y: 450
+  config:
+    name: Trigger restarts its timer
+    group: Tests
+    label: Delay & Trigger · Trigger restarts its timer
+    property: ok
+  wires: []
+- id: timing-trigger-then-uses-the-last-message-in
+  type: inject
+  x: 0
+  y: 540
+  config:
+    name: Trigger then uses the last message
+    once: true
+    payload: 'null'
+  wires: [[timing-trigger-then-uses-the-last-message-feed]]
+- id: timing-trigger-then-uses-the-last-message-feed
+  type: function
+  x: 230
+  y: 540
+  config:
+    name: feed
+    code:
+      $file: timing/timing-trigger-then-uses-the-last-message-feed.py
+  wires: [[timing-trigger-then-uses-the-last-message-n0]]
+- id: timing-trigger-then-uses-the-last-message-n0
+  type: trigger
+  x: 460
+  y: 540
+  config:
+    after: 0.1
+  wires: [[timing-trigger-then-uses-the-last-message-check]]
+- id: timing-trigger-then-uses-the-last-message-check
+  type: function
+  x: 1610
+  y: 540
+  config:
+    name: 'check: Trigger then uses the last message'
+    code:
+      $file: timing/timing-trigger-then-uses-the-last-message-check.py
+  wires: [[timing-trigger-then-uses-the-last-message-light, timing-results, timing-report]]
+- id: timing-trigger-then-uses-the-last-message-light
+  type: ui-light
+  x: 1840
+  y: 540
+  config:
+    name: Trigger then uses the last message
+    group: Tests
+    label: Delay & Trigger · Trigger then uses the last message
+    property: ok
+  wires: []
+- id: timing-complete-after-a-delay-in
+  type: inject
+  x: 0
+  y: 630
+  config:
+    name: Complete after a delay
+    once: true
+    payload: '5'
+  wires: [[timing-complete-after-a-delay-slow]]
+- id: timing-complete-after-a-delay-slow
+  type: delay
+  x: 230
+  y: 630
+  config:
+    seconds: 0.2
+  wires: [[]]
+- id: timing-complete-after-a-delay-n1
+  type: complete
+  x: 460
+  y: 630
+  config:
+    nodes:
+    - timing-complete-after-a-delay-slow
+  wires: [[timing-complete-after-a-delay-check]]
+- id: timing-complete-after-a-delay-check
+  type: function
+  x: 1610
+  y: 630
+  config:
+    name: 'check: Complete after a delay'
+    code:
+      $file: timing/timing-complete-after-a-delay-check.py
+  wires: [[timing-complete-after-a-delay-light, timing-results, timing-report]]
+- id: timing-complete-after-a-delay-light
+  type: ui-light
+  x: 1840
+  y: 630
+  config:
+    name: Complete after a delay
+    group: Tests
+    label: Delay & Trigger · Complete after a delay
+    property: ok
+  wires: []

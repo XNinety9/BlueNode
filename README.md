@@ -1,5 +1,7 @@
 # BlueNode
 
+![BlueNode — visual flows, Python inside](docs/assets/bluenode-banner.svg)
+
 A modern take on Node-RED: wire nodes together in a visual editor, in **Python**,
 with a **native dashboard**. Specification (in French): [docs/cahier-des-charges.md](docs/cahier-des-charges.md).
 
@@ -16,6 +18,17 @@ The project lives in the `bluenode-data` volume (seeded with the example on firs
 docker build -t bluenode .
 docker run -p 1890:1890 -v "$PWD/my-project:/data" -e MQTT_BROKER=192.168.1.10:1883 bluenode
 ```
+
+**Apple Home (HomeKit, Matter).** The Home app finds BlueNode through mDNS, which does not cross Docker's
+bridge network: run BlueNode on the host network with the override file (the broker follows, at
+`localhost:1883`):
+
+```bash
+docker compose -f docker-compose.yml -f docker-compose.apple-home.yml up --build
+```
+
+The nodes themselves come from the `bluenode-apple-home` pack (*Manage palette* › Install from git); they sit
+in the palette's **Home** category.
 
 Node configs can reference environment variables: `${MQTT_BROKER:-localhost:1883}`
 (resolved when the node starts; the project keeps the placeholder).
@@ -69,6 +82,15 @@ cd backend && uv run pytest        # runtime + every node (see backend/tests/REA
 cd frontend && npm run check       # type-check the UI
 ```
 
+**The test project** `examples/tests` checks every node end to end, in real flows: about 190 checks,
+one per behaviour, each a row "inject → node(s) under test → check → Light". Open it with
+`cd backend && uv run python scripts/node_tests/run.py` (add `--build` to regenerate it first): it
+starts a small MQTT broker on `localhost:1883` when none runs there, then the project. The
+dashboard page **Tests** has one Light per check and a summary, the page **Widgets** the widgets under
+test. `backend/tests/test_example_tests.py` serves it for real (with a small in-memory MQTT broker)
+and requires every check to be green. The project is generated: add a case to
+`backend/scripts/node_tests/cases.py`, then run `uv run python scripts/node_tests/build.py` in `backend`.
+
 ## Desktop app (experimental)
 
 The same runtime and UI in a native window: no Docker, no browser. The server listens on
@@ -106,6 +128,10 @@ The palette gets a **Desktop** category, in the desktop app only:
 | **Power** | mains / battery and battery level (UPower, `pmset`) |
 | **Media control** / **Now playing** | play, pause, next…; what is playing (MPRIS players on Linux) |
 
+The example project (`examples/home`) has a **Desktop** tab that uses each of them: a shortcut that asks
+for a note, a copied link offered to open, the music paused when the screen locks, the song shown as it
+changes, the screen kept on while a video player is in front, a low battery warning…
+
 On Hyprland, bind the shortcut yourself (the node's status shows the name), e.g.
 `bind = CTRL ALT, B, global, dev.bluenode.BlueNode:ctrl-alt-b`. A flow using these nodes still
 loads on a server, where they show *desktop app only*.
@@ -117,7 +143,7 @@ code on three outputs; the payload is passed as one argument, never as shell cod
 Standalone build (one folder, no Python needed on the target):
 
 ```bash
-uv run --project backend --extra desktop --with pyinstaller pyinstaller desktop/bluenode.spec
+uv run --project backend --extra desktop --with pyinstaller --with uv pyinstaller desktop/bluenode.spec
 dist/BlueNode/BlueNode
 ```
 
@@ -138,6 +164,29 @@ editor only lets you wire a server of the right kind, and one per port.
 - Flows written before server nodes existed (MQTT nodes with a `broker` setting) are migrated when
   the project loads: one broker node per address, shortcuts in the other tabs, wires added.
   The Node-RED import does the same with Node-RED's `mqtt-broker` configuration nodes.
+
+## Variables (Env node)
+
+An **Env** node (palette › Servers) holds variables that other nodes read as `${NAME}` in any setting and
+`env["NAME"]` in Function code. Its **Scope** says which nodes see them:
+
+- **Wired nodes** — drag a wire from its diamond: an **env** diamond shows on every node while you drag;
+  drop it on the nodes that need the variables (a node may take several Env nodes).
+- **Their flow** — the nodes connected by message wires to a node it is linked to (Link nodes end the group).
+- **This page** — every node of its tab, no wire (inside a subflow: the subflow's nodes).
+- **Pages** — every node of the chosen tabs, or of all tabs when none is chosen, no wire.
+
+The narrowest scope wins: Wired nodes, Their flow, This page, Pages (a list of tabs before "all tabs"),
+then the environment BlueNode runs in. Inside a subflow, the instance's parameters win over everything. Two
+Env nodes of the same scope giving one node the same variable stop that node with an error. A value may
+use `${OTHER}` from a wider scope; changing a value restarts only the nodes that see it.
+
+- **Secret** variables go to `secrets.yaml`, not to the flow files (`${VAR}` as a value reads it from the
+  environment instead).
+- A **server** (MQTT broker…) gets the variables of the Env nodes linked to it and of This page / Pages of
+  its own tab, not those of a flow's group. An Env node of another tab is used through its **shortcut**.
+- An Env node in a tab made by an **AI client** reaches only the AI's tabs. Your secret variables never reach
+  the AI's tabs, and an AI client reading your tabs (MCP `get_flow`) sees secrets and passwords empty.
 
 ## Dashboard
 
@@ -187,9 +236,36 @@ The **Manage palette** button under the palette opens a dialog to get more nodes
 - **Show or hide categories** of the palette (remembered by your browser). Nodes of a hidden category
   keep working in your flows.
 
+**A pack's Python dependencies.** A pack may list the Python packages it needs in a `requirements.txt` at the
+root of its repository: named packages with versions only (`HAP-python>=4.9,<5`; no `-r`, `-e`, options, URLs or
+paths), installed as ready-made binaries only (nothing of a package runs while it is installed). They are shown
+in the preview and installed into the project, in `nodes/packs/.deps/<pack>/<machine>/` (left out of git), never
+into BlueNode's own environment, whose packages always win. A package that would clash with the version
+BlueNode or another pack uses is refused in the preview. The server needs `uv` or `pip` (the Docker image has
+`uv`).
+
+- **In the standalone desktop app**, BlueNode uses the `uv` it ships. The first time a pack needs dependencies,
+  uv downloads a Python 3.13 into the app's data folder (about 30 MB, 105 MB on disk; the network is needed
+  once), unless the machine already has a Python 3.13 for the same architecture, which is used as is. Nothing
+  is downloaded at start-up, nor for a pack without dependencies. Not on musl Linux (Alpine): run BlueNode with
+  Python or Docker there. A known limit: the app holds only the parts of its own packages it uses itself; a
+  pack's dependency that needs one of those packages gets the app's copy, and fails with an `ImportError` if it
+  uses a part the app left out — such a pack needs BlueNode run with Python or Docker.
+
+- **Another machine** (a project copied to a Raspberry Pi, a new Python): BlueNode installs the dependencies for
+  it in the background at start-up, then starts the nodes waiting for them. Without network, the Packs tab says
+  why, with a **Retry** button.
+- An **update** that changes the dependencies of a pack whose packages are in use, or the **removal** of such a
+  pack, finishes at the next restart of BlueNode (the dialog says so).
+- A pack may also ship **one Python package** (a folder with `__init__.py` at its root, e.g. `my_pack_lib/`): its
+  node files import it (`from my_pack_lib import …`). Its name must not be one an installed module already uses.
+
 Installed nodes live in the project: copy the project and they follow. Before any install or update you
 see the code and the nodes it holds: **that code runs on the BlueNode server with the server's rights**,
 so install only what you trust.
+
+Packs to try: [Apple Home](https://github.com/XNinety9/bluenode-apple-home) (HomeKit); [Voice](https://github.com/XNinety9/bluenode-voice)
+(microphone, speech to text, text to speech, voice activity).
 
 ## Ask an AI to build flows (MCP)
 
@@ -274,6 +350,10 @@ Package it with an entry point and `pip install` it — the runtime discovers it
 my_nodes = "my_nodes"   # a module exposing NODES = [Multiply]
 ```
 
+**Files of a node.** `self.data_dir("homekit")` returns the project folder `homekit/` (created, and added to the
+project's `.gitignore`): the place for what a node must keep across restarts, such as pairing keys. Names are
+lowercase letters, digits, `-` and `_`; in tests (`NodeHarness`) it is a temporary folder.
+
 **Field rules.** A `str` field can say what it accepts. `check=` takes a shortcut name or a list of
 them, `regex=` a regular expression the whole value must match, and `hint=` the help shown under the
 field (with `regex=`, also the error message when it fails). The runtime checks them at deploy, the
@@ -304,5 +384,5 @@ Python and the browser agree: no named groups, lookbehind, back-references, inli
 | `backend/tests/` | Tests — every node is tested against the checklist in `tests/README.md` |
 | `frontend/` | Editor + dashboard (Svelte 5, Svelte Flow) |
 | `examples/home/` | Example project (flows as YAML, function code as `.py`) |
-| `examples/tests/` | Test project: one self-checking flow per node behaviour, all green on its **Tests** dashboard page (`backend/tests/test_example_tests.py` runs it) |
+| `examples/tests/` | Test project, generated by `backend/scripts/node_tests/`: one self-checking flow per node behaviour, all green on its **Tests** dashboard page (`backend/tests/test_example_tests.py` runs it) |
 | `docs/` | Specification |

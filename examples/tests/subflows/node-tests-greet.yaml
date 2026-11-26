@@ -1,0 +1,28 @@
+id: node-tests-greet
+label: Greet (test)
+icon: boxes
+params:
+- name: who
+  label: Who
+  type: str
+  default: world
+nodes:
+- id: node-tests-greet-n0
+  type: subflow-in
+  x: 0
+  y: 0
+  config: {}
+  wires: [[node-tests-greet-n1]]
+- id: node-tests-greet-n1
+  type: change
+  x: 230
+  y: 0
+  config:
+    to: hello ${who}
+  wires: [[node-tests-greet-n2]]
+- id: node-tests-greet-n2
+  type: subflow-out
+  x: 460
+  y: 0
+  config: {}
+  wires: []

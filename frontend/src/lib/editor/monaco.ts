@@ -15,10 +15,10 @@ function defineThemes(m: typeof Monaco) {
       { token: 'number', foreground: 'ff9e64' },
     ],
     colors: {
-      'editor.background': '#10141e',
+      'editor.background': '#00000000', // the box around the editor paints it (a field or a code panel)
       'editor.lineHighlightBackground': '#181e2b',
       'editorLineNumber.foreground': '#3a4459',
-      'editorGutter.background': '#10141e',
+      'editorGutter.background': '#00000000',
     },
   });
   m.editor.defineTheme('bn-light', {
@@ -26,7 +26,7 @@ function defineThemes(m: typeof Monaco) {
     inherit: true,
     rules: [{ token: 'comment', foreground: '8a93a8', fontStyle: 'italic' }],
     colors: {
-      'editor.background': '#f7f8fc',
+      'editor.background': '#00000000',
       'editor.lineHighlightBackground': '#eef0f6',
       'editorLineNumber.foreground': '#b5bccb',
     },

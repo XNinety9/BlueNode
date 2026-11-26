@@ -2,18 +2,35 @@
 
 Each check is a small flow that runs once at deploy: an inject, the node(s) under test, a Function
 comparing the result with what is expected (status "as expected" when it matches) and a Light on the
-"Tests" dashboard page. Open the project to see them: `bluenode run ../examples/tests`.
+"Tests" dashboard page; the tab Summary counts them. Open the project to see them:
+`bluenode run ../examples/tests` (with an MQTT broker on localhost:1883 for the tab MQTT).
+
+The project is generated: edit backend/scripts/node_tests/cases.py, then run
+`uv run python scripts/node_tests/build.py`.
+
+Here the project is served for real (HTTP request and WebSocket nodes call endpoints of the same
+server), files go to a temporary folder, and a tiny in-memory MQTT broker stands in for Mosquitto.
 """
+
+from __future__ import annotations
 
 import asyncio
 import shutil
 import socket
+import sys
 from pathlib import Path
+
+import pytest
+import uvicorn
 
 from bluenode.registry import default_registry
 from bluenode.server import create_app
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts" / "node_tests"))
+from mqtt_broker import MiniBroker, _matches  # noqa: E402 - next to the generator of the project
+
 PROJECT = Path(__file__).resolve().parents[2] / "examples" / "tests"
+TIMEOUT = 20.0  # seconds; the slowest checks wait about 2 s
 
 
 def _can_ping() -> bool:
@@ -25,20 +42,53 @@ def _can_ping() -> bool:
     return True
 
 
-async def test_every_check_of_the_test_project_passes(tmp_path: Path) -> None:
+def test_mini_broker_topic_matching() -> None:
+    assert _matches("a/+/c", "a/b/c") and not _matches("a/+/c", "a/b/d")
+    assert _matches("a/#", "a/b/c") and _matches("a/b", "a/b")
+    assert not _matches("a/b", "a/b/c") and not _matches("a/b/c", "a/b")
+
+
+# ------------------------------------------------------------------ the test
+
+
+async def test_every_check_of_the_test_project_passes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     project = tmp_path / "tests"
     shutil.copytree(PROJECT, project)  # the app saves the project: keep the repository's copy as it is
+    broker = MiniBroker()
+    await broker.start()
+    sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    sock.bind(("127.0.0.1", 0))
+    sock.listen(64)  # requests sent before uvicorn accepts wait in the backlog
+    monkeypatch.setenv("BLUENODE_PORT", str(sock.getsockname()[1]))
+    monkeypatch.setenv("BLUENODE_TEST_DIR", str(tmp_path / "files"))
+    monkeypatch.setenv("MQTT_TEST_BROKER", f"127.0.0.1:{broker.port}")
+
     app = create_app(project, registry=default_registry())
-    async with app.router.lifespan_context(app):
+    server = uvicorn.Server(uvicorn.Config(app, log_level="warning", lifespan="on"))
+    serving = asyncio.create_task(server.serve(sockets=[sock]))
+    try:
+        while not server.started:
+            assert not serving.done(), serving.exception()
+            await asyncio.sleep(0.05)
         rt = app.state.runtime
         checks = sorted(n.id for n in rt.nodes.values() if n.type == "function" and n.id.endswith("-check"))
-        if not _can_ping():
-            checks = [c for c in checks if not c.startswith("ping-")]
-        assert len(checks) >= 20, checks
+        skipped = [] if _can_ping() else [c for c in checks if c.startswith("ping-")]
+        checks = [c for c in checks if c not in skipped]
+        assert len(checks) >= 150, checks
 
-        for _ in range(50):  # the slowest checks: a delay of 0.3 s, a ping timeout of 0.5 s
+        def ok(c: str) -> bool:
+            return (rt.statuses.get(c) or {}).get("text") == "as expected"
+
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + TIMEOUT
+        while loop.time() < deadline and not all(ok(c) for c in checks):
             await asyncio.sleep(0.1)
-            if all((rt.statuses.get(c) or {}).get("text") == "as expected" for c in checks):
-                break
-        failed = {c: rt.statuses.get(c) for c in checks if (rt.statuses.get(c) or {}).get("text") != "as expected"}
-        assert failed == {}
+        failed = {c: rt.statuses.get(c) for c in checks if not ok(c)}
+        assert not failed, "checks not as expected:\n" + "\n".join(f"  {c}: {s}" for c, s in failed.items())
+        if not skipped:  # the Summary tab counted every check through the link channel
+            await asyncio.sleep(0.3)
+            assert (rt.statuses.get("summary-count") or {}).get("color") == "green", rt.statuses.get("summary-count")
+    finally:
+        server.should_exit = True
+        await serving
+        await broker.stop()

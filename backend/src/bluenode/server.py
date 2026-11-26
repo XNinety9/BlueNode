@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import logging
 import math
@@ -31,9 +32,10 @@ from .fields import FieldError, validate_config
 from .importers.nodered import convert as convert_node_red
 from .jsonutil import jsonable
 from .palette.routes import register as palette_register
+from .palette.startup import ensure_deps, swap_pending, waiting_packs
 from .project import ID_PATTERN, Project
 from .registry import Registry, default_registry
-from .runtime import FlowDef, NodeDef, Runtime
+from .runtime import ENV_SLOT, FlowDef, NodeDef, Runtime
 from .servers import migrate_defs
 from .studio import templates as studio_templates
 from .studio.service import Studio, StudioError
@@ -217,6 +219,7 @@ def _graph_api(defs: list[NodeDef]) -> tuple[list[ApiNode], list[ApiEdge]]:
     nodes = [ApiNode(id=n.id, type=n.type, x=n.position[0], y=n.position[1], config=n.config) for n in defs]
     edges = [ApiEdge(source=n.id, output=i, target=t) for n in defs for i, targets in enumerate(n.wires) for t in targets]
     edges += [ApiEdge(source=sid, target=n.id, service=slot) for n in defs for slot, sid in n.uses.items()]
+    edges += [ApiEdge(source=eid, target=n.id, service=ENV_SLOT) for n in defs for eid in n.env_from]
     return nodes, edges
 
 
@@ -250,7 +253,9 @@ def _graph_defs(tab: ApiTab, registry: Registry | None) -> list[NodeDef]:
         n_out = int(n.config.get("outputs", 0)) if cls and "outputs" in cls.Config.model_fields else 0
         n_out = max(n_out, cls.outputs if cls else 0)
         wires: list[list[str]] = [[] for _ in range(n_out)]
-        uses = {e.service: e.source for e in tab.edges if e.service and e.target == n.id and e.source in ids}
+        mine = [e for e in tab.edges if e.service and e.target == n.id and e.source in ids]
+        uses = {e.service: e.source for e in mine if e.service != ENV_SLOT}
+        env_from = list(dict.fromkeys(e.source for e in mine if e.service == ENV_SLOT))
         for e in tab.edges:
             if e.service:
                 continue
@@ -260,7 +265,10 @@ def _graph_defs(tab: ApiTab, registry: Registry | None) -> list[NodeDef]:
                 if e.target not in wires[e.output]:
                     wires[e.output].append(e.target)
         defs.append(
-            NodeDef(id=n.id, type=n.type, flow_id=tab.id, config=n.config, position=(n.x, n.y), wires=wires, uses=uses)
+            NodeDef(
+                id=n.id, type=n.type, flow_id=tab.id, config=n.config, position=(n.x, n.y), wires=wires, uses=uses,
+                env_from=env_from,
+            )
         )
     return defs
 
@@ -345,12 +353,14 @@ class _McpEndpoint:
 def create_app(project_dir: Path, ui_dir: Path | None = None, registry: Registry | None = None) -> FastAPI:
     registry = registry or default_registry()
     runtime = Runtime(registry)
+    runtime.project_root = project_dir
     project = Project(project_dir, registry)
     studio = Studio(project_dir, registry, runtime.bus)
     watchdog = LoopWatchdog(runtime)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):  # noqa: ANN202
+        swap_pending(studio)  # dependencies an update installed while the old ones were in use
         studio.load_all()  # project nodes must exist before the flows that use them start
         subflows = project.load_subflows()
         flows = project.load_flows()
@@ -360,8 +370,13 @@ def create_app(project_dir: Path, ui_dir: Path | None = None, registry: Registry
         sync_types(registry, subflows)
         await runtime.deploy(flows, subflows)
         await watchdog.start()
+        # packs whose dependencies are not installed for this machine: install them, then start their nodes
+        installing = asyncio.create_task(install_waiting(waiting_packs(studio)))
         async with app.state.mcp.session_manager.run():
             yield
+        installing.cancel()
+        with contextlib.suppress(asyncio.CancelledError, Exception):  # logged where it happened
+            await installing
         await watchdog.stop()
         await runtime.stop()
 
@@ -441,6 +456,19 @@ def create_app(project_dir: Path, ui_dir: Path | None = None, registry: Registry
         return data
 
     deploying = asyncio.Lock()  # two editors deploying at once: what runs and what is saved must match
+
+    async def redeploy() -> None:
+        """Start the deployed nodes that could not start (their type just appeared: a pack finished loading)."""
+        async with deploying:
+            await runtime.deploy(runtime.flows, runtime.subflows)
+
+    async def install_waiting(packs: list[str]) -> None:
+        for pack in packs:
+            try:
+                if await ensure_deps(studio, pack):
+                    await redeploy()
+            except Exception:  # one pack must not keep the others from installing
+                log.exception("pack %s: dependencies or redeploy failed", pack)
 
     async def deploy_locked(data: ApiFlows) -> dict[str, Any]:
         """Deploy and save. The caller holds `deploying`."""
@@ -633,7 +661,7 @@ def create_app(project_dir: Path, ui_dir: Path | None = None, registry: Registry
         )
 
     # ---- Manage palette: install nodes from a file or git, packs ----------
-    palette_register(app, studio, registry)
+    palette_register(app, studio, registry, redeploy)
 
     # ---- endpoints created by "WebSocket" nodes in server mode --------------
     @app.websocket("/{path:path}")

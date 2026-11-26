@@ -472,6 +472,20 @@ def test_password_is_in_secrets_yaml_not_in_the_flow_file(tmp_path: Path) -> Non
     assert loaded[0].nodes[0].config["password"] == "s3cret"
 
 
+def test_secret_of_a_node_whose_type_is_not_loaded_stays_in_secrets_yaml(tmp_path: Path) -> None:
+    """A pack still installing its dependencies (or failed): its types are unknown, its secrets must not leak."""
+    proj = Project(tmp_path, PROJECT_REG)
+    proj.save_flows([tab(broker_node("b", password="s3cret"))])
+    flow = tmp_path / "flows" / "f1.yaml"
+    flow.write_text(flow.read_text().replace("mqtt-broker", "pack-not-loaded"))
+
+    unloaded = Project(tmp_path, PROJECT_REG)
+    unloaded.save_flows(unloaded.load_flows())
+
+    assert "s3cret" not in flow.read_text()
+    assert yaml.safe_load((tmp_path / "secrets.yaml").read_text()) == {"b": {"password": "s3cret"}}
+
+
 def test_gitignore_gets_secrets_yaml_once_and_keeps_other_lines(tmp_path: Path) -> None:
     (tmp_path / ".gitignore").write_text("node_modules\n*.pyc\n")
     proj = Project(tmp_path, PROJECT_REG)

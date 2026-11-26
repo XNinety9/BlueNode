@@ -25,6 +25,8 @@
   import { ui } from '../stores/ui.svelte';
   import { findType } from '../catalog.svelte';
   import { SERVICE_OUT, slotOf, type BNData } from '../types';
+  import { ENV_SLOT, canLinkEnv } from './connection';
+  import { envDrag } from './envdrag.svelte';
   import type { Connection } from '@xyflow/svelte';
   import { canvas } from './canvas';
   import { autoLayout } from './layout';
@@ -45,6 +47,13 @@
     return findType(n.data.type)?.provides ?? null;
   }
 
+  /** the scope of an Env node, or of the Env node a shortcut points to */
+  function envScope(nodeId: string): unknown {
+    let n = flows.findNode(nodeId);
+    if (n?.data.type === 'server-ref') n = flows.findNode(String(n.data.config.server ?? ''));
+    return n?.data.type === 'env' ? (n.data.config.scope ?? 'page') : undefined;
+  }
+
   /** message ports connect to message ports; a server only to a service port of its kind */
   function isValidConnection(c: Connection | { source: string; target: string; sourceHandle?: string | null; targetHandle?: string | null }) {
     const slot = slotOf(c.targetHandle);
@@ -52,6 +61,7 @@
     if (fromServer !== (slot !== null)) return false;
     if (!fromServer) return true;
     const target = flows.findNode(c.target);
+    if (slot === ENV_SLOT) return !!target && canLinkEnv(provided(c.source), envScope(c.source), target.data.type, false);
     const kind = target ? findType(target.data.type)?.uses?.[slot!] : undefined;
     return !!kind && provided(c.source) === kind;
   }
@@ -363,11 +373,15 @@
         multiSelectionKey={['Shift', 'Control', 'Meta']}
         proOptions={{ hideAttribution: true }}
         {isValidConnection}
+        onconnectstart={(_event, params) => {
+          envDrag.active = params.handleId === SERVICE_OUT && provided(params.nodeId ?? '') === ENV_SLOT;
+        }}
+        onconnectend={() => (envDrag.active = false)}
         onbeforeconnect={(connection) => {
           flows.checkpoint();
           const wire = wireFor(connection);
-          if (wire.type === 'service') {
-            // one server per service port: a new wire replaces the old one
+          if (wire.type === 'service' && slotOf(connection.targetHandle) !== ENV_SLOT) {
+            // one server per service port: a new wire replaces the old one (a node may take several Env nodes)
             flows.active.edges = flows.active.edges.filter(
               (e) => !(e.target === connection.target && e.targetHandle === connection.targetHandle),
             );
