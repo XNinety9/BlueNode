@@ -35,6 +35,9 @@ from bluenode.subflows import SubflowDef, SubflowParam
 ROOT = Path(__file__).resolve().parents[3] / "examples" / "tests"
 PAGE = "Tests"
 WIDGETS_PAGE = "Widgets"
+# the widgets laid out on the page Widgets, and their size (columns, rows) when not 3 x 2
+WIDGET_TYPES = ("ui-button", "ui-slider", "ui-switch", "ui-text", "ui-gauge", "ui-chart", "ui-clock", "ui-timer", "ui-calendar", "ui-alerts", "ui-html")
+WIDGET_SIZE = {"ui-clock": (3, 3), "ui-timer": (4, 3), "ui-calendar": (4, 5), "ui-alerts": (4, 4), "ui-html": (3, 3)}
 RESULTS = "node-tests-results"  # link channel from every tab to the summary
 COL, ROW, LANE = 230, 90, 70  # editor layout
 CHECK_COL = 7  # the check and the light are aligned on these columns, whatever the case
@@ -218,7 +221,7 @@ class Built:
     flows: list[FlowDef] = field(default_factory=list)
     subflows: list[SubflowDef] = field(default_factory=list)
     lights: list[tuple[str, str]] = field(default_factory=list)  # (family label, light id)
-    widgets: list[str] = field(default_factory=list)  # widgets of the Widgets page
+    widgets: list[tuple[str, str]] = field(default_factory=list)  # (id, type) of the widgets of the Widgets page
     checks: int = 0
 
 
@@ -397,7 +400,13 @@ def dashboard(built: Built) -> dict[str, Any]:
         tests.append({"id": light, "x": x, "y": y, "w": 3, "h": 1})
         x += 3
     colours = [{"id": f"light-colours-show{i}", "x": 2 * i, "y": 0, "w": 2, "h": 1} for i in range(5)]
-    widgets = [{"id": w, "x": 3 * (i % 4), "y": i // 4, "w": 3, "h": 2} for i, w in enumerate(built.widgets)]
+    widgets, x, y, row = [], 0, 0, 0
+    for wid, type_ in built.widgets:  # in rows of 12 columns, each widget at its size
+        w, h = WIDGET_SIZE.get(type_, (3, 2))
+        if x + w > 12:
+            x, y, row = 0, y + row, 0
+        widgets.append({"id": wid, "x": x, "y": y, "w": w, "h": h})
+        x, row = x + w, max(row, h)
     return {"pages": [PAGE, WIDGETS_PAGE, "Light colours"], "layouts": {PAGE: tests, WIDGETS_PAGE: widgets, "Light colours": colours}}
 
 
@@ -410,8 +419,7 @@ def main() -> None:
         build_family(fam, built)
     build_summary(built)
     build_light_colours(built)
-    widget_types = ("ui-button", "ui-slider", "ui-switch", "ui-text", "ui-gauge", "ui-chart")
-    built.widgets = [n.id for f in built.flows for n in f.nodes if n.type in widget_types and n.config.get("group") == WIDGETS_PAGE]
+    built.widgets = [(n.id, n.type) for f in built.flows for n in f.nodes if n.type in WIDGET_TYPES and n.config.get("group") == WIDGETS_PAGE]
 
     for sub in ("flows", "subflows", "nodes"):
         shutil.rmtree(ROOT / sub, ignore_errors=True)

@@ -690,4 +690,99 @@ WIDGETS = Family(
     ],
 )
 
-FAMILIES = [INJECT, FUNCTION, CHANGE, SWITCH, FILTER, TEMPLATE, TIMING, SEQUENCE, PARSERS, LINKS, LINKS_CALLED, EVENTS, CATCH_ALL, ENV, FILES, HTTP, MQTT, MQTT_REF, PING, WIDGETS]
+# ------------------------------------------------------------------ Ready-made widgets
+
+
+def watched(node: N, watcher: str, *after: N) -> list[N]:
+    """`node` (id w, no wires) and a Catch, Status or Complete node watching it, then `after`."""
+    node.id, node.to = "w", [[]] * max(1, len(node.to or [])) if node.to else []
+    return [node, N(watcher, {"scope": "selected nodes", "nodes": ["@w"]} if watcher != "complete" else {"nodes": ["@w"]}), *after]
+
+
+def failing(type_: str, outputs: int, **case: object) -> Case:
+    """A widget node refusing its input: a Catch node watching it reports the error."""
+    return Case(nodes=watched(widget(type_, {}, to=[[]] * outputs), "catch"), pick="error.source.type", expect=type_, **case)  # type: ignore[arg-type]
+
+
+# a status of the watched node that counts something (the empty ones at start are skipped)
+COUNTED = switch("regex", r"^[1-9]")
+
+READY = Family(
+    "ready-widgets",
+    "Clock, Timer, Calendar, Alerts",
+    "Ready-made widgets and the Custom widget (page Widgets): what they keep and send is checked, not their drawing.",
+    [
+        Case("Clock takes a display", watched(widget("ui-clock", {"label": "Test clock"}), "complete"), send="digital", expect="digital"),
+        failing("ui-clock", 0, name="Clock refuses other displays", send="sundial"),
+        Case(
+            "Timer rings once, on done",
+            [widget("ui-timer", {"label": "Test timer"}, to=[[], ["check"]])],
+            msgs=[{"topic": "start", "payload": 0.2}],
+            count=1,
+            exact=True,
+            expect=0.2,
+        ),
+        Case(
+            "Timer pauses and resumes",
+            [widget("ui-timer", {"label": "Test timer 2"}, to=[["check"], []])],
+            msgs=[{"topic": "start", "payload": 0.3}, {"topic": "pause"}, {"topic": "resume"}],
+            gap=0.1,
+            pick="payload.status",
+            count=4,
+            exact=True,
+            expect=["running", "paused", "running", "done"],
+        ),
+        Case(
+            "Timer stops",
+            [widget("ui-timer", {}, to=[["check"], ["check"]])],
+            msgs=[{"payload": 30}, {"topic": "stop"}],
+            pick="payload.status",
+            count=2,
+            exact=True,
+            expect=["running", "idle"],
+        ),
+        failing("ui-timer", 2, name="Timer refuses a bad duration", msgs=[{"topic": "start", "payload": "soon"}]),
+        Case(
+            "Calendar counts the events",
+            watched(widget("ui-calendar", {"label": "Test calendar", "holidays": "fr"}), "status", *COUNTED),
+            send={"2026-12-24": "Christmas Eve", "2026-12-31": ["Party", "Fireworks"]},
+            expect="3 events",
+        ),
+        Case(
+            "Calendar sets one day",
+            watched(widget("ui-calendar", {}), "status", *COUNTED),
+            msgs=[{"topic": "2026-07-14", "payload": "Fireworks"}, {"topic": "2026-07-15", "payload": ["Rest", "Tidy up"]}],
+            count=2,
+            expect=["1 event", "3 events"],
+        ),
+        failing("ui-calendar", 1, name="Calendar refuses a bad date", send={"24/12/2026": "x"}),
+        Case(
+            "Alerts count what to acknowledge",
+            watched(widget("ui-alerts", {"label": "Test alerts"}), "status", *COUNTED),
+            msgs=[{"payload": "Door open", "topic": "hall"}, {"payload": {"level": "warning", "text": "Hot"}}],
+            count=2,
+            expect=["1 to acknowledge", "2 to acknowledge"],
+        ),
+        Case(
+            "Alerts take a Catch message",
+            [
+                N("function", {"code": RAISE_ODD}, id="bad", to=[[]]),
+                N("catch", {"scope": "selected nodes", "nodes": ["@bad"]}, to=[["w"]]),
+                *watched(widget("ui-alerts", {}), "complete"),
+            ],
+            send=3,
+            pick="error.message",
+            expect="ValueError: odd: 3",
+        ),
+        failing("ui-alerts", 1, name="Alerts refuse an unknown level", msgs=[{"payload": "x", "level": "panic"}]),
+        Case(
+            "Custom widget keeps one value per topic",
+            watched(widget("ui-html", {"label": "Test custom widget", "widget": "bluenode/clock"}), "status", *COUNTED),
+            msgs=[{"topic": "a", "payload": 1}, {"topic": "b", "payload": 2}, {"topic": "a", "payload": 3}],
+            count=2,
+            expect=["1 topic", "2 topics"],
+        ),
+    ],
+)
+
+FAMILIES = [INJECT, FUNCTION, CHANGE, SWITCH, FILTER, TEMPLATE, TIMING, SEQUENCE, PARSERS, LINKS, LINKS_CALLED, EVENTS, CATCH_ALL, ENV, FILES, HTTP, MQTT, MQTT_REF, PING, WIDGETS, READY]

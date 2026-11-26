@@ -959,6 +959,71 @@ layouts:
     y: 52
     w: 3
     h: 1
+  - id: ready-widgets-clock-takes-a-display-light
+    x: 0
+    y: 53
+    w: 3
+    h: 1
+  - id: ready-widgets-clock-refuses-other-displays-light
+    x: 3
+    y: 53
+    w: 3
+    h: 1
+  - id: ready-widgets-timer-rings-once-on-done-light
+    x: 6
+    y: 53
+    w: 3
+    h: 1
+  - id: ready-widgets-timer-pauses-and-resumes-light
+    x: 9
+    y: 53
+    w: 3
+    h: 1
+  - id: ready-widgets-timer-stops-light
+    x: 0
+    y: 54
+    w: 3
+    h: 1
+  - id: ready-widgets-timer-refuses-a-bad-duration-light
+    x: 3
+    y: 54
+    w: 3
+    h: 1
+  - id: ready-widgets-calendar-counts-the-events-light
+    x: 6
+    y: 54
+    w: 3
+    h: 1
+  - id: ready-widgets-calendar-sets-one-day-light
+    x: 9
+    y: 54
+    w: 3
+    h: 1
+  - id: ready-widgets-calendar-refuses-a-bad-date-light
+    x: 0
+    y: 55
+    w: 3
+    h: 1
+  - id: ready-widgets-alerts-count-what-to-acknowledge-light
+    x: 3
+    y: 55
+    w: 3
+    h: 1
+  - id: ready-widgets-alerts-take-a-catch-message-light
+    x: 6
+    y: 55
+    w: 3
+    h: 1
+  - id: ready-widgets-alerts-refuse-an-unknown-level-light
+    x: 9
+    y: 55
+    w: 3
+    h: 1
+  - id: ready-widgets-custom-widget-keeps-one-value-per-topic-light
+    x: 0
+    y: 56
+    w: 3
+    h: 1
   Widgets:
   - id: widgets-button-passes-its-input-n0
     x: 0
@@ -982,19 +1047,84 @@ layouts:
     h: 2
   - id: widgets-gauge-refuses-text-w
     x: 0
-    y: 1
+    y: 2
     w: 3
     h: 2
   - id: widgets-gauge-takes-a-number-w
     x: 3
-    y: 1
+    y: 2
     w: 3
     h: 2
   - id: widgets-chart-ignores-text-w
     x: 6
-    y: 1
+    y: 2
     w: 3
     h: 2
+  - id: ready-widgets-clock-takes-a-display-w
+    x: 9
+    y: 2
+    w: 3
+    h: 3
+  - id: ready-widgets-clock-refuses-other-displays-w
+    x: 0
+    y: 5
+    w: 3
+    h: 3
+  - id: ready-widgets-timer-rings-once-on-done-n0
+    x: 3
+    y: 5
+    w: 4
+    h: 3
+  - id: ready-widgets-timer-pauses-and-resumes-n0
+    x: 7
+    y: 5
+    w: 4
+    h: 3
+  - id: ready-widgets-timer-stops-n0
+    x: 0
+    y: 8
+    w: 4
+    h: 3
+  - id: ready-widgets-timer-refuses-a-bad-duration-w
+    x: 4
+    y: 8
+    w: 4
+    h: 3
+  - id: ready-widgets-calendar-counts-the-events-w
+    x: 8
+    y: 8
+    w: 4
+    h: 5
+  - id: ready-widgets-calendar-sets-one-day-w
+    x: 0
+    y: 13
+    w: 4
+    h: 5
+  - id: ready-widgets-calendar-refuses-a-bad-date-w
+    x: 4
+    y: 13
+    w: 4
+    h: 5
+  - id: ready-widgets-alerts-count-what-to-acknowledge-w
+    x: 8
+    y: 13
+    w: 4
+    h: 4
+  - id: ready-widgets-alerts-take-a-catch-message-w
+    x: 0
+    y: 18
+    w: 4
+    h: 4
+  - id: ready-widgets-alerts-refuse-an-unknown-level-w
+    x: 4
+    y: 18
+    w: 4
+    h: 4
+  - id: ready-widgets-custom-widget-keeps-one-value-per-topic-w
+    x: 8
+    y: 18
+    w: 3
+    h: 3
   Light colours:
   - id: light-colours-show0
     x: 0
