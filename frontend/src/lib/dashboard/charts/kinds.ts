@@ -3,11 +3,11 @@
 // same rows); kinds of a family share their helpers, and option.ts adds what a family has in common.
 import type { EChartsOption, SeriesOption } from 'echarts';
 import type { History } from './history';
-import { bins } from './stats';
+import { bins, quartiles } from './stats';
 import { withAlpha, type ChartTheme } from './theme';
 
-export type Shape = 'time' | 'categories' | 'xy' | 'grid' | 'calendar';
-export type Family = 'time' | 'categories' | 'round' | 'xy' | 'grid' | 'calendar' | 'stats';
+export type Shape = 'time' | 'categories' | 'xy' | 'grid' | 'calendar' | 'links';
+export type Family = 'time' | 'categories' | 'round' | 'xy' | 'grid' | 'calendar' | 'stats' | 'links';
 
 export interface Categories {
   series: Record<string, Record<string, number>>;
@@ -24,7 +24,10 @@ export interface Grid {
 export interface Days {
   days: Record<string, number>;
 }
-export type Data = History | Categories | XY | Grid | Days;
+export interface Links {
+  links: { from: string; to: string; value: number }[];
+}
+export type Data = History | Categories | XY | Grid | Days | Links;
 
 export interface Ctx {
   config: Record<string, unknown>;
@@ -41,6 +44,8 @@ export interface Kind {
   series: (data: Data, ctx: Ctx) => SeriesOption[];
   /** options of this kind only: its axes, a colour scale, a calendar… (merged over the family's) */
   extra?: (data: Data, ctx: Ctx) => EChartsOption;
+  /** time kinds: draws candles {o, h, l, c}, not values {v} */
+  candles?: boolean;
 }
 
 const name = (s: string, ctx: Ctx) => s || ctx.defaultName;
@@ -115,6 +120,37 @@ function histogram(data: Data, ctx: Ctx): { labels: string[]; series: SeriesOpti
   return { labels, series };
 }
 
+/** box plot: a box per series, from every value it has */
+const boxplot: Kind = {
+  shape: 'time',
+  family: 'stats',
+  series: (data, ctx) => [
+    {
+      type: 'boxplot',
+      name: ctx.defaultName,
+      data: Object.values(data as History).map((ps) => quartiles(ps.filter((p) => p.v != null).map((p) => p.v as number)) ?? []),
+      itemStyle: { color: withAlpha(ctx.theme.accent, 0.15), borderColor: ctx.theme.accent },
+    } as SeriesOption,
+  ],
+  extra: (data, ctx) => ({
+    xAxis: { type: 'category', data: Object.keys(data as History).map((s) => name(s, ctx)), axisLabel: ctx.text, axisLine: { lineStyle: { color: ctx.theme.border } } },
+  }),
+};
+
+/** candlesticks: [time, open, close, low, high], ECharts' order */
+const candlestick: Kind = {
+  shape: 'time',
+  family: 'time',
+  candles: true,
+  series: (data, ctx) =>
+    Object.entries(data as History).map(([s, ps]) => ({
+      type: 'candlestick',
+      name: name(s, ctx),
+      data: ps.filter((p) => p.o != null).map((p) => [p.t, p.o, p.c, p.l, p.h]),
+      itemStyle: { color: '#10b981', color0: '#ef4444', borderColor: '#10b981', borderColor0: '#ef4444' },
+    })) as SeriesOption[],
+};
+
 // ---------------------------------------------------------------- by category
 
 function catBars(stack: boolean) {
@@ -144,6 +180,15 @@ function slices(radius: string | string[]) {
         itemStyle: { borderColor: ctx.theme.surface, borderWidth: 2 },
       } as SeriesOption,
     ];
+  };
+}
+
+/** the first series as named values (funnel, treemap) */
+function named(type: 'funnel' | 'treemap', extra: (ctx: Ctx) => Record<string, unknown>) {
+  return (data: Data, ctx: Ctx): SeriesOption[] => {
+    const c = data as Categories;
+    const [s, values] = Object.entries(c.series)[0];
+    return [{ type, name: name(s, ctx), data: c.labels.filter((l) => l in values).map((l) => ({ name: l, value: values[l] })), ...extra(ctx) } as SeriesOption];
   };
 }
 
@@ -267,6 +312,31 @@ const calendar: Kind = {
   },
 };
 
+const sankey: Kind = {
+  shape: 'links',
+  family: 'links',
+  series: (data, ctx) => {
+    const links = (data as Links).links;
+    const nodes = [...new Set(links.flatMap((l) => [l.from, l.to]))];
+    return [
+      {
+        type: 'sankey',
+        data: nodes.map((n) => ({ name: n })),
+        links: links.map((l) => ({ source: l.from, target: l.to, value: l.value })),
+        left: 8,
+        right: 90,
+        top: 12,
+        bottom: 12,
+        nodeGap: 12,
+        label: { color: ctx.theme.text, fontFamily: ctx.theme.font },
+        lineStyle: { color: 'gradient', opacity: 0.35 },
+        emphasis: { focus: 'adjacency' },
+      } as SeriesOption,
+    ];
+  },
+  extra: () => ({ tooltip: { trigger: 'item' } }),
+};
+
 export const KINDS: Record<string, Kind> = {
   area: { shape: 'time', family: 'time', series: (d, ctx) => [...area(d, ctx), ...halo(d as History, ctx)] },
   line: { shape: 'time', family: 'time', series: timeSeries((ctx) => ({ smooth: smooth(ctx), lineStyle: { width: 2.2 } })) },
@@ -274,6 +344,8 @@ export const KINDS: Record<string, Kind> = {
   'stacked-area': { shape: 'time', family: 'time', series: timeSeries((ctx, i) => ({ smooth: smooth(ctx), stack: 'total', areaStyle: { color: gradient(colour(ctx, i)) } })) },
   bar: { shape: 'time', family: 'time', series: timeSeries(() => ({}), 'bar') },
   'scatter-time': { shape: 'time', family: 'time', series: timeSeries(() => ({ symbolSize: 6, showSymbol: true }), 'scatter') },
+  boxplot,
+  candlestick,
   histogram: {
     shape: 'time',
     family: 'stats',
@@ -288,6 +360,8 @@ export const KINDS: Record<string, Kind> = {
   pie: { shape: 'categories', family: 'round', series: slices('70%') },
   donut: { shape: 'categories', family: 'round', series: slices(['45%', '70%']) },
   radar,
+  funnel: { shape: 'categories', family: 'round', series: named('funnel', (ctx) => ({ left: '10%', width: '80%', top: 28, bottom: 8, sort: 'descending', gap: 2, label: { color: ctx.theme.text }, itemStyle: { borderColor: ctx.theme.surface, borderWidth: 1 } })) },
+  treemap: { shape: 'categories', family: 'round', series: named('treemap', (ctx) => ({ roam: false, nodeClick: false, breadcrumb: { show: false }, top: 8, bottom: 8, left: 8, right: 8, label: { color: '#fff' }, itemStyle: { borderColor: ctx.theme.surface, borderWidth: 2, gapWidth: 2 } })) },
 
   scatter: { shape: 'xy', family: 'xy', series: xySeries('scatter', () => ({ symbolSize: 8 })) },
   bubble: { shape: 'xy', family: 'xy', series: (d, ctx) => xySeries('scatter', () => ({ symbolSize: bubbleSize(d), itemStyle: { opacity: 0.7 } }))(d, ctx) },
@@ -295,4 +369,5 @@ export const KINDS: Record<string, Kind> = {
 
   heatmap,
   calendar,
+  sankey,
 };

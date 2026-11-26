@@ -246,3 +246,44 @@ describe('points (x, y) read well', () => {
     expect([o.xAxis.axisLabel.showMinLabel, o.xAxis.axisLabel.showMaxLabel]).toEqual([false, false]); // not the odd bounds of the room
   });
 });
+
+describe('chartOption: lot 3', () => {
+  it('box plot: one box per series, from the streamed numbers', () => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const o = chartOption(time('boxplot', {}, { a: [1, 2, 3, 4, 5], b: [2, 2] }), theme) as any;
+    expect(o.xAxis.data).toEqual(['a', 'b']);
+    expect(o.series[0].type).toBe('boxplot');
+    expect(o.series[0].data).toEqual([[1, 2, 3, 4, 5], [2, 2, 2, 2, 2]]);
+  });
+
+  it('candlesticks: open, close, low, high on a time axis', () => {
+    const i: ChartInput = { kind: 'candlestick', config: {}, history: { '': [{ t: 60000, o: 5, h: 8, l: 2, c: 4 }] } };
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const o = chartOption(i, theme) as any;
+    expect(o.xAxis.type).toBe('time');
+    expect(o.series[0].type).toBe('candlestick');
+    expect(o.series[0].data).toEqual([[60000, 5, 4, 2, 8]]);
+  });
+
+  it('candlesticks without candles are the empty state', () => {
+    expect(chartOption(time('candlestick'), theme)).toBeNull();
+  });
+
+  it('funnel and treemap draw the first series', () => {
+    const f = seriesOf(chartOption(cats('funnel', { '': { Visits: 100, Carts: 30 } }), theme)!)[0];
+    expect(f.type).toBe('funnel');
+    expect(f.data).toEqual([{ name: 'Visits', value: 100 }, { name: 'Carts', value: 30 }]);
+    const t = seriesOf(chartOption(cats('treemap'), theme)!)[0];
+    expect(t.type).toBe('treemap');
+    expect(t.data).toEqual([{ name: 'a', value: 1 }, { name: 'b', value: 2 }]);
+  });
+
+  it('sankey: nodes from the links, links as source/target', () => {
+    const o = chartOption(val('sankey', 'links', { links: [{ from: 'Solar', to: 'House', value: 3 }, { from: 'Grid', to: 'House', value: 1 }] }), theme)!;
+    const s = seriesOf(o)[0];
+    expect(s.type).toBe('sankey');
+    expect(s.data.map((n: { name: string }) => n.name)).toEqual(['Solar', 'House', 'Grid']);
+    expect(s.links).toEqual([{ source: 'Solar', target: 'House', value: 3 }, { source: 'Grid', target: 'House', value: 1 }]);
+    expect(chartOption(val('sankey', 'links', { links: [] }), theme)).toBeNull();
+  });
+});

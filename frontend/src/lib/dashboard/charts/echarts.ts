@@ -1,7 +1,20 @@
 // ECharts with only what the Chart node draws (tree-shaken). Imported dynamically by ChartWidget.svelte,
 // so it is fetched the first time a dashboard shows a chart, never by the editor.
 import * as echarts from 'echarts/core';
-import { BarChart, EffectScatterChart, HeatmapChart, LineChart, PieChart, RadarChart, ScatterChart } from 'echarts/charts';
+import {
+  BarChart,
+  BoxplotChart,
+  CandlestickChart,
+  EffectScatterChart,
+  FunnelChart,
+  HeatmapChart,
+  LineChart,
+  PieChart,
+  RadarChart,
+  SankeyChart,
+  ScatterChart,
+  TreemapChart,
+} from 'echarts/charts';
 import {
   CalendarComponent,
   GraphicComponent,
@@ -21,6 +34,11 @@ echarts.use([
   PieChart,
   RadarChart,
   HeatmapChart,
+  BoxplotChart,
+  CandlestickChart,
+  FunnelChart,
+  TreemapChart,
+  SankeyChart,
   GridComponent,
   LegendComponent,
   TooltipComponent,

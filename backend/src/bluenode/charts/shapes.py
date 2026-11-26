@@ -19,6 +19,7 @@ MAX_SERIES = 20
 MAX_LABELS = 500
 MAX_CELLS = 10_000
 MAX_DAYS = 3660
+MAX_LINKS = 500
 
 Points = list[dict[str, float]]
 
@@ -458,4 +459,57 @@ class CalendarShape(Shape):
         self.read({"payload": days})
 
 
-SHAPES: dict[str, type[Shape]] = {s.name: s for s in (TimeShape, CategoryShape, XYShape, GridShape, CalendarShape)}
+# ------------------------------------------------------------------ links
+
+
+class LinkShape(Shape):
+    """Flows between nodes, for sankey charts: `[{from, to, value}, ...]` replaces them all, one
+    `{from, to, value}` sets the link of that pair."""
+
+    name = "links"
+
+    def __init__(self, opts: ChartOpts) -> None:
+        super().__init__(opts)
+        self.links: dict[tuple[str, str], float] = {}
+
+    @staticmethod
+    def _link(raw: Any) -> tuple[str, str, float]:
+        if not isinstance(raw, dict):
+            raise ValueError('a link is {"from": "Solar", "to": "House", "value": 3}')
+        src, dst, v = raw.get("from"), raw.get("to"), number(raw.get("value"))
+        if not isinstance(src, str) or not isinstance(dst, str) or not src or not dst:
+            raise ValueError(f"link {raw!r}: from and to are names")
+        if src == dst:
+            raise ValueError(f"link {raw!r}: a link from {src!r} to itself")
+        if v is None or v < 0:
+            raise ValueError(f"link {raw!r}: value is a number, 0 or more")
+        return src, dst, v
+
+    def read(self, msg: dict[str, Any]) -> None:
+        payload = msg.get("payload")
+        if isinstance(payload, list):
+            links = {(a, b): v for a, b, v in (self._link(x) for x in payload)}
+            if len(links) > MAX_LINKS:
+                raise ValueError(f"{MAX_LINKS} links at most")
+            self.links = links
+            return
+        a, b, v = self._link(payload)
+        if (a, b) not in self.links and len(self.links) >= MAX_LINKS:
+            raise ValueError(f"{MAX_LINKS} links at most")
+        self.links[(a, b)] = v
+
+    def reset(self) -> None:
+        self.links = {}
+
+    def snapshot(self) -> dict[str, Any]:
+        return {"links": [{"from": a, "to": b, "value": v} for (a, b), v in self.links.items()]}
+
+    def from_disk(self, data: dict[str, Any]) -> None:
+        links = data.get("links")
+        if not isinstance(links, list):
+            raise ValueError("no links")
+        self.links = {}
+        self.read({"payload": links})
+
+
+SHAPES: dict[str, type[Shape]] = {s.name: s for s in (TimeShape, CategoryShape, XYShape, GridShape, CalendarShape, LinkShape)}

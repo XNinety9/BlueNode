@@ -75,6 +75,14 @@ def show_if(**conditions: Any) -> dict[str, Any]:
     return {"x-show-if": conditions}
 
 
+def show_if_any(*conditions: dict[str, Any]) -> dict[str, Any]:
+    """Schema extra: show the field when any of these conditions holds (each one as in `show_if`).
+
+        period: float = Field(default=60, json_schema_extra=show_if_any({"aggregate": ["avg"]}, {"kind": ["candle"]}))
+    """
+    return {"x-show-if": list(conditions)}
+
+
 def node_list_field(title: str = "Nodes", **conditions: Any) -> Any:
     """A list of node ids of the same flow, picked in the editor."""
     extra: dict[str, Any] = {"format": "node-list"}

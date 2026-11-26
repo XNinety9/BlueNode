@@ -25,3 +25,8 @@ def test_lot_one_kinds() -> None:
 def test_lot_two_kinds() -> None:
     assert {k: KINDS[k].shape for k in ("scatter", "bubble", "xy-line", "heatmap", "calendar", "histogram")} == {
         "scatter": "xy", "bubble": "xy", "xy-line": "xy", "heatmap": "grid", "calendar": "calendar", "histogram": "time"}
+
+
+def test_lot_three_kinds() -> None:
+    assert {k: KINDS[k].shape for k in ("boxplot", "candlestick", "sankey", "funnel", "treemap")} == {
+        "boxplot": "time", "candlestick": "time", "sankey": "links", "funnel": "categories", "treemap": "categories"}

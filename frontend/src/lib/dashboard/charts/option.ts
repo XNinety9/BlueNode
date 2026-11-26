@@ -2,7 +2,7 @@
 // every kind is tested without a browser; ChartWidget.svelte only draws what this returns.
 import type { EChartsOption } from 'echarts';
 import type { History } from './history';
-import { KINDS, type Categories, type Ctx, type Data, type Days, type Grid, type Shape, type XY } from './kinds';
+import { KINDS, type Categories, type Ctx, type Data, type Days, type Grid, type Kind, type Links, type Shape, type XY } from './kinds';
 import type { ChartTheme } from './theme';
 
 export interface ChartInput {
@@ -23,24 +23,26 @@ const num = (v: unknown): number | undefined => {
 const fmtTime = (t: number) => new Date(t).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
 
 /** whether a chart's data of this shape has something to draw */
-const HAS_DATA: Record<Shape, (d: Data) => boolean> = {
-  time: (d) => Object.values(d as History).some((ps) => ps.some((p) => p.v != null)),
+const HAS_DATA: Record<Shape, (d: Data, kind: Kind) => boolean> = {
+  time: (d, kind) => Object.values(d as History).some((ps) => ps.some((p) => (kind.candles ? p.o : p.v) != null)),
   categories: (d) => !!(d as Categories).labels?.length && Object.keys((d as Categories).series ?? {}).length > 0,
   xy: (d) => Object.values((d as XY).series ?? {}).some((ps) => ps.length > 0),
   grid: (d) => !!(d as Grid).cells?.length,
   calendar: (d) => Object.keys((d as Days).days ?? {}).length > 0,
+  links: (d) => !!(d as Links).links?.length,
 };
 
 /** The data of the chart, when it has some of its kind's shape; null for an empty or mismatched chart. */
-function dataOf(input: ChartInput, shape: Shape): Data | null {
+function dataOf(input: ChartInput, kind: Kind): Data | null {
+  const shape = kind.shape;
   const d = shape === 'time' ? input.history : input.value?.shape === shape ? input.value.data : undefined;
-  return d && HAS_DATA[shape](d as Data) ? (d as Data) : null;
+  return d && HAS_DATA[shape](d as Data, kind) ? (d as Data) : null;
 }
 
 export function chartOption(input: ChartInput, theme: ChartTheme): EChartsOption | null {
   const kind = KINDS[input.kind];
   if (!kind) return null;
-  const data = dataOf(input, kind.shape);
+  const data = dataOf(input, kind);
   if (!data) return null;
   const cfg = input.config;
   const text = { color: theme.muted, fontFamily: theme.font, fontSize: 10.5 };
@@ -48,7 +50,8 @@ export function chartOption(input: ChartInput, theme: ChartTheme): EChartsOption
   const series = kind.series(data, ctx);
   const named = series.filter((s) => s.type !== 'effectScatter').length;
   const auto = kind.family === 'round' && input.kind !== 'radar' ? true : named > 1;
-  const legend = cfg.legend === 'show' || (cfg.legend !== 'hide' && auto && kind.family !== 'grid' && kind.family !== 'calendar');
+  const legendable = !['grid', 'calendar', 'links'].includes(kind.family) && !['treemap'].includes(input.kind);
+  const legend = cfg.legend === 'show' || (cfg.legend !== 'hide' && auto && legendable);
   const unit = typeof cfg.unit === 'string' && cfg.unit ? ` ${cfg.unit}` : '';
 
   const base: EChartsOption = {
@@ -57,7 +60,7 @@ export function chartOption(input: ChartInput, theme: ChartTheme): EChartsOption
     animationDuration: 300,
     legend: { show: legend, top: 0, textStyle: { color: theme.text }, icon: 'roundRect', itemWidth: 10, itemHeight: 10 },
     tooltip: {
-      trigger: ['round', 'xy'].includes(kind.family) ? 'item' : 'axis',
+      trigger: ['round', 'xy', 'links'].includes(kind.family) || input.kind === 'boxplot' ? 'item' : 'axis',
       backgroundColor: theme.surface,
       borderColor: theme.border,
       textStyle: { color: theme.text, fontFamily: theme.font },
@@ -66,7 +69,7 @@ export function chartOption(input: ChartInput, theme: ChartTheme): EChartsOption
     series,
   };
   const own = kind.extra?.(data, ctx) ?? {};
-  if (kind.family === 'round' || kind.family === 'grid' || kind.family === 'calendar') {
+  if (['round', 'grid', 'calendar', 'links'].includes(kind.family)) {
     return { ...base, ...own, tooltip: { ...(base.tooltip as object), ...(own.tooltip as object) } };
   }
 

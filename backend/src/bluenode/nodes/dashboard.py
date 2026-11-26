@@ -18,7 +18,7 @@ from pydantic import field_validator
 
 from ..charts.kinds import KINDS
 from ..charts.shapes import SHAPES, ChartOpts, NotANumber
-from ..node import Field, Msg, Node, SendFn, StatusColor, show_if
+from ..node import Field, Msg, Node, SendFn, StatusColor, show_if, show_if_any
 from .common import parse_value
 
 
@@ -447,6 +447,7 @@ TIME_KINDS = [k for k, v in KINDS.items() if v.shape == "time"]
 KEEP_KINDS = [k for k, v in KINDS.items() if v.shape in ("time", "xy")]
 AXIS_KINDS = [k for k, v in KINDS.items() if v.family in ("time", "categories", "xy", "stats")]
 SMOOTH_KINDS = ["line", "area", "stacked-area"]
+AGGREGATE_KINDS = [k for k in TIME_KINDS if k != "candlestick"]  # a candlestick always aggregates
 ChartKind = Literal[tuple(KINDS)]  # type: ignore[valid-type]
 
 
@@ -471,6 +472,11 @@ class UiChart(Node):
       `{"2025": {"Jan": 3, "Feb": 4}, "2026": {"Jan": 5}}`. A number with `msg.topic` sets that one label, as
       in Node-RED.
     - **Histogram** — numbers, as over time: it counts how many fall in each of **Bins** equal ranges.
+    - **Box plot** — numbers, as over time: min, quartiles, median and max of each series.
+    - **Candlesticks** — numbers, as over time: per **Period**, the first, highest, lowest and last value.
+    - **Funnel**, **Treemap** — as by category, one series.
+    - **Sankey** — flows between names: `payload` `[{"from": "Solar", "to": "House", "value": 3}, ...]` replaces
+      them all; one `{from, to, value}` sets that link.
     - **Points** (Scatter, Bubbles, X/Y line) — `payload` `{x, y}` (and `size` for bubbles) adds a point to the
       series `msg.topic`; a list `[[x, y], ...]` replaces that series.
     - **Heatmap** — `payload` `{x, y, value}` sets a cell, such as `{"x": "08:00", "y": "Mon", "value": 3}`;
@@ -489,7 +495,7 @@ class UiChart(Node):
     - **Window (s)** — over time: the length of the window, in seconds. Default 3600.
     - **Aggregate** — over time: `none` (default) draws each value; `avg`, `min`, `max` or `sum` draws one
       point per **Period**, updated as values arrive.
-    - **Period (s)** — the length of a period when aggregating, in seconds. Default 60.
+    - **Period (s)** — the length of a period when aggregating, and of a candlestick, in seconds. Default 60.
     - **Unit** — shown on the values' axis, such as `°C`.
     - **Y min** / **Y max** — the bounds of the values' axis; empty (default) for automatic.
     - **Legend** — `auto` (default) shows it when there are several series; `show` or `hide` it always.
@@ -500,7 +506,7 @@ class UiChart(Node):
     - Over time: a payload that is not a number is not drawn and the node shows a yellow status, until the
       next number. A chart has 20 series at most: a new one beyond that is an error.
     - The other types: a payload of another form is an error: a Catch node gets it, and the chart keeps what
-      it showed. Limits: 500 labels, 10 000 heatmap cells, 3660 calendar days (the oldest go first).
+      it showed. Limits: 500 labels, 10 000 heatmap cells, 3660 calendar days (the oldest go first), 500 links.
     - The data is kept in memory: it is lost when the runtime restarts or the node is redeployed.
     """
 
@@ -527,9 +533,14 @@ class UiChart(Node):
         aggregate: Literal["none", "avg", "min", "max", "sum"] = Field(
             default="none",
             title="Aggregate",
-            json_schema_extra={**show_if(kind=TIME_KINDS), "enumLabels": ["None", "Average", "Minimum", "Maximum", "Sum"]},
+            json_schema_extra={**show_if(kind=AGGREGATE_KINDS), "enumLabels": ["None", "Average", "Minimum", "Maximum", "Sum"]},
         )
-        period: float = Field(default=60.0, gt=0, title="Period (s)", json_schema_extra=show_if(kind=TIME_KINDS, aggregate=["avg", "min", "max", "sum"]))
+        period: float = Field(
+            default=60.0,
+            gt=0,
+            title="Period (s)",
+            json_schema_extra=show_if_any({"kind": AGGREGATE_KINDS, "aggregate": ["avg", "min", "max", "sum"]}, {"kind": ["candlestick"]}),
+        )
         unit: str = Field(default="", title="Unit", json_schema_extra=show_if(kind=AXIS_KINDS))
         y_min: str = Field(default="", title="Y min", json_schema_extra=show_if(kind=AXIS_KINDS))
         y_max: str = Field(default="", title="Y max", json_schema_extra=show_if(kind=AXIS_KINDS))
@@ -548,9 +559,10 @@ class UiChart(Node):
             append=self.ui.append,
             set_series=self.ui.set_series,
             window=c.window_s if c.window == "duration" else None,
-            aggregate=c.aggregate,
+            aggregate=c.aggregate if c.kind != "candlestick" else "none",
+            candle=c.kind == "candlestick",
         )
-        if c.aggregate != "none":
+        if c.aggregate != "none" or opts.candle:
             opts.period = c.period
         self._shape = SHAPES[KINDS[c.kind].shape](opts)
         self._sent_at = 0.0

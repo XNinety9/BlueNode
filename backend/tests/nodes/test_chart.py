@@ -222,3 +222,42 @@ def test_bins_and_points_shown_where_they_apply() -> None:
 def test_bad_bins_refused(bins: int) -> None:
     with pytest.raises(ValidationError):
         UiChart.Config(bins=bins)
+
+
+# ------------------------------------------------------------------ lot 3
+
+
+async def test_candlestick_streams_open_high_low_close() -> None:
+    h = await started(kind="candlestick", period=3600)
+    for v in (5, 8, 2, 4):
+        await h.input({"payload": v})
+    (candle,) = h.rt.widget_series[h.node.id][""]
+    assert {k: candle[k] for k in "ohlc"} == {"o": 5.0, "h": 8.0, "l": 2.0, "c": 4.0}
+
+
+def test_period_shown_when_aggregating_or_for_candlesticks() -> None:
+    props = UiChart.Config.model_json_schema()["properties"]
+    conds = props["period"]["x-show-if"]
+    assert isinstance(conds, list) and {"kind": ["candlestick"]} in conds
+    assert "candlestick" not in props["aggregate"]["x-show-if"]["kind"]  # a candlestick always aggregates
+
+
+async def test_boxplot_streams_numbers() -> None:
+    h = await started(kind="boxplot")
+    for v in (1, 2, 3):
+        await h.input({"payload": v})
+    assert h.rt.points(h.node.id) == [1.0, 2.0, 3.0]
+
+
+@pytest.mark.parametrize(
+    ("kind", "payload", "data"),
+    [
+        ("sankey", [{"from": "Solar", "to": "House", "value": 3}], {"links": [{"from": "Solar", "to": "House", "value": 3.0}]}),
+        ("funnel", {"Visits": 100, "Carts": 30}, {"series": {"": {"Visits": 100.0, "Carts": 30.0}}, "labels": ["Visits", "Carts"]}),
+        ("treemap", {"Heating": 12, "Water": 4}, {"series": {"": {"Heating": 12.0, "Water": 4.0}}, "labels": ["Heating", "Water"]}),
+    ],
+)
+async def test_lot_three_kinds_send_their_data(kind: str, payload: object, data: dict) -> None:
+    h = await started(kind=kind)
+    await h.input({"payload": payload})
+    assert value(h)["data"] == data
