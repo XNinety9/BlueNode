@@ -20,3 +20,8 @@ def test_lot_one_kinds() -> None:
     assert {"line", "step", "area", "stacked-area", "bar", "scatter-time"} <= KINDS.keys()
     assert {"bars", "hbars", "grouped-bars", "stacked-bars", "pie", "donut", "radar"} <= KINDS.keys()
     assert {k for k, v in KINDS.items() if v.shape == "categories"} >= {"pie", "radar"}
+
+
+def test_lot_two_kinds() -> None:
+    assert {k: KINDS[k].shape for k in ("scatter", "bubble", "xy-line", "heatmap", "calendar", "histogram")} == {
+        "scatter": "xy", "bubble": "xy", "xy-line": "xy", "heatmap": "grid", "calendar": "calendar", "histogram": "time"}

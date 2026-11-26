@@ -8,6 +8,7 @@ itself, through the node's `ui.append`.
 
 from __future__ import annotations
 
+import datetime
 import math
 import time
 from collections.abc import Callable
@@ -16,6 +17,8 @@ from typing import Any, ClassVar
 
 MAX_SERIES = 20
 MAX_LABELS = 500
+MAX_CELLS = 10_000
+MAX_DAYS = 3660
 
 Points = list[dict[str, float]]
 
@@ -295,4 +298,164 @@ class CategoryShape(Shape):
         self._set({str(k): self._values(str(k), v) for k, v in series.items() if isinstance(v, dict)})
 
 
-SHAPES: dict[str, type[Shape]] = {s.name: s for s in (TimeShape, CategoryShape)}
+# ------------------------------------------------------------------ x / y
+
+
+class XYShape(Shape):
+    """Points (x, y), with a size for bubbles: `{x, y, size}` adds one to the series `msg.topic`, a list
+    `[[x, y(, size)], ...]` replaces that series."""
+
+    name = "xy"
+
+    def __init__(self, opts: ChartOpts) -> None:
+        super().__init__(opts)
+        self.series: dict[str, list[list[float]]] = {}
+
+    @staticmethod
+    def _point(raw: Any) -> list[float]:
+        if isinstance(raw, dict):
+            parts = [raw.get("x"), raw.get("y")] + ([raw["size"]] if "size" in raw else [])
+        elif isinstance(raw, list) and len(raw) in (2, 3):
+            parts = list(raw)
+        else:
+            raise ValueError("a point is {x, y} (and size), or [x, y] (or [x, y, size])")
+        values = [number(v) for v in parts]
+        if any(v is None for v in values):
+            raise ValueError(f"point {raw!r}: x, y and size are numbers")
+        return values  # type: ignore[return-value]
+
+    def read(self, msg: dict[str, Any]) -> None:
+        payload, name = msg.get("payload"), series_name(msg)
+        if name not in self.series and len(self.series) >= MAX_SERIES:
+            raise ValueError(f"{MAX_SERIES} series at most")
+        if isinstance(payload, list):
+            points = [self._point(p) for p in payload]
+            self.series[name] = points[-self.opts.keep :]
+            return
+        point = self._point(payload)
+        points = self.series.setdefault(name, [])
+        points.append(point)
+        del points[: -self.opts.keep]
+
+    def reset(self) -> None:
+        self.series = {}
+
+    def snapshot(self) -> dict[str, Any]:
+        return {"series": self.series}
+
+    def from_disk(self, data: dict[str, Any]) -> None:
+        series = data.get("series")
+        if not isinstance(series, dict):
+            raise ValueError("no series")
+        self.series = {str(k): [self._point(p) for p in v][-self.opts.keep :] for k, v in series.items() if isinstance(v, list)}
+
+
+# ------------------------------------------------------------------ grid
+
+
+class GridShape(Shape):
+    """A value per cell, for heatmaps: `{x, y, value}` sets one, a list of them replaces all."""
+
+    name = "grid"
+
+    def __init__(self, opts: ChartOpts) -> None:
+        super().__init__(opts)
+        self.cells: dict[tuple[str, str], float] = {}
+
+    @staticmethod
+    def _cell(raw: Any) -> tuple[str, str, float]:
+        if not isinstance(raw, dict) or raw.get("x") is None or raw.get("y") is None:
+            raise ValueError('a cell is {"x": ..., "y": ..., "value": number}')
+        v = number(raw.get("value"))
+        if v is None:
+            raise ValueError(f"cell {raw!r}: value is a number")
+        return str(raw["x"]), str(raw["y"]), v
+
+    def read(self, msg: dict[str, Any]) -> None:
+        payload = msg.get("payload")
+        if isinstance(payload, list):
+            cells = {(x, y): v for x, y, v in (self._cell(c) for c in payload)}
+            if len(cells) > MAX_CELLS:
+                raise ValueError(f"{MAX_CELLS} cells at most")
+            self.cells = cells
+            return
+        x, y, v = self._cell(payload)
+        if (x, y) not in self.cells and len(self.cells) >= MAX_CELLS:
+            raise ValueError(f"{MAX_CELLS} cells at most")
+        self.cells[(x, y)] = v
+
+    def reset(self) -> None:
+        self.cells = {}
+
+    def snapshot(self) -> dict[str, Any]:
+        return {
+            "cells": [[x, y, v] for (x, y), v in self.cells.items()],
+            "xs": list(dict.fromkeys(x for x, _ in self.cells)),
+            "ys": list(dict.fromkeys(y for _, y in self.cells)),
+        }
+
+    def from_disk(self, data: dict[str, Any]) -> None:
+        cells = data.get("cells")
+        if not isinstance(cells, list):
+            raise ValueError("no cells")
+        self.cells = {(x, y): v for x, y, v in (self._cell({"x": c[0], "y": c[1], "value": c[2]}) for c in cells)}
+
+
+# ------------------------------------------------------------------ calendar
+
+
+def _date(key: Any) -> str:
+    if not isinstance(key, str):
+        raise ValueError(f"date {key!r}: write it YYYY-MM-DD, such as 2026-11-26")
+    try:
+        datetime.date.fromisoformat(key)
+    except ValueError:
+        raise ValueError(f"date {key!r}: write it YYYY-MM-DD, such as 2026-11-26") from None
+    if len(key) != 10:
+        raise ValueError(f"date {key!r}: write it YYYY-MM-DD, such as 2026-11-26")
+    return key
+
+
+class CalendarShape(Shape):
+    """A number per day: `{"2026-11-26": 12.4, ...}` merges days; `topic` a date and a number sets one."""
+
+    name = "calendar"
+
+    def __init__(self, opts: ChartOpts) -> None:
+        super().__init__(opts)
+        self.days: dict[str, float] = {}
+
+    @staticmethod
+    def _value(day: str, raw: Any) -> float:
+        v = number(raw)
+        if v is None:
+            raise ValueError(f"{day}: {raw!r} is not a number")
+        return v
+
+    def read(self, msg: dict[str, Any]) -> None:
+        payload, topic = msg.get("payload"), msg.get("topic")
+        if isinstance(payload, dict):
+            new = {_date(k): self._value(k, v) for k, v in payload.items()}
+        elif isinstance(topic, str) and topic:
+            day = _date(topic)
+            new = {day: self._value(day, payload)}
+        else:
+            raise ValueError('payload: {"2026-11-26": number, ...}, or topic a date and payload a number')
+        days = {**self.days, **new}
+        self.days = dict(sorted(days.items())[-MAX_DAYS:])
+
+    def reset(self) -> None:
+        self.days = {}
+
+    def snapshot(self) -> dict[str, Any]:
+        return {"days": self.days}
+
+    def from_disk(self, data: dict[str, Any]) -> None:
+        days = data.get("days")
+        if not isinstance(days, dict):
+            raise ValueError("no days")
+        self.days = {}
+        self.read({"payload": days})
+
+
+SHAPES: dict[str, type[Shape]] = {s.name: s for s in (TimeShape, CategoryShape, XYShape, GridShape, CalendarShape)}

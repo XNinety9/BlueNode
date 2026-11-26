@@ -2,7 +2,7 @@
 // every kind is tested without a browser; ChartWidget.svelte only draws what this returns.
 import type { EChartsOption } from 'echarts';
 import type { History } from './history';
-import { KINDS, type Categories, type Ctx } from './kinds';
+import { KINDS, type Categories, type Ctx, type Data, type Days, type Grid, type Shape, type XY } from './kinds';
 import type { ChartTheme } from './theme';
 
 export interface ChartInput {
@@ -22,16 +22,19 @@ const num = (v: unknown): number | undefined => {
 
 const fmtTime = (t: number) => new Date(t).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
 
+/** whether a chart's data of this shape has something to draw */
+const HAS_DATA: Record<Shape, (d: Data) => boolean> = {
+  time: (d) => Object.values(d as History).some((ps) => ps.some((p) => p.v != null)),
+  categories: (d) => !!(d as Categories).labels?.length && Object.keys((d as Categories).series ?? {}).length > 0,
+  xy: (d) => Object.values((d as XY).series ?? {}).some((ps) => ps.length > 0),
+  grid: (d) => !!(d as Grid).cells?.length,
+  calendar: (d) => Object.keys((d as Days).days ?? {}).length > 0,
+};
+
 /** The data of the chart, when it has some of its kind's shape; null for an empty or mismatched chart. */
-function dataOf(input: ChartInput, shape: string): History | Categories | null {
-  if (shape === 'time') {
-    const h = input.history;
-    return h && Object.values(h).some((ps) => ps.some((p) => p.v != null)) ? h : null;
-  }
-  const v = input.value;
-  if (!v || v.shape !== shape || !v.data) return null;
-  const c = v.data as unknown as Categories;
-  return c.labels?.length && Object.keys(c.series ?? {}).length ? c : null;
+function dataOf(input: ChartInput, shape: Shape): Data | null {
+  const d = shape === 'time' ? input.history : input.value?.shape === shape ? input.value.data : undefined;
+  return d && HAS_DATA[shape](d as Data) ? (d as Data) : null;
 }
 
 export function chartOption(input: ChartInput, theme: ChartTheme): EChartsOption | null {
@@ -40,12 +43,13 @@ export function chartOption(input: ChartInput, theme: ChartTheme): EChartsOption
   const data = dataOf(input, kind.shape);
   if (!data) return null;
   const cfg = input.config;
-  const ctx: Ctx = { config: cfg, theme, defaultName: (cfg.label as string) || 'Value' };
+  const text = { color: theme.muted, fontFamily: theme.font, fontSize: 10.5 };
+  const ctx: Ctx = { config: cfg, theme, defaultName: (cfg.label as string) || 'Value', text };
   const series = kind.series(data, ctx);
   const named = series.filter((s) => s.type !== 'effectScatter').length;
-  const legend = cfg.legend === 'show' || (cfg.legend !== 'hide' && (kind.family === 'round' ? input.kind !== 'radar' || named > 1 : named > 1));
+  const auto = kind.family === 'round' && input.kind !== 'radar' ? true : named > 1;
+  const legend = cfg.legend === 'show' || (cfg.legend !== 'hide' && auto && kind.family !== 'grid' && kind.family !== 'calendar');
   const unit = typeof cfg.unit === 'string' && cfg.unit ? ` ${cfg.unit}` : '';
-  const text = { color: theme.muted, fontFamily: theme.font, fontSize: 10.5 };
 
   const base: EChartsOption = {
     color: theme.palette,
@@ -53,7 +57,7 @@ export function chartOption(input: ChartInput, theme: ChartTheme): EChartsOption
     animationDuration: 300,
     legend: { show: legend, top: 0, textStyle: { color: theme.text }, icon: 'roundRect', itemWidth: 10, itemHeight: 10 },
     tooltip: {
-      trigger: kind.family === 'round' ? 'item' : 'axis',
+      trigger: ['round', 'xy'].includes(kind.family) ? 'item' : 'axis',
       backgroundColor: theme.surface,
       borderColor: theme.border,
       textStyle: { color: theme.text, fontFamily: theme.font },
@@ -61,22 +65,12 @@ export function chartOption(input: ChartInput, theme: ChartTheme): EChartsOption
     },
     series,
   };
-  if (kind.family === 'round') {
-    if (input.kind !== 'radar') return base;
-    const c = data as Categories;
-    const max = Math.max(...Object.values(c.series).flatMap((s) => Object.values(s)), 0);
-    return {
-      ...base,
-      radar: {
-        indicator: c.labels.map((l) => ({ name: l, max: max > 0 ? max * 1.1 : 1 })),
-        axisName: { color: theme.muted },
-        splitLine: { lineStyle: { color: theme.border } },
-        splitArea: { show: false },
-        axisLine: { lineStyle: { color: theme.border } },
-      },
-    };
+  const own = kind.extra?.(data, ctx) ?? {};
+  if (kind.family === 'round' || kind.family === 'grid' || kind.family === 'calendar') {
+    return { ...base, ...own, tooltip: { ...(base.tooltip as object), ...(own.tooltip as object) } };
   }
 
+  // the families drawn on two axes: time, categories, points, statistics
   const bars = series.some((s) => s.type === 'bar');
   const values = {
     type: 'value' as const,
@@ -87,21 +81,20 @@ export function chartOption(input: ChartInput, theme: ChartTheme): EChartsOption
     splitLine: { lineStyle: { color: theme.border, type: 'dashed' as const } },
   };
   const grid = { left: 8, right: 14, top: legend ? 28 : 10, bottom: kind.family === 'time' ? 22 : 8, containLabel: true };
-
+  const axes: EChartsOption = {};
   if (kind.family === 'time') {
-    return {
-      ...base,
-      grid,
-      xAxis: {
-        type: 'time',
-        axisLabel: { ...text, formatter: (t: number) => fmtTime(t), hideOverlap: true },
-        axisLine: { lineStyle: { color: theme.border } },
-        splitLine: { show: false },
-      },
-      yAxis: values,
-      graphic: input.kind === 'area' ? [{ type: 'text', right: 14, bottom: 2, style: { text: 'now', fill: theme.muted, font: `10.5px ${theme.font}` } }] : [],
-    };
+    axes.xAxis = { type: 'time', axisLabel: { ...text, formatter: (t: number) => fmtTime(t), hideOverlap: true }, axisLine: { lineStyle: { color: theme.border } }, splitLine: { show: false } };
+    axes.yAxis = values;
+    axes.graphic = input.kind === 'area' ? [{ type: 'text', right: 14, bottom: 2, style: { text: 'now', fill: theme.muted, font: `10.5px ${theme.font}` } }] : [];
+  } else if (kind.family === 'xy') {
+    axes.xAxis = { type: 'value', scale: true, axisLabel: text, splitLine: { lineStyle: { color: theme.border, type: 'dashed' } } };
+    axes.yAxis = values;
+  } else if (kind.family === 'stats') {
+    axes.yAxis = { ...values, scale: false, axisLabel: text };
+  } else {
+    const labels = { type: 'category' as const, data: (data as Categories).labels, axisLabel: text, axisLine: { lineStyle: { color: theme.border } } };
+    if (input.kind === 'hbars') Object.assign(axes, { xAxis: values, yAxis: { ...labels, inverse: true } });
+    else Object.assign(axes, { xAxis: labels, yAxis: values });
   }
-  const labels = { type: 'category' as const, data: (data as Categories).labels, axisLabel: text, axisLine: { lineStyle: { color: theme.border } } };
-  return input.kind === 'hbars' ? { ...base, grid, xAxis: values, yAxis: { ...labels, inverse: true } } : { ...base, grid, xAxis: labels, yAxis: values };
+  return { ...base, grid, ...axes, ...own };
 }

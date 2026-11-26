@@ -444,7 +444,8 @@ class UiGauge(Node):
 
 
 TIME_KINDS = [k for k, v in KINDS.items() if v.shape == "time"]
-AXIS_KINDS = [k for k, v in KINDS.items() if v.family in ("time", "categories", "xy")]
+KEEP_KINDS = [k for k, v in KINDS.items() if v.shape in ("time", "xy")]
+AXIS_KINDS = [k for k, v in KINDS.items() if v.family in ("time", "categories", "xy", "stats")]
 SMOOTH_KINDS = ["line", "area", "stacked-area"]
 ChartKind = Literal[tuple(KINDS)]  # type: ignore[valid-type]
 
@@ -469,14 +470,21 @@ class UiChart(Node):
       replaces the chart: `payload` `{"Living room": 21, "Kitchen": 19}`, or several series
       `{"2025": {"Jan": 3, "Feb": 4}, "2026": {"Jan": 5}}`. A number with `msg.topic` sets that one label, as
       in Node-RED.
-    - Both accept Node-RED's chart data, `[{series: [...], data: [[...]], labels: [...]}]`, which replaces
-      everything.
+    - **Histogram** — numbers, as over time: it counts how many fall in each of **Bins** equal ranges.
+    - **Points** (Scatter, Bubbles, X/Y line) — `payload` `{x, y}` (and `size` for bubbles) adds a point to the
+      series `msg.topic`; a list `[[x, y], ...]` replaces that series.
+    - **Heatmap** — `payload` `{x, y, value}` sets a cell, such as `{"x": "08:00", "y": "Mon", "value": 3}`;
+      a list of cells replaces them all.
+    - **Calendar** — `payload` `{"2026-11-26": 12.4, ...}` sets those days; `msg.topic` a date and `payload` a
+      number sets one.
+    - Over time and by category, the node also takes Node-RED's chart data,
+      `[{series: [...], data: [[...]], labels: [...]}]`, which replaces everything.
 
     ### Configuration
     - **Dashboard page** — the dashboard page where the chart appears. Default `Home`.
     - **Label** — title of the chart. Default `History`.
     - **Type** — the kind of chart. Default `Area`.
-    - **Points kept** — over time: how many points each series keeps, from 2 to 1000. Default 40.
+    - **Points kept** — over time and for points: how many points each series keeps, from 2 to 1000. Default 40.
     - **Window** — over time: keep a number of points (default), or the points of the last **Window (s)**.
     - **Window (s)** — over time: the length of the window, in seconds. Default 3600.
     - **Aggregate** — over time: `none` (default) draws each value; `avg`, `min`, `max` or `sum` draws one
@@ -486,12 +494,13 @@ class UiChart(Node):
     - **Y min** / **Y max** — the bounds of the values' axis; empty (default) for automatic.
     - **Legend** — `auto` (default) shows it when there are several series; `show` or `hide` it always.
     - **Smooth** — Line, Area and Stacked areas: a smooth curve (default) or straight segments.
+    - **Bins** — Histogram: the number of ranges, from 2 to 100. Default 10.
 
     ### Details
     - Over time: a payload that is not a number is not drawn and the node shows a yellow status, until the
       next number. A chart has 20 series at most: a new one beyond that is an error.
-    - By category: a payload of another form is an error: a Catch node gets it, and the chart keeps what
-      it showed. 500 labels at most.
+    - The other types: a payload of another form is an error: a Catch node gets it, and the chart keeps what
+      it showed. Limits: 500 labels, 10 000 heatmap cells, 3660 calendar days (the oldest go first).
     - The data is kept in memory: it is lost when the runtime restarts or the node is redeployed.
     """
 
@@ -508,7 +517,7 @@ class UiChart(Node):
         kind: ChartKind = Field(  # type: ignore[valid-type]
             default="area", title="Type", json_schema_extra={"enumLabels": [k.label for k in KINDS.values()]}
         )
-        points: int = Field(default=40, title="Points kept", ge=2, le=1000, json_schema_extra=show_if(kind=TIME_KINDS))
+        points: int = Field(default=40, title="Points kept", ge=2, le=1000, json_schema_extra=show_if(kind=KEEP_KINDS))
         window: Literal["points", "duration"] = Field(
             default="points",
             title="Window",
@@ -526,6 +535,7 @@ class UiChart(Node):
         y_max: str = Field(default="", title="Y max", json_schema_extra=show_if(kind=AXIS_KINDS))
         legend: Literal["auto", "show", "hide"] = Field(default="auto", title="Legend", json_schema_extra={"enumLabels": ["Auto", "Show", "Hide"]})
         smooth: bool = Field(default=True, title="Smooth", json_schema_extra=show_if(kind=SMOOTH_KINDS))
+        bins: int = Field(default=10, ge=2, le=100, title="Bins", json_schema_extra=show_if(kind=["histogram"]))
 
         _bounds = field_validator("y_min", "y_max")(classmethod(lambda cls, v: _axis_bound(v)))
 

@@ -184,3 +184,53 @@ describe('withAlpha', () => {
     expect(withAlpha('oklch(0.6 0.2 260)', 0.3)).toBe('oklch(0.6 0.2 260)');
   });
 });
+
+const val = (kind: string, shape: string, data: Record<string, unknown>, config: Record<string, unknown> = {}): ChartInput => ({ kind, config, value: { shape, data } });
+
+describe('chartOption: lot 2', () => {
+  it('scatter, bubbles and X/Y line on two value axes', () => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const o = chartOption(val('scatter', 'xy', { series: { '': [[1, 2]], b: [[3, 4]] } }), theme) as any;
+    expect([o.xAxis.type, o.yAxis.type]).toEqual(['value', 'value']);
+    expect(o.series.map((s: { type: string; data: unknown }) => [s.type, s.data])).toEqual([['scatter', [[1, 2]]], ['scatter', [[3, 4]]]]);
+    const bubble = seriesOf(chartOption(val('bubble', 'xy', { series: { '': [[1, 2, 9]] } }), theme)!)[0];
+    expect(typeof bubble.symbolSize).toBe('function');
+    expect(bubble.symbolSize([1, 2, 9])).toBeGreaterThan(bubble.symbolSize([1, 2, 1]));
+    const line = seriesOf(chartOption(val('xy-line', 'xy', { series: { '': [[2, 1], [1, 2]] } }), theme)!)[0];
+    expect(line.type).toBe('line');
+    expect(line.data).toEqual([[1, 2], [2, 1]]); // sorted by x
+  });
+
+  it('heatmap: labels on both axes, cells as indexes, a colour scale', () => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const o = chartOption(val('heatmap', 'grid', { cells: [['8h', 'Mon', 3], ['9h', 'Tue', 5]], xs: ['8h', '9h'], ys: ['Mon', 'Tue'] }), theme) as any;
+    expect(o.xAxis.data).toEqual(['8h', '9h']);
+    expect(o.yAxis.data).toEqual(['Mon', 'Tue']);
+    expect(o.series[0].data).toEqual([[0, 0, 3], [1, 1, 5]]);
+    expect([o.visualMap.min, o.visualMap.max]).toEqual([3, 5]);
+  });
+
+  it('calendar: one cell per day over the days it has', () => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const o = chartOption(val('calendar', 'calendar', { days: { '2026-10-02': 1, '2026-11-26': 4 } }), theme) as any;
+    expect(o.calendar.range).toEqual(['2026-10-01', '2026-11-30']);
+    expect(o.series[0].type).toBe('heatmap');
+    expect(o.series[0].coordinateSystem).toBe('calendar');
+    expect(o.series[0].data).toEqual([['2026-10-02', 1], ['2026-11-26', 4]]);
+  });
+
+  it('histogram: bars of counts per range, from the streamed numbers', () => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const o = chartOption(time('histogram', { bins: 2 }, { '': [0, 1, 2, 3, 4] }), theme) as any;
+    expect(o.xAxis.data).toEqual(['0 – 2', '2 – 4']);
+    expect(o.series[0].type).toBe('bar');
+    expect(o.series[0].data).toEqual([2, 3]);
+  });
+
+  it('empty or mismatched lot-2 data is the empty state', () => {
+    expect(chartOption(val('scatter', 'xy', { series: {} }), theme)).toBeNull();
+    expect(chartOption(val('heatmap', 'grid', { cells: [], xs: [], ys: [] }), theme)).toBeNull();
+    expect(chartOption(val('calendar', 'calendar', { days: {} }), theme)).toBeNull();
+    expect(chartOption(val('calendar', 'xy', { series: { '': [[1, 1]] } }), theme)).toBeNull();
+  });
+});

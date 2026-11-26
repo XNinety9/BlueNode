@@ -25,6 +25,7 @@ KINDS: dict[str, Kind] = {
     "stacked-area": Kind("time", "time", 1, "Stacked areas"),
     "bar": Kind("time", "time", 1, "Bars over time"),
     "scatter-time": Kind("time", "time", 1, "Points over time"),
+    "histogram": Kind("time", "stats", 2, "Histogram"),
     # values by label
     "bars": Kind("categories", "categories", 1, "Bars"),
     "hbars": Kind("categories", "categories", 1, "Horizontal bars"),
@@ -33,4 +34,11 @@ KINDS: dict[str, Kind] = {
     "pie": Kind("categories", "round", 1, "Pie"),
     "donut": Kind("categories", "round", 1, "Donut"),
     "radar": Kind("categories", "round", 1, "Radar"),
+    # points (x, y)
+    "scatter": Kind("xy", "xy", 2, "Scatter"),
+    "bubble": Kind("xy", "xy", 2, "Bubbles"),
+    "xy-line": Kind("xy", "xy", 2, "X/Y line"),
+    # grids
+    "heatmap": Kind("grid", "grid", 2, "Heatmap"),
+    "calendar": Kind("calendar", "calendar", 2, "Calendar"),
 }

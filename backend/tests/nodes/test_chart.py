@@ -185,3 +185,40 @@ async def test_restart_starts_empty() -> None:
     await h.start()
     await h.input({"payload": 2})
     assert h.rt.points(h.node.id)[-1] == 2.0
+
+
+# ------------------------------------------------------------------ lot 2
+
+
+@pytest.mark.parametrize(
+    ("kind", "payload", "data"),
+    [
+        ("scatter", {"x": 1, "y": 2}, {"series": {"": [[1.0, 2.0]]}}),
+        ("bubble", {"x": 1, "y": 2, "size": 3}, {"series": {"": [[1.0, 2.0, 3.0]]}}),
+        ("heatmap", {"x": "8h", "y": "Mon", "value": 3}, {"cells": [["8h", "Mon", 3.0]], "xs": ["8h"], "ys": ["Mon"]}),
+        ("calendar", {"2026-11-26": 12}, {"days": {"2026-11-26": 12.0}}),
+    ],
+)
+async def test_lot_two_kinds_send_their_data(kind: str, payload: object, data: dict) -> None:
+    h = await started(kind=kind)
+    await h.input({"payload": payload})
+    assert value(h)["data"] == data
+
+
+async def test_histogram_streams_numbers() -> None:
+    h = await started(kind="histogram", points=100)
+    for v in (1, 2, 2):
+        await h.input({"payload": v})
+    assert h.rt.points(h.node.id) == [1.0, 2.0, 2.0]
+
+
+def test_bins_and_points_shown_where_they_apply() -> None:
+    props = UiChart.Config.model_json_schema()["properties"]
+    assert props["bins"]["x-show-if"] == {"kind": ["histogram"]} and props["bins"]["default"] == 10
+    assert {"scatter", "bubble", "xy-line", "line"} <= set(props["points"]["x-show-if"]["kind"])
+
+
+@pytest.mark.parametrize("bins", [1, 101])
+def test_bad_bins_refused(bins: int) -> None:
+    with pytest.raises(ValidationError):
+        UiChart.Config(bins=bins)
