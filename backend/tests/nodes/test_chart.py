@@ -261,3 +261,75 @@ async def test_lot_three_kinds_send_their_data(kind: str, payload: object, data:
     h = await started(kind=kind)
     await h.input({"payload": payload})
     assert value(h)["data"] == data
+
+
+# ------------------------------------------------------------------ keep after restart
+
+
+def chart_file(h: NodeHarness):  # noqa: ANN201
+    return h.rt.data_dir("charts") / f"{h.node.id}.json"
+
+
+async def test_a_time_chart_survives_a_restart() -> None:
+    h = await started(kind="line", persist=True)
+    for v in (1, 2):
+        await h.input({"payload": v})
+    await h.stop()
+    h.rt.widget_series.clear()
+    await h.start()
+    assert h.rt.points(h.node.id) == [1.0, 2.0]  # back on the dashboard
+    await h.input({"payload": 3})
+    assert h.rt.points(h.node.id) == [1.0, 2.0, 3.0]
+
+
+async def test_a_category_chart_survives_a_restart() -> None:
+    h = await started(kind="pie", persist=True)
+    await h.input({"payload": {"a": 1}})
+    await h.stop()
+    await h.start()
+    assert value(h)["data"]["series"] == {"": {"a": 1.0}}
+
+
+async def test_writes_wait_five_seconds_then_the_stop_writes(monkeypatch: pytest.MonkeyPatch) -> None:
+    h = await started(kind="pie", persist=True)
+    writes: list[int] = []
+    real = UiChart._save_now
+    monkeypatch.setattr(UiChart, "_save_now", lambda self: (writes.append(1), real(self)))
+    await h.input({"payload": {"a": 1}})
+    await h.input({"payload": {"a": 2}})
+    assert writes == [] and not chart_file(h).exists()
+    await h.stop()
+    assert writes == [1]
+    assert '"a": 2.0' in chart_file(h).read_text()
+
+
+async def test_another_shape_deletes_the_file() -> None:
+    h = await started(kind="pie", persist=True)
+    await h.input({"payload": {"a": 1}})
+    await h.stop()
+    h2 = NodeHarness(UiChart, {"kind": "line", "persist": True}, node_id=h.node.id)
+    h2.rt = h.rt
+    h2.node._rt = h.rt
+    await h2.start()
+    assert not chart_file(h).exists()
+    assert h.rt.points(h.node.id) == []
+
+
+async def test_an_unreadable_file_starts_empty_with_a_warning(caplog: pytest.LogCaptureFixture) -> None:
+    h = NodeHarness(UiChart, {"kind": "pie", "persist": True})
+    chart_file(h).write_text("{not json")
+    await h.start()
+    assert value(h)["data"] == {"series": {}, "labels": []}
+    assert any("chart" in r.message.lower() for r in caplog.records if r.levelname == "WARNING")
+
+
+async def test_without_the_setting_nothing_is_written() -> None:
+    h = await started(kind="pie")
+    await h.input({"payload": {"a": 1}})
+    await h.stop()
+    assert not chart_file(h).exists()
+
+
+def test_keep_after_restart_setting() -> None:
+    p = UiChart.Config.model_json_schema()["properties"]["persist"]
+    assert (p["title"], p["default"]) == ("Keep after restart", False)

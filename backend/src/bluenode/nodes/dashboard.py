@@ -8,9 +8,11 @@ from __future__ import annotations
 
 import asyncio
 import colorsys
+import json
 import math
 import re
 import time
+from pathlib import Path
 from typing import Any, Literal
 
 import jinja2
@@ -19,6 +21,7 @@ from pydantic import field_validator
 from ..charts.kinds import KINDS
 from ..charts.shapes import SHAPES, ChartOpts, NotANumber
 from ..node import Field, Msg, Node, SendFn, StatusColor, show_if, show_if_any
+from ..project import write_file
 from .common import parse_value
 
 
@@ -501,13 +504,17 @@ class UiChart(Node):
     - **Legend** — `auto` (default) shows it when there are several series; `show` or `hide` it always.
     - **Smooth** — Line, Area and Stacked areas: a smooth curve (default) or straight segments.
     - **Bins** — Histogram: the number of ranges, from 2 to 100. Default 10.
+    - **Keep after restart** — keeps the chart's data in the project (`charts/` folder, out of git): it is
+      back after a restart or a redeploy. Off by default.
 
     ### Details
     - Over time: a payload that is not a number is not drawn and the node shows a yellow status, until the
       next number. A chart has 20 series at most: a new one beyond that is an error.
     - The other types: a payload of another form is an error: a Catch node gets it, and the chart keeps what
       it showed. Limits: 500 labels, 10 000 heatmap cells, 3660 calendar days (the oldest go first), 500 links.
-    - The data is kept in memory: it is lost when the runtime restarts or the node is redeployed.
+    - Without **Keep after restart**, the data is kept in memory: it is lost when the runtime restarts or the
+      node is redeployed. With it, the data is written at most every 5 seconds and when the node stops; a
+      change of Type to another form of data starts the chart empty.
     """
 
     type = "ui-chart"
@@ -547,10 +554,12 @@ class UiChart(Node):
         legend: Literal["auto", "show", "hide"] = Field(default="auto", title="Legend", json_schema_extra={"enumLabels": ["Auto", "Show", "Hide"]})
         smooth: bool = Field(default=True, title="Smooth", json_schema_extra=show_if(kind=SMOOTH_KINDS))
         bins: int = Field(default=10, ge=2, le=100, title="Bins", json_schema_extra=show_if(kind=["histogram"]))
+        persist: bool = Field(default=False, title="Keep after restart")
 
         _bounds = field_validator("y_min", "y_max")(classmethod(lambda cls, v: _axis_bound(v)))
 
     UPDATE_EVERY = 0.25  # seconds between two values sent to the dashboard (non-streaming kinds)
+    SAVE_EVERY = 5.0  # seconds between two writes of the chart's file (Keep after restart)
 
     async def on_start(self) -> None:
         c = self.config
@@ -567,6 +576,9 @@ class UiChart(Node):
         self._shape = SHAPES[KINDS[c.kind].shape](opts)
         self._sent_at = 0.0
         self._pending: asyncio.Task[None] | None = None
+        self._saving: asyncio.Task[None] | None = None
+        if c.persist:
+            self._restore()
         if self._shape.streams:
             self.ui.set({"shape": self._shape.name})
         else:
@@ -577,6 +589,10 @@ class UiChart(Node):
         if self._pending is not None:
             self._pending.cancel()
             self._pending = None
+        if self._saving is not None:
+            self._saving.cancel()
+            self._saving = None
+            self._save_now()
 
     async def on_message(self, msg: Msg, send: SendFn) -> None:
         if msg.get("reset") is True:
@@ -593,6 +609,8 @@ class UiChart(Node):
         self.clear_status()
         if not self._shape.streams:
             self._update()
+        if self.config.persist and self._saving is None:
+            self._saving = self.create_task(self._save_later())
 
     def _update(self) -> None:
         """Send the data now, or once the last send is UPDATE_EVERY old: the last state always goes."""
@@ -606,6 +624,36 @@ class UiChart(Node):
         await asyncio.sleep(wait)
         self._pending = None
         self._send()
+
+    # ---- keep after restart: data_dir("charts")/<node id>.json = {"shape": ..., "data": ...}
+
+    def _file(self) -> Path:
+        return self.data_dir("charts") / f"{self.id}.json"
+
+    def _restore(self) -> None:
+        path = self._file()
+        if not path.is_file():
+            return
+        try:
+            saved = json.loads(path.read_text(encoding="utf-8"))
+            if saved.get("shape") != self._shape.name:
+                path.unlink()  # the Type changed to another form of data: that data cannot be drawn
+                return
+            self._shape.from_disk(saved["data"])
+        except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
+            self.log.warning("chart data in %s not read, the chart starts empty: %s", path, exc)
+            self._shape.reset()
+
+    async def _save_later(self) -> None:
+        await asyncio.sleep(self.SAVE_EVERY)
+        self._saving = None
+        self._save_now()
+
+    def _save_now(self) -> None:
+        try:
+            write_file(self._file(), json.dumps({"shape": self._shape.name, "data": self._shape.to_disk()}))
+        except (OSError, ValueError) as exc:
+            self.log.warning("chart data not saved: %s", exc)
 
     def _send(self) -> None:
         self._sent_at = time.monotonic()
