@@ -202,6 +202,10 @@ needs (the editor shows only the settings that apply).
 |---|---|
 | Area, Line, Steps, Stacked areas, Bars over time, Points over time | adds a point: `payload` a number, in the series `msg.topic`; or `{"temp": 21, "hum": 40}`, a point per series |
 | Bars, Horizontal bars, Grouped bars, Stacked bars, Pie, Donut, Radar | replaces the chart: `{"Living room": 21, "Kitchen": 19}`, or series `{"2025": {"Jan": 3}, "2026": {"Jan": 5}}`; a number with `msg.topic` sets that label |
+| Histogram | adds a number, as over time; the chart counts them in **Bins** equal ranges |
+| Scatter, Bubbles, X/Y line | adds a point `{x, y}` (and `size` for bubbles) to the series `msg.topic`; `[[x, y], …]` replaces it |
+| Heatmap | sets a cell `{"x": "08:00", "y": "Mon", "value": 3}`; a list of cells replaces them all |
+| Calendar | sets days `{"2026-11-26": 12.4}`, one square per day; or `msg.topic` a date and a number |
 
 Over time, a chart keeps a number of points or a window (the last hour…), and can aggregate per period
 (average, min, max or sum per minute…). Every chart takes a unit, Y bounds, a legend, and Node-RED's chart

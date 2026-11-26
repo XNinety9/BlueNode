@@ -1075,6 +1075,36 @@ layouts:
     y: 59
     w: 3
     h: 1
+  - id: charts-scatter-takes-a-point-light
+    x: 6
+    y: 59
+    w: 3
+    h: 1
+  - id: charts-bubbles-take-a-list-light
+    x: 9
+    y: 59
+    w: 3
+    h: 1
+  - id: charts-heatmap-takes-a-cell-light
+    x: 0
+    y: 60
+    w: 3
+    h: 1
+  - id: charts-calendar-takes-a-day-by-topic-light
+    x: 3
+    y: 60
+    w: 3
+    h: 1
+  - id: charts-calendar-refuses-a-bad-date-light
+    x: 6
+    y: 60
+    w: 3
+    h: 1
+  - id: charts-histogram-counts-numbers-light
+    x: 9
+    y: 60
+    w: 3
+    h: 1
   Widgets:
   - id: widgets-button-passes-its-input-n0
     x: 0
@@ -1226,6 +1256,36 @@ layouts:
     y: 26
     w: 3
     h: 2
+  - id: charts-scatter-takes-a-point-w
+    x: 6
+    y: 26
+    w: 3
+    h: 2
+  - id: charts-bubbles-take-a-list-w
+    x: 9
+    y: 26
+    w: 3
+    h: 2
+  - id: charts-heatmap-takes-a-cell-w
+    x: 0
+    y: 28
+    w: 3
+    h: 2
+  - id: charts-calendar-takes-a-day-by-topic-w
+    x: 3
+    y: 28
+    w: 3
+    h: 2
+  - id: charts-calendar-refuses-a-bad-date-w
+    x: 6
+    y: 28
+    w: 3
+    h: 2
+  - id: charts-histogram-counts-numbers-w
+    x: 9
+    y: 28
+    w: 3
+    h: 2
   Charts:
   - id: chart-kinds-area
     x: 0
@@ -1257,40 +1317,70 @@ layouts:
     y: 6
     w: 6
     h: 3
-  - id: chart-kinds-bars
+  - id: chart-kinds-histogram
     x: 0
+    y: 9
+    w: 6
+    h: 3
+  - id: chart-kinds-bars
+    x: 6
     y: 9
     w: 6
     h: 3
   - id: chart-kinds-hbars
-    x: 6
-    y: 9
+    x: 0
+    y: 12
     w: 6
     h: 3
   - id: chart-kinds-grouped-bars
-    x: 0
+    x: 6
     y: 12
     w: 6
     h: 3
   - id: chart-kinds-stacked-bars
-    x: 6
-    y: 12
+    x: 0
+    y: 15
     w: 6
     h: 3
   - id: chart-kinds-pie
-    x: 0
+    x: 6
     y: 15
     w: 4
     h: 4
   - id: chart-kinds-donut
-    x: 4
-    y: 15
+    x: 0
+    y: 19
     w: 4
     h: 4
   - id: chart-kinds-radar
-    x: 8
-    y: 15
+    x: 4
+    y: 19
     w: 4
+    h: 4
+  - id: chart-kinds-scatter
+    x: 0
+    y: 23
+    w: 6
+    h: 3
+  - id: chart-kinds-bubble
+    x: 6
+    y: 23
+    w: 6
+    h: 3
+  - id: chart-kinds-xy-line
+    x: 0
+    y: 26
+    w: 6
+    h: 3
+  - id: chart-kinds-heatmap
+    x: 6
+    y: 26
+    w: 6
+    h: 4
+  - id: chart-kinds-calendar
+    x: 0
+    y: 30
+    w: 6
     h: 4
   Light colours:
   - id: light-colours-show0

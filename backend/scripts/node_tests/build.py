@@ -400,6 +400,29 @@ def on_message(msg, send):
     return {"payload": {"Heating": {"Mon": 12, "Tue": 9, "Wed": 14, "Thu": 7, "Fri": 10},
                         "Water": {"Mon": 4, "Tue": 6, "Wed": 3, "Thu": 5, "Fri": 8}}}
 """,
+    "xy": """import math
+
+
+def on_message(msg, send):
+    points = [[t, round(3 - 0.12 * t + 0.4 * math.sin(t), 2), round(1 + (t + 5) / 5, 1)] for t in range(-5, 21)]
+    return {"payload": points}
+""",
+    "grid": """import math
+
+
+def on_message(msg, send):
+    days = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
+    return {"payload": [{"x": f"{h}h", "y": d, "value": round(max(0, 5 * math.sin((h - 6) / 24 * math.pi * 2)) + (2 if i > 4 else 0), 1)}
+                        for i, d in enumerate(days) for h in range(24)]}
+""",
+    "calendar": """import datetime, math
+
+
+def on_message(msg, send):
+    today = datetime.date.today()
+    return {"payload": {(today - datetime.timedelta(days=i)).isoformat(): round(8 + 4 * math.cos(i / 9) + (i % 7 > 4) * 3, 1)
+                        for i in range(120)}}
+""",
 }
 CHARTS_PAGE = "Charts"
 
@@ -412,7 +435,7 @@ def build_chart_kinds(built: Built) -> None:
     defs = [node(f"{flow}-about", "comment", flow, {"name": "Chart kinds", "text": "Look at the page **Charts**: one chart of each kind, fed once with sample data."}, 0, -ROW)]
     feeds = {}
     for i, shape in enumerate(CHART_SAMPLES):
-        feeds[shape] = f"{flow}-{shape}"
+        feeds[shape] = f"{flow}-sample-{shape}"  # not {flow}-{kind}: the calendar kind is named like its shape
         defs.append(node(f"{flow}-go-{shape}", "inject", flow, {"name": f"{shape} data", "once": True}, 0, i * ROW, [[feeds[shape]]]))
     charts: dict[str, list[str]] = {shape: [] for shape in CHART_SAMPLES}
     for j, (name, kind) in enumerate(KINDS.items()):
@@ -472,6 +495,11 @@ def main() -> None:
     build_light_colours(built)
     build_chart_kinds(built)
     built.widgets = [(n.id, n.type) for f in built.flows for n in f.nodes if n.type in WIDGET_TYPES and n.config.get("group") == WIDGETS_PAGE]
+
+    ids = [n.id for f in built.flows for n in f.nodes]
+    twice = sorted({i for i in ids if ids.count(i) > 1})
+    if twice:  # two nodes with one id: wires to one of them would reach the other (a loop, once)
+        raise SystemExit(f"node ids used twice: {', '.join(twice)}")
 
     for sub in ("flows", "subflows", "nodes"):
         shutil.rmtree(ROOT / sub, ignore_errors=True)

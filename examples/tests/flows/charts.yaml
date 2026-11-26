@@ -513,3 +513,293 @@ nodes:
     label: Charts · Reset is accepted
     property: ok
   wires: []
+- id: charts-scatter-takes-a-point-in
+  type: inject
+  x: 0
+  y: 900
+  config:
+    name: Scatter takes a point
+    once: true
+    payload: '{"x": 1, "y": 2}'
+  wires: [[charts-scatter-takes-a-point-w]]
+- id: charts-scatter-takes-a-point-w
+  type: ui-chart
+  x: 230
+  y: 900
+  config:
+    group: Widgets
+    kind: scatter
+    label: Test scatter
+  wires: []
+- id: charts-scatter-takes-a-point-n1
+  type: complete
+  x: 460
+  y: 900
+  config:
+    nodes:
+    - charts-scatter-takes-a-point-w
+  wires: [[charts-scatter-takes-a-point-check]]
+- id: charts-scatter-takes-a-point-check
+  type: function
+  x: 1610
+  y: 900
+  config:
+    name: 'check: Scatter takes a point'
+    code:
+      $file: charts/charts-scatter-takes-a-point-check.py
+  wires: [[charts-scatter-takes-a-point-light, charts-results, charts-report]]
+- id: charts-scatter-takes-a-point-light
+  type: ui-light
+  x: 1840
+  y: 900
+  config:
+    name: Scatter takes a point
+    group: Tests
+    label: Charts · Scatter takes a point
+    property: ok
+  wires: []
+- id: charts-bubbles-take-a-list-in
+  type: inject
+  x: 0
+  y: 990
+  config:
+    name: Bubbles take a list
+    once: true
+    payload: '[[1, 2, 3], [4, 5, 6]]'
+  wires: [[charts-bubbles-take-a-list-w]]
+- id: charts-bubbles-take-a-list-w
+  type: ui-chart
+  x: 230
+  y: 990
+  config:
+    group: Widgets
+    kind: bubble
+    label: Test bubble
+  wires: []
+- id: charts-bubbles-take-a-list-n1
+  type: complete
+  x: 460
+  y: 990
+  config:
+    nodes:
+    - charts-bubbles-take-a-list-w
+  wires: [[charts-bubbles-take-a-list-check]]
+- id: charts-bubbles-take-a-list-check
+  type: function
+  x: 1610
+  y: 990
+  config:
+    name: 'check: Bubbles take a list'
+    code:
+      $file: charts/charts-bubbles-take-a-list-check.py
+  wires: [[charts-bubbles-take-a-list-light, charts-results, charts-report]]
+- id: charts-bubbles-take-a-list-light
+  type: ui-light
+  x: 1840
+  y: 990
+  config:
+    name: Bubbles take a list
+    group: Tests
+    label: Charts · Bubbles take a list
+    property: ok
+  wires: []
+- id: charts-heatmap-takes-a-cell-in
+  type: inject
+  x: 0
+  y: 1080
+  config:
+    name: Heatmap takes a cell
+    once: true
+    payload: '{"x": "8h", "y": "Mon", "value": 3}'
+  wires: [[charts-heatmap-takes-a-cell-w]]
+- id: charts-heatmap-takes-a-cell-w
+  type: ui-chart
+  x: 230
+  y: 1080
+  config:
+    group: Widgets
+    kind: heatmap
+    label: Test heatmap
+  wires: []
+- id: charts-heatmap-takes-a-cell-n1
+  type: complete
+  x: 460
+  y: 1080
+  config:
+    nodes:
+    - charts-heatmap-takes-a-cell-w
+  wires: [[charts-heatmap-takes-a-cell-check]]
+- id: charts-heatmap-takes-a-cell-check
+  type: function
+  x: 1610
+  y: 1080
+  config:
+    name: 'check: Heatmap takes a cell'
+    code:
+      $file: charts/charts-heatmap-takes-a-cell-check.py
+  wires: [[charts-heatmap-takes-a-cell-light, charts-results, charts-report]]
+- id: charts-heatmap-takes-a-cell-light
+  type: ui-light
+  x: 1840
+  y: 1080
+  config:
+    name: Heatmap takes a cell
+    group: Tests
+    label: Charts · Heatmap takes a cell
+    property: ok
+  wires: []
+- id: charts-calendar-takes-a-day-by-topic-in
+  type: inject
+  x: 0
+  y: 1170
+  config:
+    name: Calendar takes a day by topic
+    once: true
+    payload: 'null'
+  wires: [[charts-calendar-takes-a-day-by-topic-feed]]
+- id: charts-calendar-takes-a-day-by-topic-feed
+  type: function
+  x: 230
+  y: 1170
+  config:
+    name: feed
+    code:
+      $file: charts/charts-calendar-takes-a-day-by-topic-feed.py
+  wires: [[charts-calendar-takes-a-day-by-topic-w]]
+- id: charts-calendar-takes-a-day-by-topic-w
+  type: ui-chart
+  x: 460
+  y: 1170
+  config:
+    group: Widgets
+    kind: calendar
+    label: Test calendar
+  wires: []
+- id: charts-calendar-takes-a-day-by-topic-n1
+  type: complete
+  x: 690
+  y: 1170
+  config:
+    nodes:
+    - charts-calendar-takes-a-day-by-topic-w
+  wires: [[charts-calendar-takes-a-day-by-topic-check]]
+- id: charts-calendar-takes-a-day-by-topic-check
+  type: function
+  x: 1610
+  y: 1170
+  config:
+    name: 'check: Calendar takes a day by topic'
+    code:
+      $file: charts/charts-calendar-takes-a-day-by-topic-check.py
+  wires: [[charts-calendar-takes-a-day-by-topic-light, charts-results, charts-report]]
+- id: charts-calendar-takes-a-day-by-topic-light
+  type: ui-light
+  x: 1840
+  y: 1170
+  config:
+    name: Calendar takes a day by topic
+    group: Tests
+    label: Charts · Calendar takes a day by topic
+    property: ok
+  wires: []
+- id: charts-calendar-refuses-a-bad-date-in
+  type: inject
+  x: 0
+  y: 1260
+  config:
+    name: Calendar refuses a bad date
+    once: true
+    payload: '{"26/11/2026": 1}'
+  wires: [[charts-calendar-refuses-a-bad-date-w]]
+- id: charts-calendar-refuses-a-bad-date-w
+  type: ui-chart
+  x: 230
+  y: 1260
+  config:
+    group: Widgets
+    kind: calendar
+    label: Test calendar
+  wires: []
+- id: charts-calendar-refuses-a-bad-date-n1
+  type: catch
+  x: 460
+  y: 1260
+  config:
+    scope: selected nodes
+    nodes:
+    - charts-calendar-refuses-a-bad-date-w
+  wires: [[charts-calendar-refuses-a-bad-date-check]]
+- id: charts-calendar-refuses-a-bad-date-check
+  type: function
+  x: 1610
+  y: 1260
+  config:
+    name: 'check: Calendar refuses a bad date'
+    code:
+      $file: charts/charts-calendar-refuses-a-bad-date-check.py
+  wires: [[charts-calendar-refuses-a-bad-date-light, charts-results, charts-report]]
+- id: charts-calendar-refuses-a-bad-date-light
+  type: ui-light
+  x: 1840
+  y: 1260
+  config:
+    name: Calendar refuses a bad date
+    group: Tests
+    label: Charts · Calendar refuses a bad date
+    property: ok
+  wires: []
+- id: charts-histogram-counts-numbers-in
+  type: inject
+  x: 0
+  y: 1350
+  config:
+    name: Histogram counts numbers
+    once: true
+    payload: 'null'
+  wires: [[charts-histogram-counts-numbers-feed]]
+- id: charts-histogram-counts-numbers-feed
+  type: function
+  x: 230
+  y: 1350
+  config:
+    name: feed
+    code:
+      $file: charts/charts-histogram-counts-numbers-feed.py
+  wires: [[charts-histogram-counts-numbers-w]]
+- id: charts-histogram-counts-numbers-w
+  type: ui-chart
+  x: 460
+  y: 1350
+  config:
+    group: Widgets
+    kind: histogram
+    label: Test histogram
+    bins: 5
+  wires: []
+- id: charts-histogram-counts-numbers-n1
+  type: complete
+  x: 690
+  y: 1350
+  config:
+    nodes:
+    - charts-histogram-counts-numbers-w
+  wires: [[charts-histogram-counts-numbers-check]]
+- id: charts-histogram-counts-numbers-check
+  type: function
+  x: 1610
+  y: 1350
+  config:
+    name: 'check: Histogram counts numbers'
+    code:
+      $file: charts/charts-histogram-counts-numbers-check.py
+  wires: [[charts-histogram-counts-numbers-light, charts-results, charts-report]]
+- id: charts-histogram-counts-numbers-light
+  type: ui-light
+  x: 1840
+  y: 1350
+  config:
+    name: Histogram counts numbers
+    group: Tests
+    label: Charts · Histogram counts numbers
+    property: ok
+  wires: []

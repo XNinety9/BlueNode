@@ -87,8 +87,22 @@ export function chartOption(input: ChartInput, theme: ChartTheme): EChartsOption
     axes.yAxis = values;
     axes.graphic = input.kind === 'area' ? [{ type: 'text', right: 14, bottom: 2, style: { text: 'now', fill: theme.muted, font: `10.5px ${theme.font}` } }] : [];
   } else if (kind.family === 'xy') {
-    axes.xAxis = { type: 'value', scale: true, axisLabel: text, splitLine: { lineStyle: { color: theme.border, type: 'dashed' } } };
-    axes.yAxis = values;
+    // axes on the edges (not through zero), and 8 % of room so points and bubbles are not cut; the bounds
+    // of that room are odd numbers: their labels are hidden
+    const room = (side: -1 | 1) => (v: { min: number; max: number }) => {
+      const r = (v.max - v.min || Math.abs(v.max) || 1) * 0.08;
+      return Math.round((side < 0 ? v.min - r : v.max + r) * 100) / 100;
+    };
+    const edge = { onZero: false, lineStyle: { color: theme.border } };
+    const inner = { ...text, showMinLabel: false, showMaxLabel: false };
+    axes.xAxis = { type: 'value', min: room(-1), max: room(1), axisLabel: inner, axisLine: edge, splitLine: { lineStyle: { color: theme.border, type: 'dashed' } } };
+    axes.yAxis = {
+      ...values,
+      min: values.min ?? room(-1),
+      max: values.max ?? room(1),
+      axisLine: edge,
+      axisLabel: { ...values.axisLabel, showMinLabel: values.min != null, showMaxLabel: values.max != null },
+    };
   } else if (kind.family === 'stats') {
     axes.yAxis = { ...values, scale: false, axisLabel: text };
   } else {

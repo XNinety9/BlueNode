@@ -234,3 +234,15 @@ describe('chartOption: lot 2', () => {
     expect(chartOption(val('calendar', 'xy', { series: { '': [[1, 1]] } }), theme)).toBeNull();
   });
 });
+
+describe('points (x, y) read well', () => {
+  it('axes on the edges, with room around the points', () => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const o = chartOption(val('bubble', 'xy', { series: { '': [[-5, 1, 2], [20, 4, 9]] } }), theme) as any;
+    expect(o.xAxis.axisLine.onZero).toBe(false);
+    expect(o.yAxis.axisLine.onZero).toBe(false);
+    expect(o.xAxis.min({ min: -5, max: 20 })).toBeLessThan(-5);
+    expect(o.xAxis.max({ min: -5, max: 20 })).toBeGreaterThan(20);
+    expect([o.xAxis.axisLabel.showMinLabel, o.xAxis.axisLabel.showMaxLabel]).toEqual([false, false]); // not the odd bounds of the room
+  });
+});

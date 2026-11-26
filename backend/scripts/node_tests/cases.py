@@ -807,6 +807,12 @@ CHARTS = Family(
         Case("Several series by label", watched(chart("stacked-bars"), "complete"), send={"2025": {"Jan": 3}, "2026": {"Jan": 5}}, pick="payload.2026.Jan", expect=5),
         Case("Radar refuses a lone number", watched(chart("radar"), "catch"), send=3, pick="error.message", expect="ValueError: payload: a number needs msg.topic, its label; or send {\"label\": number, ...}"),
         Case("Reset is accepted", watched(chart("donut"), "complete"), msgs=[{"reset": True}], pick="reset", expect=True),
+        Case("Scatter takes a point", watched(chart("scatter"), "complete"), send={"x": 1, "y": 2}, pick="payload.y", expect=2),
+        Case("Bubbles take a list", watched(chart("bubble"), "complete"), send=[[1, 2, 3], [4, 5, 6]], expect=[[1, 2, 3], [4, 5, 6]]),
+        Case("Heatmap takes a cell", watched(chart("heatmap"), "complete"), send={"x": "8h", "y": "Mon", "value": 3}, pick="payload.value", expect=3),
+        Case("Calendar takes a day by topic", watched(chart("calendar"), "complete"), msgs=[{"topic": "2026-11-26", "payload": 12.4}], pick="topic", expect="2026-11-26"),
+        Case("Calendar refuses a bad date", watched(chart("calendar"), "catch"), send={"26/11/2026": 1}, pick="error.source.type", expect="ui-chart"),
+        Case("Histogram counts numbers", watched(chart("histogram", bins=5), "complete"), msgs=[{"payload": v} for v in (1, 2, 2)], count=3, expect=[1, 2, 2]),
     ],
 )
 
