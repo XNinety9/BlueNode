@@ -300,7 +300,7 @@ def test_the_websocket_survives_an_unserialisable_snapshot(tmp_path: Path) -> No
     with TestClient(app) as client:
         rt = app.state.runtime
         rt.statuses["ghost"] = {"color": "green", "text": object()}  # put there behind set_status' back
-        rt.widget_series["w"] = [{"t": 1.0, "v": float("nan")}]
+        rt.widget_series["w"] = {"": [{"t": 1.0, "v": float("nan")}]}
         with client.websocket_connect("/api/ws") as ws:
             snap = ws.receive_json()
             assert snap["t"] == "snapshot" and isinstance(snap["statuses"]["ghost"]["text"], str)

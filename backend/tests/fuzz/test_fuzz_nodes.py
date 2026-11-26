@@ -229,8 +229,11 @@ def check_outputs(h: NodeHarness, cls: type[Node]) -> None:
         assert status is None or status["color"] in COLORS, f"{cls.type}: bad status {status}"
     for value in h.rt.widget_values.values():
         json.dumps(sanitize(value), allow_nan=False)
-    for v in sum(h.rt.widget_series.values(), []):
-        assert isinstance(v, float) and math.isfinite(v), f"{cls.type}: chart point {v!r}"
+    for series in h.rt.widget_series.values():
+        for points in series.values():
+            for p in points:
+                for v in p.values():
+                    assert isinstance(v, float) and math.isfinite(v), f"{cls.type}: chart point {p!r}"
 
 
 # ------------------------------------------------------------------- the test

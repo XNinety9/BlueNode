@@ -75,6 +75,14 @@ def show_if(**conditions: Any) -> dict[str, Any]:
     return {"x-show-if": conditions}
 
 
+def show_if_any(*conditions: dict[str, Any]) -> dict[str, Any]:
+    """Schema extra: show the field when any of these conditions holds (each one as in `show_if`).
+
+        period: float = Field(default=60, json_schema_extra=show_if_any({"aggregate": ["avg"]}, {"kind": ["candle"]}))
+    """
+    return {"x-show-if": list(conditions)}
+
+
 def node_list_field(title: str = "Nodes", **conditions: Any) -> Any:
     """A list of node ids of the same flow, picked in the editor."""
     extra: dict[str, Any] = {"format": "node-list"}
@@ -124,9 +132,23 @@ class WidgetHandle:
         """Set the widget's value (pushed to every connected dashboard)."""
         self._node._rt.set_widget_value(self._node.id, value)
 
-    def append(self, value: float, keep: int = 50) -> None:
-        """Append a point to the widget's time series (charts)."""
-        self._node._rt.append_widget_point(self._node.id, value, keep)
+    def append(
+        self,
+        value: float | dict[str, float],
+        keep: int = 50,
+        series: str | None = None,
+        *,
+        replace: bool = False,
+        window: float | None = None,
+    ) -> None:
+        """Append a point to the widget's time series (charts): to `series` (the default one when None),
+        replacing its last point with `replace`, dropping points older than `window` seconds; `keep` points
+        at most per series."""
+        self._node._rt.append_widget_point(self._node.id, value, keep, series or "", replace=replace, window=window)
+
+    def set_series(self, series: dict[str, list[dict[str, float]]]) -> None:
+        """Replace every series of the widget's chart: `{name: [{t, v}, ...]}`, `{}` to clear it."""
+        self._node._rt.set_widget_series(self._node.id, series)
 
     def toast(self, text: str, level: str = "info", duration: float | None = None) -> None:
         """Show a notification on every connected dashboard (`duration` in seconds)."""

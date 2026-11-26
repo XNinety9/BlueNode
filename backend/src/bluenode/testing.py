@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Any
 
 from .node import Context, Msg, Node
+from .runtime import add_chart_point
 
 
 class FakeRuntime:
@@ -25,7 +26,8 @@ class FakeRuntime:
         self.errors: list[tuple[str, Exception, Msg | None]] = []
         self.widget_values: dict[str, Any] = {}
         self.widget_exists = lambda _name: True  # HTML widget files: all exist here
-        self.widget_series: dict[str, list[float]] = {}
+        self.widget_series: dict[str, dict[str, list[dict[str, float]]]] = {}  # node -> series -> points
+        self.point_events: list[dict[str, Any]] = []
         self.toasts: list[tuple[str, str]] = []
         self.debugged: list[Msg] = []
         self.global_context = Context()
@@ -63,9 +65,24 @@ class FakeRuntime:
     def set_widget_value(self, node_id: str, value: Any) -> None:
         self.widget_values[node_id] = value
 
-    def append_widget_point(self, node_id: str, value: float, keep: int) -> None:
-        self.widget_series.setdefault(node_id, []).append(value)
-        del self.widget_series[node_id][:-keep]
+    def append_widget_point(
+        self,
+        node_id: str,
+        point: float | dict[str, float],
+        keep: int = 50,
+        series: str = "",
+        *,
+        replace: bool = False,
+        window: float | None = None,
+    ) -> None:
+        self.point_events.append(add_chart_point(self.widget_series, node_id, point, keep, series, replace=replace, window=window))
+
+    def set_widget_series(self, node_id: str, series: dict[str, list[dict[str, float]]]) -> None:
+        self.widget_series[node_id] = {k: list(v) for k, v in series.items()}
+
+    def points(self, node_id: str, series: str = "") -> list[float]:
+        """The values of a chart's series, oldest first."""
+        return [p["v"] for p in self.widget_series.get(node_id, {}).get(series, [])]
 
     def debug(self, node: Node, value: Any) -> None:
         self.debugged.append(value if isinstance(value, dict) else {"payload": value})

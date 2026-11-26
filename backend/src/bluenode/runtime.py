@@ -135,6 +135,42 @@ class DeployResult:
     field_errors: dict[str, list[FieldError]] = field(default_factory=dict)
 
 
+def add_chart_point(
+    store: dict[str, dict[str, list[dict[str, float]]]],
+    node_id: str,
+    point: float | dict[str, float],
+    keep: int = 50,
+    series: str = "",
+    *,
+    replace: bool = False,
+    window: float | None = None,
+) -> dict[str, Any]:
+    """Add a point to a series of a chart in `store` (node -> series -> points) and return its `point` event.
+
+    A number gives `{t, v}`; a dict (`{t, o, h, l, c}` for a candle) is kept as given, timed now when it has
+    no `t`. `replace` swaps the series' last point (a period being aggregated); `window` (seconds) drops
+    older points but never the newest; then `keep` cuts the series."""
+    now = time.time() * 1000
+    p = {"t": now, "v": float(point)} if not isinstance(point, dict) else {"t": now, **point}
+    points = store.setdefault(node_id, {}).setdefault(series, [])
+    if replace and points:
+        points[-1] = p
+    else:
+        points.append(p)
+    if window is not None:
+        oldest = now - window * 1000
+        points[:] = [q for q in points[:-1] if q["t"] >= oldest] + points[-1:]  # never the newest
+    del points[:-keep]
+    event: dict[str, Any] = {"t": "point", "node": node_id, "point": p, "keep": keep}
+    if series:
+        event["s"] = series
+    if replace:
+        event["replace"] = True
+    if window is not None:
+        event["window"] = window
+    return event
+
+
 class Runtime:
     def __init__(self, registry: Registry, bus: EventBus | None = None) -> None:
         self.registry = registry
@@ -152,7 +188,7 @@ class Runtime:
         self.statuses: dict[str, dict[str, str]] = {}
         self.widget_values: dict[str, Any] = {}
         self.widget_exists: Callable[[str], bool] = lambda _name: True  # HTML widget files (set by the server)
-        self.widget_series: dict[str, list[dict[str, float]]] = {}
+        self.widget_series: dict[str, dict[str, list[dict[str, float]]]] = {}  # node -> series -> points
         self.debug_log: deque[dict[str, Any]] = deque(maxlen=DEBUG_BUFFER)
         self.global_context = Context()
         self._flow_ctx: dict[str, Context] = {}
@@ -557,12 +593,22 @@ class Runtime:
         self.widget_values[node_id] = value
         self.bus.emit({"t": "value", "node": node_id, "value": sanitize(value)})
 
-    def append_widget_point(self, node_id: str, value: float, keep: int = 50) -> None:
-        point = {"t": time.time() * 1000, "v": float(value)}
-        series = self.widget_series.setdefault(node_id, [])
-        series.append(point)
-        del series[:-keep]
-        self.bus.emit({"t": "point", "node": node_id, "point": point, "keep": keep})
+    def append_widget_point(
+        self,
+        node_id: str,
+        point: float | dict[str, float],
+        keep: int = 50,
+        series: str = "",
+        *,
+        replace: bool = False,
+        window: float | None = None,
+    ) -> None:
+        self.bus.emit(add_chart_point(self.widget_series, node_id, point, keep, series, replace=replace, window=window))
+
+    def set_widget_series(self, node_id: str, series: dict[str, list[dict[str, float]]]) -> None:
+        """Replace every series of a chart (cleared, restored, or given whole) and tell the dashboards."""
+        self.widget_series[node_id] = {k: list(v) for k, v in series.items()}
+        self.bus.emit({"t": "series", "node": node_id, "series": self.widget_series[node_id]})
 
     def toast(self, text: str, level: str = "info", duration: float | None = None) -> None:
         event: dict[str, Any] = {"t": "toast", "text": _short(text, 1000), "level": str(level)}

@@ -22,4 +22,6 @@ flows:
 - ping
 - widgets
 - ready-widgets
+- charts
 - light-colours
+- chart-kinds

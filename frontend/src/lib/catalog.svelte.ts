@@ -110,7 +110,7 @@ export interface JsonSchemaProp {
   /** labels shown for the `enum` options, same order */
   enumLabels?: string[];
   /** Show the field only when other fields have these values (a list = any of them). */
-  'x-show-if'?: Record<string, unknown>;
+  'x-show-if'?: Record<string, unknown> | Record<string, unknown>[];
   items?: { type?: string };
 }
 

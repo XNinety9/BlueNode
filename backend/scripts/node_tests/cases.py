@@ -785,4 +785,42 @@ READY = Family(
     ],
 )
 
-FAMILIES = [INJECT, FUNCTION, CHANGE, SWITCH, FILTER, TEMPLATE, TIMING, SEQUENCE, PARSERS, LINKS, LINKS_CALLED, EVENTS, CATCH_ALL, ENV, FILES, HTTP, MQTT, MQTT_REF, PING, WIDGETS, READY]
+# ------------------------------------------------------------------ Charts
+
+
+def chart(kind: str, **cfg: object) -> N:
+    return widget("ui-chart", {"kind": kind, "label": f"Test {kind}", **cfg})
+
+
+CHARTS = Family(
+    "charts",
+    "Charts",
+    "The Chart node, every family of kinds (page Widgets): what it takes, refuses and reports; the drawing is the frontend's.",
+    [
+        Case("Line takes a number", watched(chart("line"), "complete"), send=21.5, expect=21.5),
+        Case("Series by topic", watched(chart("stacked-area"), "complete"), msgs=[{"topic": "salon", "payload": 1}, {"topic": "cuisine", "payload": 2}], pick="topic", count=2, expect=["salon", "cuisine"]),
+        Case("An object is one point per series", watched(chart("line"), "complete"), send={"temp": 21, "hum": 40}, pick="payload.hum", expect=40),
+        Case("Text is not a number", watched(chart("area"), "status"), send="warm", expect="payload is not a number"),
+        Case("Aggregates per period", watched(chart("line", aggregate="avg", period=60), "complete"), msgs=[{"payload": 2}, {"payload": 4}], count=2, expect=[2, 4]),
+        Case("Bars take labels", watched(chart("bars"), "complete"), send={"Salon": 21, "Cuisine": 19}, pick="payload.Cuisine", expect=19),
+        Case("Pie takes one label per message", watched(chart("pie"), "complete"), msgs=[{"topic": "Heating", "payload": 12}, {"topic": "Water", "payload": 4}], pick="topic", count=2, expect=["Heating", "Water"]),
+        Case("Several series by label", watched(chart("stacked-bars"), "complete"), send={"2025": {"Jan": 3}, "2026": {"Jan": 5}}, pick="payload.2026.Jan", expect=5),
+        Case("Radar refuses a lone number", watched(chart("radar"), "catch"), send=3, pick="error.message", expect="ValueError: payload: a number needs msg.topic, its label; or send {\"label\": number, ...}"),
+        Case("Reset is accepted", watched(chart("donut"), "complete"), msgs=[{"reset": True}], pick="reset", expect=True),
+        Case("Scatter takes a point", watched(chart("scatter"), "complete"), send={"x": 1, "y": 2}, pick="payload.y", expect=2),
+        Case("Bubbles take a list", watched(chart("bubble"), "complete"), send=[[1, 2, 3], [4, 5, 6]], expect=[[1, 2, 3], [4, 5, 6]]),
+        Case("Heatmap takes a cell", watched(chart("heatmap"), "complete"), send={"x": "8h", "y": "Mon", "value": 3}, pick="payload.value", expect=3),
+        Case("Calendar takes a day by topic", watched(chart("calendar"), "complete"), msgs=[{"topic": "2026-11-26", "payload": 12.4}], pick="topic", expect="2026-11-26"),
+        Case("Calendar refuses a bad date", watched(chart("calendar"), "catch"), send={"26/11/2026": 1}, pick="error.source.type", expect="ui-chart"),
+        Case("Box plot takes numbers", watched(chart("boxplot"), "complete"), msgs=[{"payload": v} for v in (1, 5, 3)], count=3, expect=[1, 5, 3]),
+        Case("Candlesticks take numbers", watched(chart("candlestick", period=60), "complete"), send=21.5, expect=21.5),
+        Case("Sankey takes links", watched(chart("sankey"), "complete"), send=[{"from": "Solar", "to": "House", "value": 3}], expect=[{"from": "Solar", "to": "House", "value": 3}]),
+        Case("Sankey refuses a loop", watched(chart("sankey"), "catch"), send={"from": "A", "to": "A", "value": 1}, pick="error.source.type", expect="ui-chart"),
+        Case("Funnel takes labels", watched(chart("funnel"), "complete"), send={"Visits": 100, "Carts": 30}, pick="payload.Carts", expect=30),
+        Case("Treemap takes labels", watched(chart("treemap"), "complete"), send={"Heating": 12}, pick="payload.Heating", expect=12),
+        Case("Kept after restart: the setting is accepted", watched(chart("line", persist=True), "complete"), send=1, expect=1),
+        Case("Histogram counts numbers", watched(chart("histogram", bins=5), "complete"), msgs=[{"payload": v} for v in (1, 2, 2)], count=3, expect=[1, 2, 2]),
+    ],
+)
+
+FAMILIES = [INJECT, FUNCTION, CHANGE, SWITCH, FILTER, TEMPLATE, TIMING, SEQUENCE, PARSERS, LINKS, LINKS_CALLED, EVENTS, CATCH_ALL, ENV, FILES, HTTP, MQTT, MQTT_REF, PING, WIDGETS, READY, CHARTS]
