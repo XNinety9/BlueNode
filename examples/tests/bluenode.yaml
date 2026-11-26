@@ -21,4 +21,5 @@ flows:
 - servers
 - ping
 - widgets
+- ready-widgets
 - light-colours
