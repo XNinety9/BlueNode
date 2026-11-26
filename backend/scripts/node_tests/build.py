@@ -1,0 +1,429 @@
+"""Builds the test project examples/tests from the cases of cases.py.
+
+    cd backend && uv run python scripts/node_tests/build.py
+
+Each case becomes one self-checking row of its family's flow tab:
+
+    inject ─▶ [feed] ─▶ node(s) under test ─▶ [tags] ─▶ check ─▶ light (dashboard page "Tests")
+                                                          └──▶ link out "node-tests" ─▶ summary
+
+The check Function collects the messages, waits a short moment for any message too many, then shows
+the green status "as expected" (or red with what it got) and sends `ok` to its Light. The summary tab
+counts the results: one Light for all the tests, one Text with the failures.
+
+The project is written by BlueNode's own Project class, so it is exactly what the editor saves.
+Everything in examples/tests is generated: edit cases.py, not the flows.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import shutil
+import sys
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+import yaml
+
+from bluenode.project import Project, write_file
+from bluenode.registry import default_registry
+from bluenode.runtime import FlowDef, NodeDef
+from bluenode.subflows import SubflowDef, SubflowParam
+
+ROOT = Path(__file__).resolve().parents[3] / "examples" / "tests"
+PAGE = "Tests"
+WIDGETS_PAGE = "Widgets"
+RESULTS = "node-tests-results"  # link channel from every tab to the summary
+COL, ROW, LANE = 230, 90, 70  # editor layout
+CHECK_COL = 7  # the check and the light are aligned on these columns, whatever the case
+SETTLE = 0.25  # seconds a check waits for a message too many before saying "as expected"
+
+# placeholders the flows use: the pytest sets them, `bluenode run` sets BLUENODE_PORT
+PORT = "${BLUENODE_PORT:-1890}"
+DIR = "${BLUENODE_TEST_DIR:-.test-files}"
+BROKER = "${MQTT_TEST_BROKER:-localhost:1883}"
+BASE = f"http://127.0.0.1:{PORT}"
+WS = f"ws://127.0.0.1:{PORT}"
+
+WATCHERS = ("catch", "status", "complete")  # their input is not where a test starts
+
+
+@dataclass
+class N:
+    """A node of a case. `to` lists the targets of each output (local ids, or "check"); None chains it
+    to the next node of the case (the last one goes to the check). Config strings "@id" name a node of
+    the same case (Catch, Status and Complete lists, server references)."""
+
+    type: str
+    cfg: dict[str, Any] = field(default_factory=dict)
+    id: str = ""
+    to: list[list[str]] | None = None
+    lane: int = 0  # row inside the case, for nodes off the main line
+    col: int | None = None
+    uses: dict[str, str] = field(default_factory=dict)  # service slot -> "@id" of a server
+    env_from: list[str] = field(default_factory=list)  # "@id" of Env nodes
+
+
+@dataclass
+class Case:
+    """One check. The inject sends `send` once at deploy (or `inject` sets its config directly);
+    `msgs` are fed one after the other instead, `gap` seconds apart, after `wait` seconds."""
+
+    name: str
+    nodes: list[N]
+    expect: Any = None
+    send: Any = None
+    msgs: list[dict[str, Any]] | None = None
+    gap: float = 0.0
+    wait: float = 0.0
+    inject: dict[str, Any] | None = None
+    pick: str = "payload"  # dotted path in the message, "msg" (without _msgid) or "out" ([output, payload])
+    count: int = 1  # messages expected: with more than 1, `expect` is the list of their picked values
+    exact: bool = True  # False: messages after the first `count` are ignored
+    verdict: str | None = None  # Python body of `def verdict(got, times)` returning (ok, shown)
+    tag: bool | int = False  # tag each output of the last node with its index (for pick "out"); an int: that many outputs
+
+
+@dataclass
+class Family:
+    id: str
+    label: str
+    about: str
+    cases: list[Case]
+    fixtures: list[list[N]] = field(default_factory=list)  # helper rows without check (link targets…)
+
+
+@dataclass
+class Subflow:
+    id: str
+    label: str
+    nodes: list[N]
+    params: list[SubflowParam] = field(default_factory=list)
+
+
+def slug(text: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-")[:40].strip("-")
+
+
+def py(value: Any) -> str:
+    return repr(value)
+
+
+# ------------------------------------------------------------------ generated code
+
+FEED = '''import asyncio
+
+MSGS = {msgs}
+WAIT, GAP = {wait}, {gap}
+
+
+async def on_message(msg, send):
+    """Sends the messages of this test one after the other."""
+    if WAIT:
+        await asyncio.sleep(WAIT)
+    for i, m in enumerate(MSGS):
+        if i and GAP:
+            await asyncio.sleep(GAP)
+        await send(dict(m))
+'''
+
+TAG = '''def on_message(msg, send):
+    msg["_out"] = {index}
+    return msg
+'''
+
+CHECK = '''import asyncio
+import time
+
+LABEL = {label}
+EXPECTED = {expected}
+COUNT, EXACT, PICK, SETTLE = {count}, {exact}, {pick}, {settle}
+
+
+def pick(msg):
+    if PICK == "msg":
+        return {{k: v for k, v in msg.items() if k != "_msgid"}}
+    if PICK == "out":
+        return [msg.get("_out"), msg.get("payload")]
+    value = msg
+    for key in PICK.split("."):
+        value = value.get(key) if isinstance(value, dict) else None
+    return value
+
+
+{verdict}
+
+
+def result(ok, shown):
+    node.status("green" if ok else "red", "as expected" if ok else f"got {{shown!r}}"[:120])
+    return {{"payload": shown, "ok": ok, "expected": EXPECTED, "topic": LABEL}}
+
+
+async def decide(send):
+    await asyncio.sleep(SETTLE)  # a message too many would come now
+    got, times = context.get("got"), context.get("times")
+    if EXACT and len(got) > COUNT:
+        return
+    await send(result(*verdict(got[:COUNT], times[:COUNT])))
+
+
+async def on_message(msg, send):
+    if not EXACT and len(context.get("got", [])) >= COUNT:
+        return None  # enough: the others are ignored
+    got = context.get("got", []) + [pick(msg)]
+    times = context.get("times", []) + [time.time()]
+    context.set("got", got)
+    context.set("times", times)
+    if len(got) < COUNT:
+        node.status("blue", f"{{len(got)}}/{{COUNT}} received")
+    elif len(got) == COUNT:
+        context.set("task", asyncio.ensure_future(decide(send)))
+    elif EXACT:
+        return result(False, f"{{len(got)}} messages, expected {{COUNT}}: {{got!r}}")
+    return None
+'''
+
+DEFAULT_VERDICT = '''def verdict(got, times):
+    value = got[0] if COUNT == 1 else got
+    return value == EXPECTED, value'''
+
+SUMMARY = '''TOTAL = {total}
+
+
+def on_message(msg, send):
+    """Counts the results of the checks (one per Light of the Tests page)."""
+    results = context.get("results", {{}})
+    results[msg["topic"]] = bool(msg.get("ok"))
+    context.set("results", results)
+    failed = sorted(k for k, ok in results.items() if not ok)
+    passed = sum(results.values())
+    ok = passed == TOTAL
+    text = f"{{passed}}/{{TOTAL}} passed"
+    if failed:
+        text += " — failed: " + ", ".join(failed)
+    elif len(results) < TOTAL:
+        text += f" — {{TOTAL - len(results)}} waiting"
+    node.status("green" if ok else ("red" if failed else "blue"), text[:120])
+    return {{"payload": text, "ok": ok, "topic": "All tests"}}
+'''
+
+
+# ------------------------------------------------------------------ building
+
+
+@dataclass
+class Built:
+    flows: list[FlowDef] = field(default_factory=list)
+    subflows: list[SubflowDef] = field(default_factory=list)
+    lights: list[tuple[str, str]] = field(default_factory=list)  # (family label, light id)
+    widgets: list[str] = field(default_factory=list)  # widgets of the Widgets page
+    checks: int = 0
+
+
+def node(id_: str, type_: str, flow: str, cfg: dict[str, Any], x: float, y: float, wires: list[list[str]] | None = None, **kw: Any) -> NodeDef:
+    return NodeDef(id=id_, type=type_, flow_id=flow, config=cfg, position=(x, y), wires=wires or [], **kw)
+
+
+def resolve(value: Any, ids: dict[str, str]) -> Any:
+    if isinstance(value, str) and value.startswith("@") and value[1:] in ids:
+        return ids[value[1:]]
+    if isinstance(value, list):
+        return [resolve(v, ids) for v in value]
+    if isinstance(value, dict):
+        return {k: resolve(v, ids) for k, v in value.items()}
+    return value
+
+
+def place(nodes: list[N], prefix: str, flow: str, y0: float, start_col: int, check_id: str | None, extra_targets: dict[str, list[str]] | None = None) -> list[NodeDef]:
+    """The NodeDefs of a row of nodes; a None `to` chains to the next node (the last one to the check)."""
+    reg = default_registry()
+    ids = {}
+    for i, n in enumerate(nodes):
+        n.id = n.id or f"n{i}"
+        ids[n.id] = f"{prefix}-{n.id}"
+    if check_id:
+        ids["check"] = check_id
+    ids.update(extra_targets or {})
+    out = []
+    col = start_col
+    for i, n in enumerate(nodes):
+        cls = reg.get(n.type)
+        outputs = int(n.cfg.get("outputs", 0) or 0) or (cls.outputs if cls else 1)
+        if n.to is not None:
+            wires = [[ids[t] for t in targets] for targets in n.to]
+        elif outputs == 0:
+            wires = []
+        elif i + 1 < len(nodes):
+            wires = [[ids[nodes[i + 1].id]]] + [[] for _ in range(outputs - 1)]
+        elif check_id:
+            wires = [[check_id]] + [[] for _ in range(outputs - 1)]
+        else:
+            wires = []
+        x = (n.col if n.col is not None else col) * COL
+        if n.lane == 0 and n.col is None:
+            col += 1
+        elif n.col is None:
+            x = (start_col + sum(1 for m in nodes[:i] if m.lane == n.lane)) * COL
+        cfg = resolve(n.cfg, ids)
+        out.append(
+            node(
+                ids[n.id], n.type, flow, cfg, x, y0 + n.lane * LANE, wires,
+                uses={k: resolve(v, ids) for k, v in n.uses.items()},
+                env_from=[resolve(v, ids) for v in n.env_from],
+            )
+        )
+    return out
+
+
+def build_case(fam: Family, case: Case, y: float, built: Built) -> tuple[list[NodeDef], float]:
+    prefix = f"{fam.id}-{slug(case.name)}"
+    flow = fam.id
+    check_id, light_id = f"{prefix}-check", f"{prefix}-light"
+    label = f"{fam.label} · {case.name}"
+    defs: list[NodeDef] = []
+    reg = default_registry()
+    for i, n in enumerate(case.nodes):
+        n.id = n.id or f"n{i}"
+    # the inject feeds the first node of the main line that has an input (not an Env, a Catch…)
+    def takes_input(n: N) -> bool:
+        if n.type.startswith("subflow:"):
+            return True
+        cls = reg.get(n.type)
+        return cls is not None and cls.inputs > 0 and n.type not in WATCHERS
+
+    entry = next((n for n in case.nodes if n.lane == 0 and takes_input(n)), None)
+    first = f"{prefix}-{entry.id}" if entry else None
+
+    # the start: an inject, and a feed when several messages are sent or the start waits
+    inject_cfg = {"name": case.name, "once": True, "payload": json.dumps(case.send)}
+    if case.inject:
+        inject_cfg.update(case.inject)
+    feed = case.msgs is not None or case.wait
+    col = 1
+    if feed:
+        msgs = case.msgs if case.msgs is not None else [{"payload": case.send}]
+        defs.append(node(f"{prefix}-feed", "function", flow, {"name": "feed", "code": FEED.format(msgs=py(msgs), wait=case.wait, gap=case.gap)}, COL, y, [[first or check_id]]))
+        inject_cfg["payload"] = "null"
+        col = 2
+    defs.insert(0, node(f"{prefix}-in", "inject", flow, inject_cfg, 0, y, [[f"{prefix}-feed" if feed else (first or check_id)]]))
+
+    # the nodes under test, then a tag per output when the output index is checked
+    tags: dict[str, list[str]] = {}
+    under = place(case.nodes, prefix, flow, y, col, None if case.tag else check_id)
+    if case.tag and under:
+        last = under[-1]
+        reg = default_registry()
+        cls = reg.get(last.type)
+        outputs = case.tag if case.tag is not True else int(last.config.get("outputs", 0) or 0) or (cls.outputs if cls else 1)
+        last.wires = [[f"{prefix}-tag{k}"] for k in range(outputs)]
+        for k in range(outputs):
+            defs.append(node(f"{prefix}-tag{k}", "function", flow, {"name": f"output {k + 1}", "code": TAG.format(index=k)}, (CHECK_COL - 1) * COL, y + k * LANE, [[check_id]]))
+    defs.extend(under)
+    lanes = max([n.lane for n in case.nodes] + [0]) + 1
+    if case.tag and under:
+        lanes = max(lanes, len(under[-1].wires))
+
+    # the check and its light
+    count = case.count or 1
+    verdict = f"def verdict(got, times):\n{indent(case.verdict)}" if case.verdict else DEFAULT_VERDICT
+    code = CHECK.format(label=py(label), expected=py(case.expect), count=count, exact=case.exact, pick=py(case.pick), settle=SETTLE, verdict=verdict)
+    defs.append(node(check_id, "function", flow, {"name": f"check: {case.name}", "code": code}, CHECK_COL * COL, y, [[light_id, f"{fam.id}-results", f"{fam.id}-report"]]))
+    defs.append(node(light_id, "ui-light", flow, {"name": case.name, "group": PAGE, "label": label, "property": "ok"}, (CHECK_COL + 1) * COL, y))
+    built.lights.append((fam.label, light_id))
+    built.checks += 1
+    return defs, y + lanes * LANE + (ROW - LANE)
+
+
+def indent(code: str) -> str:
+    return "\n".join("    " + line if line else "" for line in code.strip("\n").splitlines())
+
+
+def build_family(fam: Family, built: Built) -> None:
+    flow = fam.id
+    defs: list[NodeDef] = [
+        node(f"{flow}-about", "comment", flow, {"name": fam.label, "text": fam.about}, 0, -ROW),
+        node(f"{flow}-results", "debug", flow, {"name": "Results"}, (CHECK_COL + 1) * COL, -ROW),
+        node(f"{flow}-report", "link-out", flow, {"name": "to the summary", "channel": RESULTS}, (CHECK_COL + 2) * COL, -ROW),
+    ]
+    y = 0.0
+    for case in fam.cases:
+        nodes, y = build_case(fam, case, y, built)
+        defs.extend(nodes)
+    for i, fixture in enumerate(fam.fixtures):
+        defs.extend(place(fixture, f"{flow}-fx{i}", flow, y, 0, None))
+        y += (max([n.lane for n in fixture] + [0]) + 1) * LANE + (ROW - LANE)
+    if not fam.cases:  # a tab of helpers only: no results to report
+        defs = [d for d in defs if d.id not in (f"{flow}-results", f"{flow}-report")]
+    built.flows.append(FlowDef(id=flow, label=fam.label, nodes=defs))
+
+
+def build_summary(built: Built) -> None:
+    flow = "summary"
+    defs = [
+        node("summary-about", "comment", flow, {"name": "Summary", "text": "Every check reports here through the link channel `node-tests-results`."}, 0, -ROW),
+        node("summary-in", "link-in", flow, {"name": "results", "channel": RESULTS}, 0, 0, [["summary-count"]]),
+        node("summary-count", "function", flow, {"name": "count the results", "code": SUMMARY.format(total=built.checks)}, COL, 0, [["summary-light", "summary-text"]]),
+        node("summary-light", "ui-light", flow, {"name": "All tests", "group": PAGE, "label": "All tests", "property": "ok"}, 2 * COL, 0),
+        node("summary-text", "ui-text", flow, {"name": "Results", "group": PAGE, "label": "Results", "format": "{{ payload }}"}, 2 * COL, ROW),
+    ]
+    built.flows.insert(0, FlowDef(id=flow, label="Summary", nodes=defs))
+
+
+def build_light_colours(built: Built) -> None:
+    """Not a check: the colours a Light takes, to look at on the "Light colours" page."""
+    flow = "light-colours"
+    defs = [node(f"{flow}-about", "comment", flow, {"name": "Light colours", "text": "Look at the page **Light colours**: each Light shows the colour its payload asks for."}, 0, -ROW)]
+    for i, (label, payload) in enumerate([("ok → green", '"ok"'), ("ko → red", '"ko"'), ("orange", '"orange"'), ("#3b7bff", '"#3b7bff"'), ("null → off", "null")]):
+        defs.append(node(f"{flow}-in{i}", "inject", flow, {"name": label, "payload": payload, "once": True}, 0, i * ROW, [[f"{flow}-show{i}"]]))
+        defs.append(node(f"{flow}-show{i}", "ui-light", flow, {"name": label, "group": "Light colours", "label": label}, COL, i * ROW))
+    built.flows.append(FlowDef(id=flow, label="Light colours", nodes=defs))
+
+
+def build_subflow(sf: Subflow) -> SubflowDef:
+    defs = place(sf.nodes, sf.id, sf.id, 0, 0, None)
+    return SubflowDef(id=sf.id, label=sf.label, params=sf.params, nodes=defs)
+
+
+def dashboard(built: Built) -> dict[str, Any]:
+    tests = [{"id": "summary-light", "x": 0, "y": 0, "w": 3, "h": 1}, {"id": "summary-text", "x": 3, "y": 0, "w": 9, "h": 1}]
+    y, x, family = 1, 0, None
+    for fam, light in built.lights:
+        if fam != family or x >= 12:
+            if x:
+                y += 1
+            x, family = 0, fam
+        tests.append({"id": light, "x": x, "y": y, "w": 3, "h": 1})
+        x += 3
+    colours = [{"id": f"light-colours-show{i}", "x": 2 * i, "y": 0, "w": 2, "h": 1} for i in range(5)]
+    widgets = [{"id": w, "x": 3 * (i % 4), "y": i // 4, "w": 3, "h": 2} for i, w in enumerate(built.widgets)]
+    return {"pages": [PAGE, WIDGETS_PAGE, "Light colours"], "layouts": {PAGE: tests, WIDGETS_PAGE: widgets, "Light colours": colours}}
+
+
+def main() -> None:
+    sys.path.insert(0, str(Path(__file__).parent))
+    from cases import FAMILIES, SUBFLOWS  # noqa: PLC0415 - the cases live next to this script
+
+    built = Built()
+    for fam in FAMILIES:
+        build_family(fam, built)
+    build_summary(built)
+    build_light_colours(built)
+    widget_types = ("ui-button", "ui-slider", "ui-switch", "ui-text", "ui-gauge", "ui-chart")
+    built.widgets = [n.id for f in built.flows for n in f.nodes if n.type in widget_types and n.config.get("group") == WIDGETS_PAGE]
+
+    for sub in ("flows", "subflows", "nodes"):
+        shutil.rmtree(ROOT / sub, ignore_errors=True)
+    ROOT.mkdir(parents=True, exist_ok=True)
+    order = [f.id for f in built.flows]
+    write_file(ROOT / "bluenode.yaml", yaml.safe_dump({"name": "node-tests", "flows": order}, sort_keys=False))
+    write_file(ROOT / ".gitignore", ".test-files/\n")
+    project = Project(ROOT, default_registry())
+    project.save_flows(built.flows, [build_subflow(s) for s in SUBFLOWS])
+    project.save_dashboard(dashboard(built))
+    print(f"{built.checks} checks in {len(FAMILIES)} families → {ROOT}")  # noqa: T201
+
+
+if __name__ == "__main__":
+    main()

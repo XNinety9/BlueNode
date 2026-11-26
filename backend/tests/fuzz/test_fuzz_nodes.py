@@ -53,7 +53,7 @@ COLORS = {"green", "blue", "yellow", "red", "grey"}
 
 # Nodes that talk to the network get a fake connection (see prepare()); the Function
 # node runs user code, whose own bugs are not the node's (it gets a pass-through code).
-NETWORK = {"mqtt-in", "mqtt-out", "http-request", "websocket", "http-in"}
+NETWORK = {"mqtt-in", "mqtt-out", "http-request", "websocket", "http-in", "ping"}
 FUZZED = sorted(t for t in (d["type"] for d in REG.describe()) if REG.source(t) == "builtin")
 
 # ------------------------------------------------------------------ strategies
@@ -201,6 +201,12 @@ async def prepare(h: NodeHarness) -> None:
         node.status("yellow", "connecting…")
         return
     await h.start()
+    if node.type == "ping":  # never ping random hosts: a fake network that answers at once
+
+        async def fake_ping(host: str, seq: int) -> float:
+            return 1.0
+
+        node.ping = fake_ping  # type: ignore[method-assign]
     if node.type == "http-request":
         await node._client.aclose()  # type: ignore[attr-defined]
         node._client = httpx.AsyncClient(  # type: ignore[attr-defined]

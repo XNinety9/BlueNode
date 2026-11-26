@@ -1,0 +1,727 @@
+id: network
+label: HTTP & WebSocket
+nodes:
+- id: network-about
+  type: comment
+  x: 0
+  y: -90
+  config:
+    name: HTTP & WebSocket
+    text: HTTP request calls HTTP in endpoints of this same server; WebSocket clients talk to WebSocket
+      servers of this server.
+  wires: []
+- id: network-results
+  type: debug
+  x: 1840
+  y: -90
+  config:
+    name: Results
+  wires: []
+- id: network-report
+  type: link-out
+  x: 2070
+  y: -90
+  config:
+    name: to the summary
+    channel: node-tests-results
+  wires: []
+- id: network-get-an-endpoint-in
+  type: inject
+  x: 0
+  y: 0
+  config:
+    name: GET an endpoint
+    once: true
+    payload: 'null'
+  wires: [[network-get-an-endpoint-feed]]
+- id: network-get-an-endpoint-feed
+  type: function
+  x: 230
+  y: 0
+  config:
+    name: feed
+    code:
+      $file: network/network-get-an-endpoint-feed.py
+  wires: [[network-get-an-endpoint-req]]
+- id: network-get-an-endpoint-req
+  type: http-request
+  x: 460
+  y: 0
+  config:
+    url: http://127.0.0.1:${BLUENODE_PORT:-1890}/node-tests/hello
+    parse: text
+  wires: [[network-get-an-endpoint-check]]
+- id: network-get-an-endpoint-ep
+  type: http-in
+  x: 230
+  y: 70
+  config:
+    url: /node-tests/hello
+  wires: [[network-get-an-endpoint-n2]]
+- id: network-get-an-endpoint-n2
+  type: change
+  x: 460
+  y: 70
+  config:
+    to: hi
+  wires: [[network-get-an-endpoint-resp]]
+- id: network-get-an-endpoint-resp
+  type: http-response
+  x: 690
+  y: 70
+  config: {}
+  wires: []
+- id: network-get-an-endpoint-check
+  type: function
+  x: 1610
+  y: 0
+  config:
+    name: 'check: GET an endpoint'
+    code:
+      $file: network/network-get-an-endpoint-check.py
+  wires: [[network-get-an-endpoint-light, network-results, network-report]]
+- id: network-get-an-endpoint-light
+  type: ui-light
+  x: 1840
+  y: 0
+  config:
+    name: GET an endpoint
+    group: Tests
+    label: HTTP & WebSocket · GET an endpoint
+    property: ok
+  wires: []
+- id: network-post-json-in
+  type: inject
+  x: 0
+  y: 160
+  config:
+    name: POST JSON
+    once: true
+    payload: 'null'
+  wires: [[network-post-json-feed]]
+- id: network-post-json-feed
+  type: function
+  x: 230
+  y: 160
+  config:
+    name: feed
+    code:
+      $file: network/network-post-json-feed.py
+  wires: [[network-post-json-req]]
+- id: network-post-json-req
+  type: http-request
+  x: 460
+  y: 160
+  config:
+    url: http://127.0.0.1:${BLUENODE_PORT:-1890}/node-tests/echo
+    method: POST
+  wires: [[network-post-json-check]]
+- id: network-post-json-ep
+  type: http-in
+  x: 230
+  y: 230
+  config:
+    method: POST
+    url: /node-tests/echo
+  wires: [[network-post-json-n2]]
+- id: network-post-json-n2
+  type: function
+  x: 460
+  y: 230
+  config:
+    code:
+      $file: network/network-post-json-n2.py
+  wires: [[network-post-json-resp]]
+- id: network-post-json-resp
+  type: http-response
+  x: 690
+  y: 230
+  config: {}
+  wires: []
+- id: network-post-json-check
+  type: function
+  x: 1610
+  y: 160
+  config:
+    name: 'check: POST JSON'
+    code:
+      $file: network/network-post-json-check.py
+  wires: [[network-post-json-light, network-results, network-report]]
+- id: network-post-json-light
+  type: ui-light
+  x: 1840
+  y: 160
+  config:
+    name: POST JSON
+    group: Tests
+    label: HTTP & WebSocket · POST JSON
+    property: ok
+  wires: []
+- id: network-query-string-in
+  type: inject
+  x: 0
+  y: 320
+  config:
+    name: Query string
+    once: true
+    payload: 'null'
+  wires: [[network-query-string-feed]]
+- id: network-query-string-feed
+  type: function
+  x: 230
+  y: 320
+  config:
+    name: feed
+    code:
+      $file: network/network-query-string-feed.py
+  wires: [[network-query-string-req]]
+- id: network-query-string-req
+  type: http-request
+  x: 460
+  y: 320
+  config:
+    url: http://127.0.0.1:${BLUENODE_PORT:-1890}/node-tests/query?x=1
+  wires: [[network-query-string-check]]
+- id: network-query-string-ep
+  type: http-in
+  x: 230
+  y: 390
+  config:
+    url: /node-tests/query
+  wires: [[network-query-string-resp]]
+- id: network-query-string-resp
+  type: http-response
+  x: 460
+  y: 390
+  config: {}
+  wires: []
+- id: network-query-string-check
+  type: function
+  x: 1610
+  y: 320
+  config:
+    name: 'check: Query string'
+    code:
+      $file: network/network-query-string-check.py
+  wires: [[network-query-string-light, network-results, network-report]]
+- id: network-query-string-light
+  type: ui-light
+  x: 1840
+  y: 320
+  config:
+    name: Query string
+    group: Tests
+    label: HTTP & WebSocket · Query string
+    property: ok
+  wires: []
+- id: network-params-of-the-message-in
+  type: inject
+  x: 0
+  y: 480
+  config:
+    name: Params of the message
+    once: true
+    payload: 'null'
+  wires: [[network-params-of-the-message-feed]]
+- id: network-params-of-the-message-feed
+  type: function
+  x: 230
+  y: 480
+  config:
+    name: feed
+    code:
+      $file: network/network-params-of-the-message-feed.py
+  wires: [[network-params-of-the-message-req]]
+- id: network-params-of-the-message-req
+  type: http-request
+  x: 460
+  y: 480
+  config:
+    url: http://127.0.0.1:${BLUENODE_PORT:-1890}/node-tests/params
+  wires: [[network-params-of-the-message-check]]
+- id: network-params-of-the-message-ep
+  type: http-in
+  x: 230
+  y: 550
+  config:
+    url: /node-tests/params
+  wires: [[network-params-of-the-message-resp]]
+- id: network-params-of-the-message-resp
+  type: http-response
+  x: 460
+  y: 550
+  config: {}
+  wires: []
+- id: network-params-of-the-message-check
+  type: function
+  x: 1610
+  y: 480
+  config:
+    name: 'check: Params of the message'
+    code:
+      $file: network/network-params-of-the-message-check.py
+  wires: [[network-params-of-the-message-light, network-results, network-report]]
+- id: network-params-of-the-message-light
+  type: ui-light
+  x: 1840
+  y: 480
+  config:
+    name: Params of the message
+    group: Tests
+    label: HTTP & WebSocket · Params of the message
+    property: ok
+  wires: []
+- id: network-status-code-in
+  type: inject
+  x: 0
+  y: 640
+  config:
+    name: Status code
+    once: true
+    payload: 'null'
+  wires: [[network-status-code-feed]]
+- id: network-status-code-feed
+  type: function
+  x: 230
+  y: 640
+  config:
+    name: feed
+    code:
+      $file: network/network-status-code-feed.py
+  wires: [[network-status-code-req]]
+- id: network-status-code-req
+  type: http-request
+  x: 460
+  y: 640
+  config:
+    url: http://127.0.0.1:${BLUENODE_PORT:-1890}/node-tests/missing
+  wires: [[network-status-code-check]]
+- id: network-status-code-ep
+  type: http-in
+  x: 230
+  y: 710
+  config:
+    url: /node-tests/missing
+  wires: [[network-status-code-resp]]
+- id: network-status-code-resp
+  type: http-response
+  x: 460
+  y: 710
+  config:
+    status: 404
+  wires: []
+- id: network-status-code-check
+  type: function
+  x: 1610
+  y: 640
+  config:
+    name: 'check: Status code'
+    code:
+      $file: network/network-status-code-check.py
+  wires: [[network-status-code-light, network-results, network-report]]
+- id: network-status-code-light
+  type: ui-light
+  x: 1840
+  y: 640
+  config:
+    name: Status code
+    group: Tests
+    label: HTTP & WebSocket · Status code
+    property: ok
+  wires: []
+- id: network-status-code-of-the-message-in
+  type: inject
+  x: 0
+  y: 800
+  config:
+    name: Status code of the message
+    once: true
+    payload: 'null'
+  wires: [[network-status-code-of-the-message-feed]]
+- id: network-status-code-of-the-message-feed
+  type: function
+  x: 230
+  y: 800
+  config:
+    name: feed
+    code:
+      $file: network/network-status-code-of-the-message-feed.py
+  wires: [[network-status-code-of-the-message-req]]
+- id: network-status-code-of-the-message-req
+  type: http-request
+  x: 460
+  y: 800
+  config:
+    url: http://127.0.0.1:${BLUENODE_PORT:-1890}/node-tests/created
+  wires: [[network-status-code-of-the-message-check]]
+- id: network-status-code-of-the-message-ep
+  type: http-in
+  x: 230
+  y: 870
+  config:
+    url: /node-tests/created
+  wires: [[network-status-code-of-the-message-n2]]
+- id: network-status-code-of-the-message-n2
+  type: change
+  x: 460
+  y: 870
+  config:
+    property: msg.statusCode
+    to: '201'
+  wires: [[network-status-code-of-the-message-resp]]
+- id: network-status-code-of-the-message-resp
+  type: http-response
+  x: 690
+  y: 870
+  config: {}
+  wires: []
+- id: network-status-code-of-the-message-check
+  type: function
+  x: 1610
+  y: 800
+  config:
+    name: 'check: Status code of the message'
+    code:
+      $file: network/network-status-code-of-the-message-check.py
+  wires: [[network-status-code-of-the-message-light, network-results, network-report]]
+- id: network-status-code-of-the-message-light
+  type: ui-light
+  x: 1840
+  y: 800
+  config:
+    name: Status code of the message
+    group: Tests
+    label: HTTP & WebSocket · Status code of the message
+    property: ok
+  wires: []
+- id: network-response-headers-in
+  type: inject
+  x: 0
+  y: 960
+  config:
+    name: Response headers
+    once: true
+    payload: 'null'
+  wires: [[network-response-headers-feed]]
+- id: network-response-headers-feed
+  type: function
+  x: 230
+  y: 960
+  config:
+    name: feed
+    code:
+      $file: network/network-response-headers-feed.py
+  wires: [[network-response-headers-req]]
+- id: network-response-headers-req
+  type: http-request
+  x: 460
+  y: 960
+  config:
+    url: http://127.0.0.1:${BLUENODE_PORT:-1890}/node-tests/headers
+  wires: [[network-response-headers-check]]
+- id: network-response-headers-ep
+  type: http-in
+  x: 230
+  y: 1030
+  config:
+    url: /node-tests/headers
+  wires: [[network-response-headers-n2]]
+- id: network-response-headers-n2
+  type: change
+  x: 460
+  y: 1030
+  config:
+    property: msg.headers
+    to: '{"X-Node-Tests": "yes"}'
+  wires: [[network-response-headers-resp]]
+- id: network-response-headers-resp
+  type: http-response
+  x: 690
+  y: 1030
+  config: {}
+  wires: []
+- id: network-response-headers-check
+  type: function
+  x: 1610
+  y: 960
+  config:
+    name: 'check: Response headers'
+    code:
+      $file: network/network-response-headers-check.py
+  wires: [[network-response-headers-light, network-results, network-report]]
+- id: network-response-headers-light
+  type: ui-light
+  x: 1840
+  y: 960
+  config:
+    name: Response headers
+    group: Tests
+    label: HTTP & WebSocket · Response headers
+    property: ok
+  wires: []
+- id: network-request-headers-in
+  type: inject
+  x: 0
+  y: 1120
+  config:
+    name: Request headers
+    once: true
+    payload: 'null'
+  wires: [[network-request-headers-feed]]
+- id: network-request-headers-feed
+  type: function
+  x: 230
+  y: 1120
+  config:
+    name: feed
+    code:
+      $file: network/network-request-headers-feed.py
+  wires: [[network-request-headers-req]]
+- id: network-request-headers-req
+  type: http-request
+  x: 460
+  y: 1120
+  config:
+    url: http://127.0.0.1:${BLUENODE_PORT:-1890}/node-tests/req-headers
+  wires: [[network-request-headers-check]]
+- id: network-request-headers-ep
+  type: http-in
+  x: 230
+  y: 1190
+  config:
+    url: /node-tests/req-headers
+  wires: [[network-request-headers-n2]]
+- id: network-request-headers-n2
+  type: function
+  x: 460
+  y: 1190
+  config:
+    code:
+      $file: network/network-request-headers-n2.py
+  wires: [[network-request-headers-resp]]
+- id: network-request-headers-resp
+  type: http-response
+  x: 690
+  y: 1190
+  config: {}
+  wires: []
+- id: network-request-headers-check
+  type: function
+  x: 1610
+  y: 1120
+  config:
+    name: 'check: Request headers'
+    code:
+      $file: network/network-request-headers-check.py
+  wires: [[network-request-headers-light, network-results, network-report]]
+- id: network-request-headers-light
+  type: ui-light
+  x: 1840
+  y: 1120
+  config:
+    name: Request headers
+    group: Tests
+    label: HTTP & WebSocket · Request headers
+    property: ok
+  wires: []
+- id: network-refused-connection-is-an-error-in
+  type: inject
+  x: 0
+  y: 1280
+  config:
+    name: Refused connection is an error
+    once: true
+    payload: '0'
+  wires: [[network-refused-connection-is-an-error-bad]]
+- id: network-refused-connection-is-an-error-bad
+  type: http-request
+  x: 230
+  y: 1280
+  config:
+    url: http://127.0.0.1:9/
+    timeout: 2
+  wires: [[]]
+- id: network-refused-connection-is-an-error-n1
+  type: catch
+  x: 460
+  y: 1280
+  config:
+    scope: selected nodes
+    nodes:
+    - network-refused-connection-is-an-error-bad
+  wires: [[network-refused-connection-is-an-error-check]]
+- id: network-refused-connection-is-an-error-check
+  type: function
+  x: 1610
+  y: 1280
+  config:
+    name: 'check: Refused connection is an error'
+    code:
+      $file: network/network-refused-connection-is-an-error-check.py
+  wires: [[network-refused-connection-is-an-error-light, network-results, network-report]]
+- id: network-refused-connection-is-an-error-light
+  type: ui-light
+  x: 1840
+  y: 1280
+  config:
+    name: Refused connection is an error
+    group: Tests
+    label: HTTP & WebSocket · Refused connection is an error
+    property: ok
+  wires: []
+- id: network-websocket-echo-in
+  type: inject
+  x: 0
+  y: 1370
+  config:
+    name: WebSocket echo
+    once: true
+    payload: 'null'
+  wires: [[network-websocket-echo-feed]]
+- id: network-websocket-echo-feed
+  type: function
+  x: 230
+  y: 1370
+  config:
+    name: feed
+    code:
+      $file: network/network-websocket-echo-feed.py
+  wires: [[network-websocket-echo-n0]]
+- id: network-websocket-echo-n0
+  type: websocket
+  x: 460
+  y: 1370
+  config:
+    url: ws://127.0.0.1:${BLUENODE_PORT:-1890}/node-tests/ws
+  wires: [[network-websocket-echo-check]]
+- id: network-websocket-echo-srv
+  type: websocket
+  x: 460
+  y: 1440
+  config:
+    mode: server
+    url: /node-tests/ws
+  wires: [[network-websocket-echo-srv]]
+- id: network-websocket-echo-check
+  type: function
+  x: 1610
+  y: 1370
+  config:
+    name: 'check: WebSocket echo'
+    code:
+      $file: network/network-websocket-echo-check.py
+  wires: [[network-websocket-echo-light, network-results, network-report]]
+- id: network-websocket-echo-light
+  type: ui-light
+  x: 1840
+  y: 1370
+  config:
+    name: WebSocket echo
+    group: Tests
+    label: HTTP & WebSocket · WebSocket echo
+    property: ok
+  wires: []
+- id: network-websocket-json-in
+  type: inject
+  x: 0
+  y: 1530
+  config:
+    name: WebSocket JSON
+    once: true
+    payload: 'null'
+  wires: [[network-websocket-json-feed]]
+- id: network-websocket-json-feed
+  type: function
+  x: 230
+  y: 1530
+  config:
+    name: feed
+    code:
+      $file: network/network-websocket-json-feed.py
+  wires: [[network-websocket-json-n0]]
+- id: network-websocket-json-n0
+  type: websocket
+  x: 460
+  y: 1530
+  config:
+    url: ws://127.0.0.1:${BLUENODE_PORT:-1890}/node-tests/ws-json
+  wires: [[network-websocket-json-check]]
+- id: network-websocket-json-srv
+  type: websocket
+  x: 460
+  y: 1600
+  config:
+    mode: server
+    url: /node-tests/ws-json
+  wires: [[network-websocket-json-srv]]
+- id: network-websocket-json-check
+  type: function
+  x: 1610
+  y: 1530
+  config:
+    name: 'check: WebSocket JSON'
+    code:
+      $file: network/network-websocket-json-check.py
+  wires: [[network-websocket-json-light, network-results, network-report]]
+- id: network-websocket-json-light
+  type: ui-light
+  x: 1840
+  y: 1530
+  config:
+    name: WebSocket JSON
+    group: Tests
+    label: HTTP & WebSocket · WebSocket JSON
+    property: ok
+  wires: []
+- id: network-websocket-server-sees-the-session-in
+  type: inject
+  x: 0
+  y: 1690
+  config:
+    name: WebSocket server sees the session
+    once: true
+    payload: 'null'
+  wires: [[network-websocket-server-sees-the-session-feed]]
+- id: network-websocket-server-sees-the-session-feed
+  type: function
+  x: 230
+  y: 1690
+  config:
+    name: feed
+    code:
+      $file: network/network-websocket-server-sees-the-session-feed.py
+  wires: [[network-websocket-server-sees-the-session-n0]]
+- id: network-websocket-server-sees-the-session-n0
+  type: websocket
+  x: 460
+  y: 1690
+  config:
+    url: ws://127.0.0.1:${BLUENODE_PORT:-1890}/node-tests/ws-session
+  wires: [[]]
+- id: network-websocket-server-sees-the-session-n1
+  type: websocket
+  x: 460
+  y: 1760
+  config:
+    mode: server
+    url: /node-tests/ws-session
+  wires: [[network-websocket-server-sees-the-session-check]]
+- id: network-websocket-server-sees-the-session-check
+  type: function
+  x: 1610
+  y: 1690
+  config:
+    name: 'check: WebSocket server sees the session'
+    code:
+      $file: network/network-websocket-server-sees-the-session-check.py
+  wires: [[network-websocket-server-sees-the-session-light, network-results, network-report]]
+- id: network-websocket-server-sees-the-session-light
+  type: ui-light
+  x: 1840
+  y: 1690
+  config:
+    name: WebSocket server sees the session
+    group: Tests
+    label: HTTP & WebSocket · WebSocket server sees the session
+    property: ok
+  wires: []

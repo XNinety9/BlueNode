@@ -1,0 +1,651 @@
+id: system
+label: Files & Exec
+nodes:
+- id: system-about
+  type: comment
+  x: 0
+  y: -90
+  config:
+    name: Files & Exec
+    text: File in / File out / Watch in the folder ${BLUENODE_TEST_DIR:-.test-files}, and commands run
+      by Exec.
+  wires: []
+- id: system-results
+  type: debug
+  x: 1840
+  y: -90
+  config:
+    name: Results
+  wires: []
+- id: system-report
+  type: link-out
+  x: 2070
+  y: -90
+  config:
+    name: to the summary
+    channel: node-tests-results
+  wires: []
+- id: system-write-then-read-in
+  type: inject
+  x: 0
+  y: 0
+  config:
+    name: Write then read
+    once: true
+    payload: '"hello"'
+  wires: [[system-write-then-read-n0]]
+- id: system-write-then-read-n0
+  type: file-out
+  x: 230
+  y: 0
+  config:
+    path: ${BLUENODE_TEST_DIR:-.test-files}/write.txt
+    mode: overwrite
+    newline: false
+  wires: [[system-write-then-read-n1]]
+- id: system-write-then-read-n1
+  type: file-in
+  x: 460
+  y: 0
+  config:
+    path: ${BLUENODE_TEST_DIR:-.test-files}/write.txt
+  wires: [[system-write-then-read-check]]
+- id: system-write-then-read-check
+  type: function
+  x: 1610
+  y: 0
+  config:
+    name: 'check: Write then read'
+    code:
+      $file: system/system-write-then-read-check.py
+  wires: [[system-write-then-read-light, system-results, system-report]]
+- id: system-write-then-read-light
+  type: ui-light
+  x: 1840
+  y: 0
+  config:
+    name: Write then read
+    group: Tests
+    label: Files & Exec · Write then read
+    property: ok
+  wires: []
+- id: system-append-then-read-lines-in
+  type: inject
+  x: 0
+  y: 90
+  config:
+    name: Append then read lines
+    once: true
+    payload: '"first"'
+  wires: [[system-append-then-read-lines-n0]]
+- id: system-append-then-read-lines-n0
+  type: file-out
+  x: 230
+  y: 90
+  config:
+    path: ${BLUENODE_TEST_DIR:-.test-files}/append.txt
+    mode: overwrite
+  wires: [[system-append-then-read-lines-n1]]
+- id: system-append-then-read-lines-n1
+  type: change
+  x: 460
+  y: 90
+  config:
+    to: second
+  wires: [[system-append-then-read-lines-n2]]
+- id: system-append-then-read-lines-n2
+  type: file-out
+  x: 690
+  y: 90
+  config:
+    path: ${BLUENODE_TEST_DIR:-.test-files}/append.txt
+  wires: [[system-append-then-read-lines-n3]]
+- id: system-append-then-read-lines-n3
+  type: file-in
+  x: 920
+  y: 90
+  config:
+    path: ${BLUENODE_TEST_DIR:-.test-files}/append.txt
+    mode: lines
+  wires: [[system-append-then-read-lines-check]]
+- id: system-append-then-read-lines-check
+  type: function
+  x: 1610
+  y: 90
+  config:
+    name: 'check: Append then read lines'
+    code:
+      $file: system/system-append-then-read-lines-check.py
+  wires: [[system-append-then-read-lines-light, system-results, system-report]]
+- id: system-append-then-read-lines-light
+  type: ui-light
+  x: 1840
+  y: 90
+  config:
+    name: Append then read lines
+    group: Tests
+    label: Files & Exec · Append then read lines
+    property: ok
+  wires: []
+- id: system-lines-carry-parts-in
+  type: inject
+  x: 0
+  y: 180
+  config:
+    name: Lines carry parts
+    once: true
+    payload: '"a\nb"'
+  wires: [[system-lines-carry-parts-n0]]
+- id: system-lines-carry-parts-n0
+  type: file-out
+  x: 230
+  y: 180
+  config:
+    path: ${BLUENODE_TEST_DIR:-.test-files}/parts.txt
+    mode: overwrite
+  wires: [[system-lines-carry-parts-n1]]
+- id: system-lines-carry-parts-n1
+  type: file-in
+  x: 460
+  y: 180
+  config:
+    path: ${BLUENODE_TEST_DIR:-.test-files}/parts.txt
+    mode: lines
+  wires: [[system-lines-carry-parts-check]]
+- id: system-lines-carry-parts-check
+  type: function
+  x: 1610
+  y: 180
+  config:
+    name: 'check: Lines carry parts'
+    code:
+      $file: system/system-lines-carry-parts-check.py
+  wires: [[system-lines-carry-parts-light, system-results, system-report]]
+- id: system-lines-carry-parts-light
+  type: ui-light
+  x: 1840
+  y: 180
+  config:
+    name: Lines carry parts
+    group: Tests
+    label: Files & Exec · Lines carry parts
+    property: ok
+  wires: []
+- id: system-read-bytes-in
+  type: inject
+  x: 0
+  y: 270
+  config:
+    name: Read bytes
+    once: true
+    payload: '"hi"'
+  wires: [[system-read-bytes-n0]]
+- id: system-read-bytes-n0
+  type: file-out
+  x: 230
+  y: 270
+  config:
+    path: ${BLUENODE_TEST_DIR:-.test-files}/bytes.txt
+    mode: overwrite
+    newline: false
+  wires: [[system-read-bytes-n1]]
+- id: system-read-bytes-n1
+  type: file-in
+  x: 460
+  y: 270
+  config:
+    path: ${BLUENODE_TEST_DIR:-.test-files}/bytes.txt
+    mode: bytes
+  wires: [[system-read-bytes-check]]
+- id: system-read-bytes-check
+  type: function
+  x: 1610
+  y: 270
+  config:
+    name: 'check: Read bytes'
+    code:
+      $file: system/system-read-bytes-check.py
+  wires: [[system-read-bytes-light, system-results, system-report]]
+- id: system-read-bytes-light
+  type: ui-light
+  x: 1840
+  y: 270
+  config:
+    name: Read bytes
+    group: Tests
+    label: Files & Exec · Read bytes
+    property: ok
+  wires: []
+- id: system-an-object-is-written-as-json-in
+  type: inject
+  x: 0
+  y: 360
+  config:
+    name: An object is written as JSON
+    once: true
+    payload: '{"a": 1}'
+  wires: [[system-an-object-is-written-as-json-n0]]
+- id: system-an-object-is-written-as-json-n0
+  type: file-out
+  x: 230
+  y: 360
+  config:
+    path: ${BLUENODE_TEST_DIR:-.test-files}/object.txt
+    mode: overwrite
+    newline: false
+  wires: [[system-an-object-is-written-as-json-n1]]
+- id: system-an-object-is-written-as-json-n1
+  type: file-in
+  x: 460
+  y: 360
+  config:
+    path: ${BLUENODE_TEST_DIR:-.test-files}/object.txt
+  wires: [[system-an-object-is-written-as-json-check]]
+- id: system-an-object-is-written-as-json-check
+  type: function
+  x: 1610
+  y: 360
+  config:
+    name: 'check: An object is written as JSON'
+    code:
+      $file: system/system-an-object-is-written-as-json-check.py
+  wires: [[system-an-object-is-written-as-json-light, system-results, system-report]]
+- id: system-an-object-is-written-as-json-light
+  type: ui-light
+  x: 1840
+  y: 360
+  config:
+    name: An object is written as JSON
+    group: Tests
+    label: Files & Exec · An object is written as JSON
+    property: ok
+  wires: []
+- id: system-file-name-from-the-message-in
+  type: inject
+  x: 0
+  y: 450
+  config:
+    name: File name from the message
+    once: true
+    payload: '"named"'
+  wires: [[system-file-name-from-the-message-n0]]
+- id: system-file-name-from-the-message-n0
+  type: file-out
+  x: 230
+  y: 450
+  config:
+    path: ${BLUENODE_TEST_DIR:-.test-files}/by-name.txt
+    mode: overwrite
+    newline: false
+  wires: [[system-file-name-from-the-message-n1]]
+- id: system-file-name-from-the-message-n1
+  type: change
+  x: 460
+  y: 450
+  config:
+    property: msg.filename
+    to: ${BLUENODE_TEST_DIR:-.test-files}/by-name.txt
+  wires: [[system-file-name-from-the-message-n2]]
+- id: system-file-name-from-the-message-n2
+  type: file-in
+  x: 690
+  y: 450
+  config:
+    path: /nonexistent
+  wires: [[system-file-name-from-the-message-check]]
+- id: system-file-name-from-the-message-check
+  type: function
+  x: 1610
+  y: 450
+  config:
+    name: 'check: File name from the message'
+    code:
+      $file: system/system-file-name-from-the-message-check.py
+  wires: [[system-file-name-from-the-message-light, system-results, system-report]]
+- id: system-file-name-from-the-message-light
+  type: ui-light
+  x: 1840
+  y: 450
+  config:
+    name: File name from the message
+    group: Tests
+    label: Files & Exec · File name from the message
+    property: ok
+  wires: []
+- id: system-deleted-file-cannot-be-read-in
+  type: inject
+  x: 0
+  y: 540
+  config:
+    name: Deleted file cannot be read
+    once: true
+    payload: '"x"'
+  wires: [[system-deleted-file-cannot-be-read-n0]]
+- id: system-deleted-file-cannot-be-read-n0
+  type: file-out
+  x: 230
+  y: 540
+  config:
+    path: ${BLUENODE_TEST_DIR:-.test-files}/deleted.txt
+    mode: overwrite
+  wires: [[system-deleted-file-cannot-be-read-n1]]
+- id: system-deleted-file-cannot-be-read-n1
+  type: file-out
+  x: 460
+  y: 540
+  config:
+    path: ${BLUENODE_TEST_DIR:-.test-files}/deleted.txt
+    mode: delete
+  wires: [[system-deleted-file-cannot-be-read-read]]
+- id: system-deleted-file-cannot-be-read-read
+  type: file-in
+  x: 690
+  y: 540
+  config:
+    path: ${BLUENODE_TEST_DIR:-.test-files}/deleted.txt
+  wires: [[]]
+- id: system-deleted-file-cannot-be-read-n3
+  type: catch
+  x: 230
+  y: 610
+  config:
+    scope: selected nodes
+    nodes:
+    - system-deleted-file-cannot-be-read-read
+  wires: [[system-deleted-file-cannot-be-read-check]]
+- id: system-deleted-file-cannot-be-read-check
+  type: function
+  x: 1610
+  y: 540
+  config:
+    name: 'check: Deleted file cannot be read'
+    code:
+      $file: system/system-deleted-file-cannot-be-read-check.py
+  wires: [[system-deleted-file-cannot-be-read-light, system-results, system-report]]
+- id: system-deleted-file-cannot-be-read-light
+  type: ui-light
+  x: 1840
+  y: 540
+  config:
+    name: Deleted file cannot be read
+    group: Tests
+    label: Files & Exec · Deleted file cannot be read
+    property: ok
+  wires: []
+- id: system-watch-sees-a-new-file-in
+  type: inject
+  x: 0
+  y: 700
+  config:
+    name: Watch sees a new file
+    once: true
+    payload: '"x"'
+  wires: [[system-watch-sees-a-new-file-n0]]
+- id: system-watch-sees-a-new-file-n0
+  type: file-out
+  x: 230
+  y: 700
+  config:
+    name: create the folder
+    path: ${BLUENODE_TEST_DIR:-.test-files}/watched/.keep
+    mode: overwrite
+  wires: [[system-watch-sees-a-new-file-n1]]
+- id: system-watch-sees-a-new-file-n1
+  type: delay
+  x: 460
+  y: 700
+  config:
+    name: until Watch has seen it
+    seconds: 2.5
+  wires: [[system-watch-sees-a-new-file-n2]]
+- id: system-watch-sees-a-new-file-n2
+  type: file-out
+  x: 690
+  y: 700
+  config:
+    path: ${BLUENODE_TEST_DIR:-.test-files}/watched/new.txt
+    mode: overwrite
+  wires: [[]]
+- id: system-watch-sees-a-new-file-n3
+  type: watch
+  x: 230
+  y: 770
+  config:
+    path: ${BLUENODE_TEST_DIR:-.test-files}/watched
+    pattern: new.txt
+  wires: [[system-watch-sees-a-new-file-check]]
+- id: system-watch-sees-a-new-file-check
+  type: function
+  x: 1610
+  y: 700
+  config:
+    name: 'check: Watch sees a new file'
+    code:
+      $file: system/system-watch-sees-a-new-file-check.py
+  wires: [[system-watch-sees-a-new-file-light, system-results, system-report]]
+- id: system-watch-sees-a-new-file-light
+  type: ui-light
+  x: 1840
+  y: 700
+  config:
+    name: Watch sees a new file
+    group: Tests
+    label: Files & Exec · Watch sees a new file
+    property: ok
+  wires: []
+- id: system-exec-prints-in
+  type: inject
+  x: 0
+  y: 860
+  config:
+    name: Exec prints
+    once: true
+    payload: '"hi"'
+  wires: [[system-exec-prints-n0]]
+- id: system-exec-prints-n0
+  type: exec
+  x: 230
+  y: 860
+  config: {}
+  wires: [[system-exec-prints-check], [], []]
+- id: system-exec-prints-check
+  type: function
+  x: 1610
+  y: 860
+  config:
+    name: 'check: Exec prints'
+    code:
+      $file: system/system-exec-prints-check.py
+  wires: [[system-exec-prints-light, system-results, system-report]]
+- id: system-exec-prints-light
+  type: ui-light
+  x: 1840
+  y: 860
+  config:
+    name: Exec prints
+    group: Tests
+    label: Files & Exec · Exec prints
+    property: ok
+  wires: []
+- id: system-exec-exit-code-in
+  type: inject
+  x: 0
+  y: 950
+  config:
+    name: Exec exit code
+    once: true
+    payload: '0'
+  wires: [[system-exec-exit-code-n0]]
+- id: system-exec-exit-code-n0
+  type: exec
+  x: 230
+  y: 950
+  config:
+    command: sh -c 'exit 3'
+    append_payload: false
+  wires: [[], [], [system-exec-exit-code-check]]
+- id: system-exec-exit-code-check
+  type: function
+  x: 1610
+  y: 950
+  config:
+    name: 'check: Exec exit code'
+    code:
+      $file: system/system-exec-exit-code-check.py
+  wires: [[system-exec-exit-code-light, system-results, system-report]]
+- id: system-exec-exit-code-light
+  type: ui-light
+  x: 1840
+  y: 950
+  config:
+    name: Exec exit code
+    group: Tests
+    label: Files & Exec · Exec exit code
+    property: ok
+  wires: []
+- id: system-exec-error-output-in
+  type: inject
+  x: 0
+  y: 1040
+  config:
+    name: Exec error output
+    once: true
+    payload: '0'
+  wires: [[system-exec-error-output-n0]]
+- id: system-exec-error-output-n0
+  type: exec
+  x: 230
+  y: 1040
+  config:
+    command: echo oops >&2
+    shell: true
+    append_payload: false
+  wires: [[], [system-exec-error-output-check], []]
+- id: system-exec-error-output-check
+  type: function
+  x: 1610
+  y: 1040
+  config:
+    name: 'check: Exec error output'
+    code:
+      $file: system/system-exec-error-output-check.py
+  wires: [[system-exec-error-output-light, system-results, system-report]]
+- id: system-exec-error-output-light
+  type: ui-light
+  x: 1840
+  y: 1040
+  config:
+    name: Exec error output
+    group: Tests
+    label: Files & Exec · Exec error output
+    property: ok
+  wires: []
+- id: system-exec-quotes-the-payload-in
+  type: inject
+  x: 0
+  y: 1130
+  config:
+    name: Exec quotes the payload
+    once: true
+    payload: '"a; echo b"'
+  wires: [[system-exec-quotes-the-payload-n0]]
+- id: system-exec-quotes-the-payload-n0
+  type: exec
+  x: 230
+  y: 1130
+  config:
+    shell: true
+  wires: [[system-exec-quotes-the-payload-check], [], []]
+- id: system-exec-quotes-the-payload-check
+  type: function
+  x: 1610
+  y: 1130
+  config:
+    name: 'check: Exec quotes the payload'
+    code:
+      $file: system/system-exec-quotes-the-payload-check.py
+  wires: [[system-exec-quotes-the-payload-light, system-results, system-report]]
+- id: system-exec-quotes-the-payload-light
+  type: ui-light
+  x: 1840
+  y: 1130
+  config:
+    name: Exec quotes the payload
+    group: Tests
+    label: Files & Exec · Exec quotes the payload
+    property: ok
+  wires: []
+- id: system-exec-streams-lines-in
+  type: inject
+  x: 0
+  y: 1220
+  config:
+    name: Exec streams lines
+    once: true
+    payload: '0'
+  wires: [[system-exec-streams-lines-n0]]
+- id: system-exec-streams-lines-n0
+  type: exec
+  x: 230
+  y: 1220
+  config:
+    command: printf 'a\nb\n'
+    append_payload: false
+    mode: stream
+  wires: [[system-exec-streams-lines-check], [], []]
+- id: system-exec-streams-lines-check
+  type: function
+  x: 1610
+  y: 1220
+  config:
+    name: 'check: Exec streams lines'
+    code:
+      $file: system/system-exec-streams-lines-check.py
+  wires: [[system-exec-streams-lines-light, system-results, system-report]]
+- id: system-exec-streams-lines-light
+  type: ui-light
+  x: 1840
+  y: 1220
+  config:
+    name: Exec streams lines
+    group: Tests
+    label: Files & Exec · Exec streams lines
+    property: ok
+  wires: []
+- id: system-exec-timeout-in
+  type: inject
+  x: 0
+  y: 1310
+  config:
+    name: Exec timeout
+    once: true
+    payload: '0'
+  wires: [[system-exec-timeout-n0]]
+- id: system-exec-timeout-n0
+  type: exec
+  x: 230
+  y: 1310
+  config:
+    command: sleep 5
+    append_payload: false
+    timeout: 0.3
+  wires: [[], [], [system-exec-timeout-check]]
+- id: system-exec-timeout-check
+  type: function
+  x: 1610
+  y: 1310
+  config:
+    name: 'check: Exec timeout'
+    code:
+      $file: system/system-exec-timeout-check.py
+  wires: [[system-exec-timeout-light, system-results, system-report]]
+- id: system-exec-timeout-light
+  type: ui-light
+  x: 1840
+  y: 1310
+  config:
+    name: Exec timeout
+    group: Tests
+    label: Files & Exec · Exec timeout
+    property: ok
+  wires: []

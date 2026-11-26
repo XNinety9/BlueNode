@@ -1,62 +1,365 @@
 id: links
 label: Links
 nodes:
+- id: links-about
+  type: comment
+  x: 0
+  y: -90
+  config:
+    name: Links
+    text: Link out → Link in in the same tab or another one; Link call waits for the answer of a Link
+      out in return mode (the called parts are in the tab Links (called)).
+  wires: []
 - id: links-results
   type: debug
-  x: 810
-  y: 0
+  x: 1840
+  y: -90
   config:
     name: Results
   wires: []
-- id: links-send-in
+- id: links-report
+  type: link-out
+  x: 2070
+  y: -90
+  config:
+    name: to the summary
+    channel: node-tests-results
+  wires: []
+- id: links-link-in-the-same-tab-in
   type: inject
   x: 0
   y: 0
   config:
-    name: Link to another tab
-    payload: '"hello"'
+    name: Link in the same tab
     once: true
-  wires: [[links-send-out]]
-- id: links-send-out
+    payload: '"here"'
+  wires: [[links-link-in-the-same-tab-n0]]
+- id: links-link-in-the-same-tab-n0
   type: link-out
-  x: 270
+  x: 230
   y: 0
   config:
-    channel: test-cross-tab
+    channel: node-tests-same
+  wires: []
+- id: links-link-in-the-same-tab-n1
+  type: link-in
+  x: 460
+  y: 0
+  config:
+    channel: node-tests-same
+  wires: [[links-link-in-the-same-tab-check]]
+- id: links-link-in-the-same-tab-check
+  type: function
+  x: 1610
+  y: 0
+  config:
+    name: 'check: Link in the same tab'
+    code:
+      $file: links/links-link-in-the-same-tab-check.py
+  wires: [[links-link-in-the-same-tab-light, links-results, links-report]]
+- id: links-link-in-the-same-tab-light
+  type: ui-light
+  x: 1840
+  y: 0
+  config:
+    name: Link in the same tab
+    group: Tests
+    label: Links · Link in the same tab
+    property: ok
+  wires: []
+- id: links-link-to-another-tab-in
+  type: inject
+  x: 0
+  y: 90
+  config:
+    name: Link to another tab
+    once: true
+    payload: '"hello"'
+  wires: [[links-link-to-another-tab-n0]]
+- id: links-link-to-another-tab-n0
+  type: link-out
+  x: 230
+  y: 90
+  config:
+    channel: node-tests-cross-tab
+  wires: []
+- id: links-link-to-another-tab-n1
+  type: link-in
+  x: 460
+  y: 90
+  config:
+    channel: node-tests-cross-tab-back
+  wires: [[links-link-to-another-tab-check]]
+- id: links-link-to-another-tab-check
+  type: function
+  x: 1610
+  y: 90
+  config:
+    name: 'check: Link to another tab'
+    code:
+      $file: links/links-link-to-another-tab-check.py
+  wires: [[links-link-to-another-tab-light, links-results, links-report]]
+- id: links-link-to-another-tab-light
+  type: ui-light
+  x: 1840
+  y: 90
+  config:
+    name: Link to another tab
+    group: Tests
+    label: Links · Link to another tab
+    property: ok
+  wires: []
+- id: links-each-link-in-gets-a-copy-in
+  type: inject
+  x: 0
+  y: 180
+  config:
+    name: Each Link in gets a copy
+    once: true
+    payload: '7'
+  wires: [[links-each-link-in-gets-a-copy-n0]]
+- id: links-each-link-in-gets-a-copy-n0
+  type: link-out
+  x: 230
+  y: 180
+  config:
+    channel: node-tests-fan
+  wires: []
+- id: links-each-link-in-gets-a-copy-n1
+  type: link-in
+  x: 460
+  y: 180
+  config:
+    channel: node-tests-fan
+  wires: [[links-each-link-in-gets-a-copy-check]]
+- id: links-each-link-in-gets-a-copy-n2
+  type: link-in
+  x: 460
+  y: 250
+  config:
+    channel: node-tests-fan
+  wires: [[links-each-link-in-gets-a-copy-check]]
+- id: links-each-link-in-gets-a-copy-check
+  type: function
+  x: 1610
+  y: 180
+  config:
+    name: 'check: Each Link in gets a copy'
+    code:
+      $file: links/links-each-link-in-gets-a-copy-check.py
+  wires: [[links-each-link-in-gets-a-copy-light, links-results, links-report]]
+- id: links-each-link-in-gets-a-copy-light
+  type: ui-light
+  x: 1840
+  y: 180
+  config:
+    name: Each Link in gets a copy
+    group: Tests
+    label: Links · Each Link in gets a copy
+    property: ok
   wires: []
 - id: links-link-call-answers-in
   type: inject
   x: 0
-  y: 84
+  y: 340
   config:
     name: Link call answers
-    payload: '21'
     once: true
-  wires: [[links-link-call-answers-0]]
-- id: links-link-call-answers-0
+    payload: '21'
+  wires: [[links-link-call-answers-n0]]
+- id: links-link-call-answers-n0
   type: link-call
-  x: 270
-  y: 84
+  x: 230
+  y: 340
   config:
-    channel: test-double
+    channel: node-tests-double
     timeout: 5
   wires: [[links-link-call-answers-check]]
 - id: links-link-call-answers-check
   type: function
-  x: 540
-  y: 0
+  x: 1610
+  y: 340
   config:
     name: 'check: Link call answers'
     code:
       $file: links/links-link-call-answers-check.py
-  wires: [[links-link-call-answers-light, links-results]]
+  wires: [[links-link-call-answers-light, links-results, links-report]]
 - id: links-link-call-answers-light
   type: ui-light
-  x: 810
-  y: 84
+  x: 1840
+  y: 340
   config:
     name: Link call answers
     group: Tests
     label: Links · Link call answers
+    property: ok
+  wires: []
+- id: links-link-call-to-msg-target-in
+  type: inject
+  x: 0
+  y: 430
+  config:
+    name: Link call to msg.target
+    once: true
+    payload: 'null'
+  wires: [[links-link-call-to-msg-target-feed]]
+- id: links-link-call-to-msg-target-feed
+  type: function
+  x: 230
+  y: 430
+  config:
+    name: feed
+    code:
+      $file: links/links-link-call-to-msg-target-feed.py
+  wires: [[links-link-call-to-msg-target-n0]]
+- id: links-link-call-to-msg-target-n0
+  type: link-call
+  x: 460
+  y: 430
+  config:
+    timeout: 5
+  wires: [[links-link-call-to-msg-target-check]]
+- id: links-link-call-to-msg-target-check
+  type: function
+  x: 1610
+  y: 430
+  config:
+    name: 'check: Link call to msg.target'
+    code:
+      $file: links/links-link-call-to-msg-target-check.py
+  wires: [[links-link-call-to-msg-target-light, links-results, links-report]]
+- id: links-link-call-to-msg-target-light
+  type: ui-light
+  x: 1840
+  y: 430
+  config:
+    name: Link call to msg.target
+    group: Tests
+    label: Links · Link call to msg.target
+    property: ok
+  wires: []
+- id: links-nested-link-calls-in
+  type: inject
+  x: 0
+  y: 520
+  config:
+    name: Nested link calls
+    once: true
+    payload: '3'
+  wires: [[links-nested-link-calls-n0]]
+- id: links-nested-link-calls-n0
+  type: link-call
+  x: 230
+  y: 520
+  config:
+    channel: node-tests-quad
+    timeout: 5
+  wires: [[links-nested-link-calls-check]]
+- id: links-nested-link-calls-check
+  type: function
+  x: 1610
+  y: 520
+  config:
+    name: 'check: Nested link calls'
+    code:
+      $file: links/links-nested-link-calls-check.py
+  wires: [[links-nested-link-calls-light, links-results, links-report]]
+- id: links-nested-link-calls-light
+  type: ui-light
+  x: 1840
+  y: 520
+  config:
+    name: Nested link calls
+    group: Tests
+    label: Links · Nested link calls
+    property: ok
+  wires: []
+- id: links-complete-after-a-link-call-in
+  type: inject
+  x: 0
+  y: 610
+  config:
+    name: Complete after a link call
+    once: true
+    payload: '1'
+  wires: [[links-complete-after-a-link-call-call]]
+- id: links-complete-after-a-link-call-call
+  type: link-call
+  x: 230
+  y: 610
+  config:
+    channel: node-tests-double
+    timeout: 5
+  wires: [[]]
+- id: links-complete-after-a-link-call-n1
+  type: complete
+  x: 460
+  y: 610
+  config:
+    nodes:
+    - links-complete-after-a-link-call-call
+  wires: [[links-complete-after-a-link-call-check]]
+- id: links-complete-after-a-link-call-check
+  type: function
+  x: 1610
+  y: 610
+  config:
+    name: 'check: Complete after a link call'
+    code:
+      $file: links/links-complete-after-a-link-call-check.py
+  wires: [[links-complete-after-a-link-call-light, links-results, links-report]]
+- id: links-complete-after-a-link-call-light
+  type: ui-light
+  x: 1840
+  y: 610
+  config:
+    name: Complete after a link call
+    group: Tests
+    label: Links · Complete after a link call
+    property: ok
+  wires: []
+- id: links-link-call-times-out-in
+  type: inject
+  x: 0
+  y: 700
+  config:
+    name: Link call times out
+    once: true
+    payload: 'null'
+  wires: [[links-link-call-times-out-bad]]
+- id: links-link-call-times-out-bad
+  type: link-call
+  x: 230
+  y: 700
+  config:
+    channel: node-tests-silent
+    timeout: 0.2
+  wires: [[]]
+- id: links-link-call-times-out-n1
+  type: catch
+  x: 460
+  y: 700
+  config:
+    scope: selected nodes
+    nodes:
+    - links-link-call-times-out-bad
+  wires: [[links-link-call-times-out-check]]
+- id: links-link-call-times-out-check
+  type: function
+  x: 1610
+  y: 700
+  config:
+    name: 'check: Link call times out'
+    code:
+      $file: links/links-link-call-times-out-check.py
+  wires: [[links-link-call-times-out-light, links-results, links-report]]
+- id: links-link-call-times-out-light
+  type: ui-light
+  x: 1840
+  y: 700
+  config:
+    name: Link call times out
+    group: Tests
+    label: Links · Link call times out
     property: ok
   wires: []

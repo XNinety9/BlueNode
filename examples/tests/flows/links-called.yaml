@@ -1,0 +1,86 @@
+id: links-called
+label: Links (called)
+nodes:
+- id: links-called-about
+  type: comment
+  x: 0
+  y: -90
+  config:
+    name: Links (called)
+    text: 'What the tab Links calls: a Link in receiving from the other tab, and called parts that answer.'
+  wires: []
+- id: links-called-fx0-n0
+  type: link-in
+  x: 0
+  y: 0
+  config:
+    channel: node-tests-silent
+    name: never answers
+  wires: [[]]
+- id: links-called-fx1-n0
+  type: link-in
+  x: 0
+  y: 90
+  config:
+    channel: node-tests-double
+  wires: [[links-called-fx1-n1]]
+- id: links-called-fx1-n1
+  type: function
+  x: 230
+  y: 90
+  config:
+    name: double
+    code:
+      $file: links-called/links-called-fx1-n1.py
+  wires: [[links-called-fx1-n2]]
+- id: links-called-fx1-n2
+  type: link-out
+  x: 460
+  y: 90
+  config:
+    mode: return
+  wires: []
+- id: links-called-fx2-n0
+  type: link-in
+  x: 0
+  y: 180
+  config:
+    channel: node-tests-quad
+  wires: [[links-called-fx2-n1]]
+- id: links-called-fx2-n1
+  type: link-call
+  x: 230
+  y: 180
+  config:
+    channel: node-tests-double
+    timeout: 5
+  wires: [[links-called-fx2-n2]]
+- id: links-called-fx2-n2
+  type: link-call
+  x: 460
+  y: 180
+  config:
+    channel: node-tests-double
+    timeout: 5
+  wires: [[links-called-fx2-n3]]
+- id: links-called-fx2-n3
+  type: link-out
+  x: 690
+  y: 180
+  config:
+    mode: return
+  wires: []
+- id: links-called-fx3-n0
+  type: link-in
+  x: 0
+  y: 270
+  config:
+    channel: node-tests-cross-tab
+  wires: [[links-called-fx3-n1]]
+- id: links-called-fx3-n1
+  type: link-out
+  x: 230
+  y: 270
+  config:
+    channel: node-tests-cross-tab-back
+  wires: []

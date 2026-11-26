@@ -1,0 +1,17 @@
+id: node-tests-fail
+label: Fail (test)
+icon: boxes
+params: []
+nodes:
+- id: node-tests-fail-n0
+  type: subflow-in
+  x: 0
+  y: 0
+  config: {}
+  wires: [[node-tests-fail-n1]]
+- id: node-tests-fail-n1
+  type: range
+  x: 230
+  y: 0
+  config: {}
+  wires: []

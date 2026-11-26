@@ -1,0 +1,67 @@
+id: catch-all
+label: Catch all
+nodes:
+- id: catch-all-about
+  type: comment
+  x: 0
+  y: -90
+  config:
+    name: Catch all
+    text: 'A Catch node of scope ''all nodes'' gets the errors of every node of its tab: this tab has
+      only one failing node.'
+  wires: []
+- id: catch-all-results
+  type: debug
+  x: 1840
+  y: -90
+  config:
+    name: Results
+  wires: []
+- id: catch-all-report
+  type: link-out
+  x: 2070
+  y: -90
+  config:
+    name: to the summary
+    channel: node-tests-results
+  wires: []
+- id: catch-all-catch-every-node-of-the-tab-in
+  type: inject
+  x: 0
+  y: 0
+  config:
+    name: Catch every node of the tab
+    once: true
+    payload: '"x"'
+  wires: [[catch-all-catch-every-node-of-the-tab-bad]]
+- id: catch-all-catch-every-node-of-the-tab-bad
+  type: range
+  x: 230
+  y: 0
+  config: {}
+  wires: [[]]
+- id: catch-all-catch-every-node-of-the-tab-n1
+  type: catch
+  x: 460
+  y: 0
+  config: {}
+  wires: [[catch-all-catch-every-node-of-the-tab-check]]
+- id: catch-all-catch-every-node-of-the-tab-check
+  type: function
+  x: 1610
+  y: 0
+  config:
+    name: 'check: Catch every node of the tab'
+    code:
+      $file: catch-all/catch-all-catch-every-node-of-the-tab-check.py
+  wires: [[catch-all-catch-every-node-of-the-tab-light, catch-all-results, catch-all-report]]
+- id: catch-all-catch-every-node-of-the-tab-light
+  type: ui-light
+  x: 1840
+  y: 0
+  config:
+    name: Catch every node of the tab
+    group: Tests
+    label: Catch all · Catch every node of the tab
+    property: ok
+  wires: []

@@ -1,0 +1,286 @@
+id: template
+label: Template
+nodes:
+- id: template-about
+  type: comment
+  x: 0
+  y: -90
+  config:
+    name: Template
+    text: Jinja2 templates rendered with the message, as text, JSON or YAML.
+  wires: []
+- id: template-results
+  type: debug
+  x: 1840
+  y: -90
+  config:
+    name: Results
+  wires: []
+- id: template-report
+  type: link-out
+  x: 2070
+  y: -90
+  config:
+    name: to the summary
+    channel: node-tests-results
+  wires: []
+- id: template-text-in
+  type: inject
+  x: 0
+  y: 0
+  config:
+    name: Text
+    once: true
+    payload: '21'
+  wires: [[template-text-n0]]
+- id: template-text-n0
+  type: template
+  x: 230
+  y: 0
+  config: {}
+  wires: [[template-text-check]]
+- id: template-text-check
+  type: function
+  x: 1610
+  y: 0
+  config:
+    name: 'check: Text'
+    code:
+      $file: template/template-text-check.py
+  wires: [[template-text-light, template-results, template-report]]
+- id: template-text-light
+  type: ui-light
+  x: 1840
+  y: 0
+  config:
+    name: Text
+    group: Tests
+    label: Template · Text
+    property: ok
+  wires: []
+- id: template-topic-and-payload-in
+  type: inject
+  x: 0
+  y: 90
+  config:
+    name: Topic and payload
+    once: true
+    payload: '1'
+    topic: t
+  wires: [[template-topic-and-payload-n0]]
+- id: template-topic-and-payload-n0
+  type: template
+  x: 230
+  y: 90
+  config:
+    template: '{{ topic }}={{ payload }}'
+  wires: [[template-topic-and-payload-check]]
+- id: template-topic-and-payload-check
+  type: function
+  x: 1610
+  y: 90
+  config:
+    name: 'check: Topic and payload'
+    code:
+      $file: template/template-topic-and-payload-check.py
+  wires: [[template-topic-and-payload-light, template-results, template-report]]
+- id: template-topic-and-payload-light
+  type: ui-light
+  x: 1840
+  y: 90
+  config:
+    name: Topic and payload
+    group: Tests
+    label: Template · Topic and payload
+    property: ok
+  wires: []
+- id: template-missing-property-is-empty-in
+  type: inject
+  x: 0
+  y: 180
+  config:
+    name: Missing property is empty
+    once: true
+    payload: '1'
+  wires: [[template-missing-property-is-empty-n0]]
+- id: template-missing-property-is-empty-n0
+  type: template
+  x: 230
+  y: 180
+  config:
+    template: '[{{ nothing }}]'
+  wires: [[template-missing-property-is-empty-check]]
+- id: template-missing-property-is-empty-check
+  type: function
+  x: 1610
+  y: 180
+  config:
+    name: 'check: Missing property is empty'
+    code:
+      $file: template/template-missing-property-is-empty-check.py
+  wires: [[template-missing-property-is-empty-light, template-results, template-report]]
+- id: template-missing-property-is-empty-light
+  type: ui-light
+  x: 1840
+  y: 180
+  config:
+    name: Missing property is empty
+    group: Tests
+    label: Template · Missing property is empty
+    property: ok
+  wires: []
+- id: template-tojson-filter-in
+  type: inject
+  x: 0
+  y: 270
+  config:
+    name: tojson filter
+    once: true
+    payload: '{"a": 1}'
+  wires: [[template-tojson-filter-n0]]
+- id: template-tojson-filter-n0
+  type: template
+  x: 230
+  y: 270
+  config:
+    template: '{{ payload | tojson }}'
+  wires: [[template-tojson-filter-check]]
+- id: template-tojson-filter-check
+  type: function
+  x: 1610
+  y: 270
+  config:
+    name: 'check: tojson filter'
+    code:
+      $file: template/template-tojson-filter-check.py
+  wires: [[template-tojson-filter-light, template-results, template-report]]
+- id: template-tojson-filter-light
+  type: ui-light
+  x: 1840
+  y: 270
+  config:
+    name: tojson filter
+    group: Tests
+    label: Template · tojson filter
+    property: ok
+  wires: []
+- id: template-json-output-in
+  type: inject
+  x: 0
+  y: 360
+  config:
+    name: JSON output
+    once: true
+    payload: '21.5'
+    topic: home/kitchen
+  wires: [[template-json-output-n0]]
+- id: template-json-output-n0
+  type: template
+  x: 230
+  y: 360
+  config:
+    format: json
+    template: '{"temp": {{ payload }}, "topic": "{{ topic }}"}'
+  wires: [[template-json-output-check]]
+- id: template-json-output-check
+  type: function
+  x: 1610
+  y: 360
+  config:
+    name: 'check: JSON output'
+    code:
+      $file: template/template-json-output-check.py
+  wires: [[template-json-output-light, template-results, template-report]]
+- id: template-json-output-light
+  type: ui-light
+  x: 1840
+  y: 360
+  config:
+    name: JSON output
+    group: Tests
+    label: Template · JSON output
+    property: ok
+  wires: []
+- id: template-yaml-output-in
+  type: inject
+  x: 0
+  y: 450
+  config:
+    name: YAML output
+    once: true
+    payload: '3'
+  wires: [[template-yaml-output-n0]]
+- id: template-yaml-output-n0
+  type: template
+  x: 230
+  y: 450
+  config:
+    format: yaml
+    template: |-
+      a: {{ payload }}
+      b: [1, 2]
+  wires: [[template-yaml-output-check]]
+- id: template-yaml-output-check
+  type: function
+  x: 1610
+  y: 450
+  config:
+    name: 'check: YAML output'
+    code:
+      $file: template/template-yaml-output-check.py
+  wires: [[template-yaml-output-light, template-results, template-report]]
+- id: template-yaml-output-light
+  type: ui-light
+  x: 1840
+  y: 450
+  config:
+    name: YAML output
+    group: Tests
+    label: Template · YAML output
+    property: ok
+  wires: []
+- id: template-invalid-json-is-an-error-in
+  type: inject
+  x: 0
+  y: 540
+  config:
+    name: Invalid JSON is an error
+    once: true
+    payload: '"not json"'
+  wires: [[template-invalid-json-is-an-error-bad]]
+- id: template-invalid-json-is-an-error-bad
+  type: template
+  x: 230
+  y: 540
+  config:
+    format: json
+    template: '{{ payload }}'
+  wires: [[]]
+- id: template-invalid-json-is-an-error-n1
+  type: catch
+  x: 460
+  y: 540
+  config:
+    scope: selected nodes
+    nodes:
+    - template-invalid-json-is-an-error-bad
+  wires: [[template-invalid-json-is-an-error-check]]
+- id: template-invalid-json-is-an-error-check
+  type: function
+  x: 1610
+  y: 540
+  config:
+    name: 'check: Invalid JSON is an error'
+    code:
+      $file: template/template-invalid-json-is-an-error-check.py
+  wires: [[template-invalid-json-is-an-error-light, template-results, template-report]]
+- id: template-invalid-json-is-an-error-light
+  type: ui-light
+  x: 1840
+  y: 540
+  config:
+    name: Invalid JSON is an error
+    group: Tests
+    label: Template · Invalid JSON is an error
+    property: ok
+  wires: []

@@ -1,0 +1,1015 @@
+id: sequence
+label: Split, Join, Sort, Batch
+nodes:
+- id: sequence-about
+  type: comment
+  x: 0
+  y: -90
+  config:
+    name: Split, Join, Sort, Batch
+    text: 'Sequences of messages: split a value, rebuild it, sort it, group it.'
+  wires: []
+- id: sequence-results
+  type: debug
+  x: 1840
+  y: -90
+  config:
+    name: Results
+  wires: []
+- id: sequence-report
+  type: link-out
+  x: 2070
+  y: -90
+  config:
+    name: to the summary
+    channel: node-tests-results
+  wires: []
+- id: sequence-text-split-then-joined-in
+  type: inject
+  x: 0
+  y: 0
+  config:
+    name: Text split then joined
+    once: true
+    payload: '"a,b,c"'
+  wires: [[sequence-text-split-then-joined-n0]]
+- id: sequence-text-split-then-joined-n0
+  type: split
+  x: 230
+  y: 0
+  config:
+    separator: ','
+  wires: [[sequence-text-split-then-joined-n1]]
+- id: sequence-text-split-then-joined-n1
+  type: join
+  x: 460
+  y: 0
+  config: {}
+  wires: [[sequence-text-split-then-joined-check]]
+- id: sequence-text-split-then-joined-check
+  type: function
+  x: 1610
+  y: 0
+  config:
+    name: 'check: Text split then joined'
+    code:
+      $file: sequence/sequence-text-split-then-joined-check.py
+  wires: [[sequence-text-split-then-joined-light, sequence-results, sequence-report]]
+- id: sequence-text-split-then-joined-light
+  type: ui-light
+  x: 1840
+  y: 0
+  config:
+    name: Text split then joined
+    group: Tests
+    label: Split, Join, Sort, Batch · Text split then joined
+    property: ok
+  wires: []
+- id: sequence-text-split-by-line-in
+  type: inject
+  x: 0
+  y: 90
+  config:
+    name: Text split by line
+    once: true
+    payload: '"a\nb"'
+  wires: [[sequence-text-split-by-line-n0]]
+- id: sequence-text-split-by-line-n0
+  type: split
+  x: 230
+  y: 90
+  config: {}
+  wires: [[sequence-text-split-by-line-check]]
+- id: sequence-text-split-by-line-check
+  type: function
+  x: 1610
+  y: 90
+  config:
+    name: 'check: Text split by line'
+    code:
+      $file: sequence/sequence-text-split-by-line-check.py
+  wires: [[sequence-text-split-by-line-light, sequence-results, sequence-report]]
+- id: sequence-text-split-by-line-light
+  type: ui-light
+  x: 1840
+  y: 90
+  config:
+    name: Text split by line
+    group: Tests
+    label: Split, Join, Sort, Batch · Text split by line
+    property: ok
+  wires: []
+- id: sequence-text-split-by-length-in
+  type: inject
+  x: 0
+  y: 180
+  config:
+    name: Text split by length
+    once: true
+    payload: '"abcde"'
+  wires: [[sequence-text-split-by-length-n0]]
+- id: sequence-text-split-by-length-n0
+  type: split
+  x: 230
+  y: 180
+  config:
+    text_by: length
+    text_length: 2
+  wires: [[sequence-text-split-by-length-check]]
+- id: sequence-text-split-by-length-check
+  type: function
+  x: 1610
+  y: 180
+  config:
+    name: 'check: Text split by length'
+    code:
+      $file: sequence/sequence-text-split-by-length-check.py
+  wires: [[sequence-text-split-by-length-light, sequence-results, sequence-report]]
+- id: sequence-text-split-by-length-light
+  type: ui-light
+  x: 1840
+  y: 180
+  config:
+    name: Text split by length
+    group: Tests
+    label: Split, Join, Sort, Batch · Text split by length
+    property: ok
+  wires: []
+- id: sequence-array-split-then-joined-in
+  type: inject
+  x: 0
+  y: 270
+  config:
+    name: Array split then joined
+    once: true
+    payload: '[1, 2, 3]'
+  wires: [[sequence-array-split-then-joined-n0]]
+- id: sequence-array-split-then-joined-n0
+  type: split
+  x: 230
+  y: 270
+  config: {}
+  wires: [[sequence-array-split-then-joined-n1]]
+- id: sequence-array-split-then-joined-n1
+  type: join
+  x: 460
+  y: 270
+  config: {}
+  wires: [[sequence-array-split-then-joined-check]]
+- id: sequence-array-split-then-joined-check
+  type: function
+  x: 1610
+  y: 270
+  config:
+    name: 'check: Array split then joined'
+    code:
+      $file: sequence/sequence-array-split-then-joined-check.py
+  wires: [[sequence-array-split-then-joined-light, sequence-results, sequence-report]]
+- id: sequence-array-split-then-joined-light
+  type: ui-light
+  x: 1840
+  y: 270
+  config:
+    name: Array split then joined
+    group: Tests
+    label: Split, Join, Sort, Batch · Array split then joined
+    property: ok
+  wires: []
+- id: sequence-array-in-chunks-in
+  type: inject
+  x: 0
+  y: 360
+  config:
+    name: Array in chunks
+    once: true
+    payload: '[1, 2, 3, 4, 5]'
+  wires: [[sequence-array-in-chunks-n0]]
+- id: sequence-array-in-chunks-n0
+  type: split
+  x: 230
+  y: 360
+  config:
+    array_length: 2
+  wires: [[sequence-array-in-chunks-check]]
+- id: sequence-array-in-chunks-check
+  type: function
+  x: 1610
+  y: 360
+  config:
+    name: 'check: Array in chunks'
+    code:
+      $file: sequence/sequence-array-in-chunks-check.py
+  wires: [[sequence-array-in-chunks-light, sequence-results, sequence-report]]
+- id: sequence-array-in-chunks-light
+  type: ui-light
+  x: 1840
+  y: 360
+  config:
+    name: Array in chunks
+    group: Tests
+    label: Split, Join, Sort, Batch · Array in chunks
+    property: ok
+  wires: []
+- id: sequence-split-parts-in
+  type: inject
+  x: 0
+  y: 450
+  config:
+    name: Split parts
+    once: true
+    payload: '["x", "y"]'
+  wires: [[sequence-split-parts-n0]]
+- id: sequence-split-parts-n0
+  type: split
+  x: 230
+  y: 450
+  config: {}
+  wires: [[sequence-split-parts-check]]
+- id: sequence-split-parts-check
+  type: function
+  x: 1610
+  y: 450
+  config:
+    name: 'check: Split parts'
+    code:
+      $file: sequence/sequence-split-parts-check.py
+  wires: [[sequence-split-parts-light, sequence-results, sequence-report]]
+- id: sequence-split-parts-light
+  type: ui-light
+  x: 1840
+  y: 450
+  config:
+    name: Split parts
+    group: Tests
+    label: Split, Join, Sort, Batch · Split parts
+    property: ok
+  wires: []
+- id: sequence-object-split-then-joined-in
+  type: inject
+  x: 0
+  y: 540
+  config:
+    name: Object split then joined
+    once: true
+    payload: '{"x": 1, "y": 2}'
+  wires: [[sequence-object-split-then-joined-n0]]
+- id: sequence-object-split-then-joined-n0
+  type: split
+  x: 230
+  y: 540
+  config: {}
+  wires: [[sequence-object-split-then-joined-n1]]
+- id: sequence-object-split-then-joined-n1
+  type: join
+  x: 460
+  y: 540
+  config: {}
+  wires: [[sequence-object-split-then-joined-check]]
+- id: sequence-object-split-then-joined-check
+  type: function
+  x: 1610
+  y: 540
+  config:
+    name: 'check: Object split then joined'
+    code:
+      $file: sequence/sequence-object-split-then-joined-check.py
+  wires: [[sequence-object-split-then-joined-light, sequence-results, sequence-report]]
+- id: sequence-object-split-then-joined-light
+  type: ui-light
+  x: 1840
+  y: 540
+  config:
+    name: Object split then joined
+    group: Tests
+    label: Split, Join, Sort, Batch · Object split then joined
+    property: ok
+  wires: []
+- id: sequence-object-keys-to-the-topic-in
+  type: inject
+  x: 0
+  y: 630
+  config:
+    name: Object keys to the topic
+    once: true
+    payload: '{"x": 1, "y": 2}'
+  wires: [[sequence-object-keys-to-the-topic-n0]]
+- id: sequence-object-keys-to-the-topic-n0
+  type: split
+  x: 230
+  y: 630
+  config: {}
+  wires: [[sequence-object-keys-to-the-topic-check]]
+- id: sequence-object-keys-to-the-topic-check
+  type: function
+  x: 1610
+  y: 630
+  config:
+    name: 'check: Object keys to the topic'
+    code:
+      $file: sequence/sequence-object-keys-to-the-topic-check.py
+  wires: [[sequence-object-keys-to-the-topic-light, sequence-results, sequence-report]]
+- id: sequence-object-keys-to-the-topic-light
+  type: ui-light
+  x: 1840
+  y: 630
+  config:
+    name: Object keys to the topic
+    group: Tests
+    label: Split, Join, Sort, Batch · Object keys to the topic
+    property: ok
+  wires: []
+- id: sequence-nested-split-and-join-in
+  type: inject
+  x: 0
+  y: 720
+  config:
+    name: Nested split and join
+    once: true
+    payload: '[[1, 2], [3]]'
+  wires: [[sequence-nested-split-and-join-n0]]
+- id: sequence-nested-split-and-join-n0
+  type: split
+  x: 230
+  y: 720
+  config: {}
+  wires: [[sequence-nested-split-and-join-n1]]
+- id: sequence-nested-split-and-join-n1
+  type: split
+  x: 460
+  y: 720
+  config: {}
+  wires: [[sequence-nested-split-and-join-n2]]
+- id: sequence-nested-split-and-join-n2
+  type: join
+  x: 690
+  y: 720
+  config: {}
+  wires: [[sequence-nested-split-and-join-n3]]
+- id: sequence-nested-split-and-join-n3
+  type: join
+  x: 920
+  y: 720
+  config: {}
+  wires: [[sequence-nested-split-and-join-check]]
+- id: sequence-nested-split-and-join-check
+  type: function
+  x: 1610
+  y: 720
+  config:
+    name: 'check: Nested split and join'
+    code:
+      $file: sequence/sequence-nested-split-and-join-check.py
+  wires: [[sequence-nested-split-and-join-light, sequence-results, sequence-report]]
+- id: sequence-nested-split-and-join-light
+  type: ui-light
+  x: 1840
+  y: 720
+  config:
+    name: Nested split and join
+    group: Tests
+    label: Split, Join, Sort, Batch · Nested split and join
+    property: ok
+  wires: []
+- id: sequence-manual-join-of-3-in
+  type: inject
+  x: 0
+  y: 810
+  config:
+    name: Manual join of 3
+    once: true
+    payload: '[4, 5, 6]'
+  wires: [[sequence-manual-join-of-3-n0]]
+- id: sequence-manual-join-of-3-n0
+  type: split
+  x: 230
+  y: 810
+  config: {}
+  wires: [[sequence-manual-join-of-3-n1]]
+- id: sequence-manual-join-of-3-n1
+  type: join
+  x: 460
+  y: 810
+  config:
+    mode: manual
+    count: 3
+  wires: [[sequence-manual-join-of-3-check]]
+- id: sequence-manual-join-of-3-check
+  type: function
+  x: 1610
+  y: 810
+  config:
+    name: 'check: Manual join of 3'
+    code:
+      $file: sequence/sequence-manual-join-of-3-check.py
+  wires: [[sequence-manual-join-of-3-light, sequence-results, sequence-report]]
+- id: sequence-manual-join-of-3-light
+  type: ui-light
+  x: 1840
+  y: 810
+  config:
+    name: Manual join of 3
+    group: Tests
+    label: Split, Join, Sort, Batch · Manual join of 3
+    property: ok
+  wires: []
+- id: sequence-manual-join-as-text-in
+  type: inject
+  x: 0
+  y: 900
+  config:
+    name: Manual join as text
+    once: true
+    payload: '["a", "b"]'
+  wires: [[sequence-manual-join-as-text-n0]]
+- id: sequence-manual-join-as-text-n0
+  type: split
+  x: 230
+  y: 900
+  config: {}
+  wires: [[sequence-manual-join-as-text-n1]]
+- id: sequence-manual-join-as-text-n1
+  type: join
+  x: 460
+  y: 900
+  config:
+    mode: manual
+    build: a text
+    joiner: '-'
+    count: 2
+  wires: [[sequence-manual-join-as-text-check]]
+- id: sequence-manual-join-as-text-check
+  type: function
+  x: 1610
+  y: 900
+  config:
+    name: 'check: Manual join as text'
+    code:
+      $file: sequence/sequence-manual-join-as-text-check.py
+  wires: [[sequence-manual-join-as-text-light, sequence-results, sequence-report]]
+- id: sequence-manual-join-as-text-light
+  type: ui-light
+  x: 1840
+  y: 900
+  config:
+    name: Manual join as text
+    group: Tests
+    label: Split, Join, Sort, Batch · Manual join as text
+    property: ok
+  wires: []
+- id: sequence-manual-join-as-object-in
+  type: inject
+  x: 0
+  y: 990
+  config:
+    name: Manual join as object
+    once: true
+    payload: 'null'
+  wires: [[sequence-manual-join-as-object-feed]]
+- id: sequence-manual-join-as-object-feed
+  type: function
+  x: 230
+  y: 990
+  config:
+    name: feed
+    code:
+      $file: sequence/sequence-manual-join-as-object-feed.py
+  wires: [[sequence-manual-join-as-object-n0]]
+- id: sequence-manual-join-as-object-n0
+  type: join
+  x: 460
+  y: 990
+  config:
+    mode: manual
+    build: an object
+    count: 2
+  wires: [[sequence-manual-join-as-object-check]]
+- id: sequence-manual-join-as-object-check
+  type: function
+  x: 1610
+  y: 990
+  config:
+    name: 'check: Manual join as object'
+    code:
+      $file: sequence/sequence-manual-join-as-object-check.py
+  wires: [[sequence-manual-join-as-object-light, sequence-results, sequence-report]]
+- id: sequence-manual-join-as-object-light
+  type: ui-light
+  x: 1840
+  y: 990
+  config:
+    name: Manual join as object
+    group: Tests
+    label: Split, Join, Sort, Batch · Manual join as object
+    property: ok
+  wires: []
+- id: sequence-manual-join-merged-in
+  type: inject
+  x: 0
+  y: 1080
+  config:
+    name: Manual join merged
+    once: true
+    payload: 'null'
+  wires: [[sequence-manual-join-merged-feed]]
+- id: sequence-manual-join-merged-feed
+  type: function
+  x: 230
+  y: 1080
+  config:
+    name: feed
+    code:
+      $file: sequence/sequence-manual-join-merged-feed.py
+  wires: [[sequence-manual-join-merged-n0]]
+- id: sequence-manual-join-merged-n0
+  type: join
+  x: 460
+  y: 1080
+  config:
+    mode: manual
+    build: a merged object
+    count: 2
+  wires: [[sequence-manual-join-merged-check]]
+- id: sequence-manual-join-merged-check
+  type: function
+  x: 1610
+  y: 1080
+  config:
+    name: 'check: Manual join merged'
+    code:
+      $file: sequence/sequence-manual-join-merged-check.py
+  wires: [[sequence-manual-join-merged-light, sequence-results, sequence-report]]
+- id: sequence-manual-join-merged-light
+  type: ui-light
+  x: 1840
+  y: 1080
+  config:
+    name: Manual join merged
+    group: Tests
+    label: Split, Join, Sort, Batch · Manual join merged
+    property: ok
+  wires: []
+- id: sequence-join-on-complete-in
+  type: inject
+  x: 0
+  y: 1170
+  config:
+    name: Join on complete
+    once: true
+    payload: 'null'
+  wires: [[sequence-join-on-complete-feed]]
+- id: sequence-join-on-complete-feed
+  type: function
+  x: 230
+  y: 1170
+  config:
+    name: feed
+    code:
+      $file: sequence/sequence-join-on-complete-feed.py
+  wires: [[sequence-join-on-complete-n0]]
+- id: sequence-join-on-complete-n0
+  type: join
+  x: 460
+  y: 1170
+  config:
+    mode: manual
+  wires: [[sequence-join-on-complete-check]]
+- id: sequence-join-on-complete-check
+  type: function
+  x: 1610
+  y: 1170
+  config:
+    name: 'check: Join on complete'
+    code:
+      $file: sequence/sequence-join-on-complete-check.py
+  wires: [[sequence-join-on-complete-light, sequence-results, sequence-report]]
+- id: sequence-join-on-complete-light
+  type: ui-light
+  x: 1840
+  y: 1170
+  config:
+    name: Join on complete
+    group: Tests
+    label: Split, Join, Sort, Batch · Join on complete
+    property: ok
+  wires: []
+- id: sequence-join-after-a-timeout-in
+  type: inject
+  x: 0
+  y: 1260
+  config:
+    name: Join after a timeout
+    once: true
+    payload: 'null'
+  wires: [[sequence-join-after-a-timeout-feed]]
+- id: sequence-join-after-a-timeout-feed
+  type: function
+  x: 230
+  y: 1260
+  config:
+    name: feed
+    code:
+      $file: sequence/sequence-join-after-a-timeout-feed.py
+  wires: [[sequence-join-after-a-timeout-n0]]
+- id: sequence-join-after-a-timeout-n0
+  type: join
+  x: 460
+  y: 1260
+  config:
+    mode: manual
+    timeout: 0.2
+  wires: [[sequence-join-after-a-timeout-check]]
+- id: sequence-join-after-a-timeout-check
+  type: function
+  x: 1610
+  y: 1260
+  config:
+    name: 'check: Join after a timeout'
+    code:
+      $file: sequence/sequence-join-after-a-timeout-check.py
+  wires: [[sequence-join-after-a-timeout-light, sequence-results, sequence-report]]
+- id: sequence-join-after-a-timeout-light
+  type: ui-light
+  x: 1840
+  y: 1260
+  config:
+    name: Join after a timeout
+    group: Tests
+    label: Split, Join, Sort, Batch · Join after a timeout
+    property: ok
+  wires: []
+- id: sequence-sort-a-list-in
+  type: inject
+  x: 0
+  y: 1350
+  config:
+    name: Sort a list
+    once: true
+    payload: '[3, 1, 2]'
+  wires: [[sequence-sort-a-list-n0]]
+- id: sequence-sort-a-list-n0
+  type: sort
+  x: 230
+  y: 1350
+  config: {}
+  wires: [[sequence-sort-a-list-check]]
+- id: sequence-sort-a-list-check
+  type: function
+  x: 1610
+  y: 1350
+  config:
+    name: 'check: Sort a list'
+    code:
+      $file: sequence/sequence-sort-a-list-check.py
+  wires: [[sequence-sort-a-list-light, sequence-results, sequence-report]]
+- id: sequence-sort-a-list-light
+  type: ui-light
+  x: 1840
+  y: 1350
+  config:
+    name: Sort a list
+    group: Tests
+    label: Split, Join, Sort, Batch · Sort a list
+    property: ok
+  wires: []
+- id: sequence-sort-by-key-descending-in
+  type: inject
+  x: 0
+  y: 1440
+  config:
+    name: Sort by key, descending
+    once: true
+    payload: '[{"t": 1}, {"t": 3}, {"t": 2}]'
+  wires: [[sequence-sort-by-key-descending-n0]]
+- id: sequence-sort-by-key-descending-n0
+  type: sort
+  x: 230
+  y: 1440
+  config:
+    key: t
+    order: descending
+  wires: [[sequence-sort-by-key-descending-check]]
+- id: sequence-sort-by-key-descending-check
+  type: function
+  x: 1610
+  y: 1440
+  config:
+    name: 'check: Sort by key, descending'
+    code:
+      $file: sequence/sequence-sort-by-key-descending-check.py
+  wires: [[sequence-sort-by-key-descending-light, sequence-results, sequence-report]]
+- id: sequence-sort-by-key-descending-light
+  type: ui-light
+  x: 1840
+  y: 1440
+  config:
+    name: Sort by key, descending
+    group: Tests
+    label: Split, Join, Sort, Batch · Sort by key, descending
+    property: ok
+  wires: []
+- id: sequence-sort-as-numbers-in
+  type: inject
+  x: 0
+  y: 1530
+  config:
+    name: Sort as numbers
+    once: true
+    payload: '["10", "9", "1"]'
+  wires: [[sequence-sort-as-numbers-n0]]
+- id: sequence-sort-as-numbers-n0
+  type: sort
+  x: 230
+  y: 1530
+  config:
+    as_numbers: true
+  wires: [[sequence-sort-as-numbers-check]]
+- id: sequence-sort-as-numbers-check
+  type: function
+  x: 1610
+  y: 1530
+  config:
+    name: 'check: Sort as numbers'
+    code:
+      $file: sequence/sequence-sort-as-numbers-check.py
+  wires: [[sequence-sort-as-numbers-light, sequence-results, sequence-report]]
+- id: sequence-sort-as-numbers-light
+  type: ui-light
+  x: 1840
+  y: 1530
+  config:
+    name: Sort as numbers
+    group: Tests
+    label: Split, Join, Sort, Batch · Sort as numbers
+    property: ok
+  wires: []
+- id: sequence-sort-mixed-types-in
+  type: inject
+  x: 0
+  y: 1620
+  config:
+    name: Sort mixed types
+    once: true
+    payload: '["b", 2, "a", 1]'
+  wires: [[sequence-sort-mixed-types-n0]]
+- id: sequence-sort-mixed-types-n0
+  type: sort
+  x: 230
+  y: 1620
+  config: {}
+  wires: [[sequence-sort-mixed-types-check]]
+- id: sequence-sort-mixed-types-check
+  type: function
+  x: 1610
+  y: 1620
+  config:
+    name: 'check: Sort mixed types'
+    code:
+      $file: sequence/sequence-sort-mixed-types-check.py
+  wires: [[sequence-sort-mixed-types-light, sequence-results, sequence-report]]
+- id: sequence-sort-mixed-types-light
+  type: ui-light
+  x: 1840
+  y: 1620
+  config:
+    name: Sort mixed types
+    group: Tests
+    label: Split, Join, Sort, Batch · Sort mixed types
+    property: ok
+  wires: []
+- id: sequence-missing-key-sorts-last-in
+  type: inject
+  x: 0
+  y: 1710
+  config:
+    name: Missing key sorts last
+    once: true
+    payload: '[{"t": 1}, {}, {"t": 2}]'
+  wires: [[sequence-missing-key-sorts-last-n0]]
+- id: sequence-missing-key-sorts-last-n0
+  type: sort
+  x: 230
+  y: 1710
+  config:
+    key: t
+    order: descending
+  wires: [[sequence-missing-key-sorts-last-check]]
+- id: sequence-missing-key-sorts-last-check
+  type: function
+  x: 1610
+  y: 1710
+  config:
+    name: 'check: Missing key sorts last'
+    code:
+      $file: sequence/sequence-missing-key-sorts-last-check.py
+  wires: [[sequence-missing-key-sorts-last-light, sequence-results, sequence-report]]
+- id: sequence-missing-key-sorts-last-light
+  type: ui-light
+  x: 1840
+  y: 1710
+  config:
+    name: Missing key sorts last
+    group: Tests
+    label: Split, Join, Sort, Batch · Missing key sorts last
+    property: ok
+  wires: []
+- id: sequence-sort-a-sequence-in
+  type: inject
+  x: 0
+  y: 1800
+  config:
+    name: Sort a sequence
+    once: true
+    payload: '[3, 1, 2]'
+  wires: [[sequence-sort-a-sequence-n0]]
+- id: sequence-sort-a-sequence-n0
+  type: split
+  x: 230
+  y: 1800
+  config: {}
+  wires: [[sequence-sort-a-sequence-n1]]
+- id: sequence-sort-a-sequence-n1
+  type: sort
+  x: 460
+  y: 1800
+  config:
+    target: a sequence of messages
+  wires: [[sequence-sort-a-sequence-n2]]
+- id: sequence-sort-a-sequence-n2
+  type: join
+  x: 690
+  y: 1800
+  config: {}
+  wires: [[sequence-sort-a-sequence-check]]
+- id: sequence-sort-a-sequence-check
+  type: function
+  x: 1610
+  y: 1800
+  config:
+    name: 'check: Sort a sequence'
+    code:
+      $file: sequence/sequence-sort-a-sequence-check.py
+  wires: [[sequence-sort-a-sequence-light, sequence-results, sequence-report]]
+- id: sequence-sort-a-sequence-light
+  type: ui-light
+  x: 1840
+  y: 1800
+  config:
+    name: Sort a sequence
+    group: Tests
+    label: Split, Join, Sort, Batch · Sort a sequence
+    property: ok
+  wires: []
+- id: sequence-batch-by-2-in
+  type: inject
+  x: 0
+  y: 1890
+  config:
+    name: Batch by 2
+    once: true
+    payload: '[1, 2, 3, 4]'
+  wires: [[sequence-batch-by-2-n0]]
+- id: sequence-batch-by-2-n0
+  type: split
+  x: 230
+  y: 1890
+  config: {}
+  wires: [[sequence-batch-by-2-n1]]
+- id: sequence-batch-by-2-n1
+  type: batch
+  x: 460
+  y: 1890
+  config:
+    count: 2
+  wires: [[sequence-batch-by-2-n2]]
+- id: sequence-batch-by-2-n2
+  type: join
+  x: 690
+  y: 1890
+  config: {}
+  wires: [[sequence-batch-by-2-n3]]
+- id: sequence-batch-by-2-n3
+  type: join
+  x: 920
+  y: 1890
+  config:
+    mode: manual
+    count: 2
+  wires: [[sequence-batch-by-2-check]]
+- id: sequence-batch-by-2-check
+  type: function
+  x: 1610
+  y: 1890
+  config:
+    name: 'check: Batch by 2'
+    code:
+      $file: sequence/sequence-batch-by-2-check.py
+  wires: [[sequence-batch-by-2-light, sequence-results, sequence-report]]
+- id: sequence-batch-by-2-light
+  type: ui-light
+  x: 1840
+  y: 1890
+  config:
+    name: Batch by 2
+    group: Tests
+    label: Split, Join, Sort, Batch · Batch by 2
+    property: ok
+  wires: []
+- id: sequence-batch-with-overlap-in
+  type: inject
+  x: 0
+  y: 1980
+  config:
+    name: Batch with overlap
+    once: true
+    payload: '[1, 2, 3, 4, 5]'
+  wires: [[sequence-batch-with-overlap-n0]]
+- id: sequence-batch-with-overlap-n0
+  type: split
+  x: 230
+  y: 1980
+  config: {}
+  wires: [[sequence-batch-with-overlap-n1]]
+- id: sequence-batch-with-overlap-n1
+  type: batch
+  x: 460
+  y: 1980
+  config:
+    count: 3
+    overlap: 1
+  wires: [[sequence-batch-with-overlap-n2]]
+- id: sequence-batch-with-overlap-n2
+  type: join
+  x: 690
+  y: 1980
+  config: {}
+  wires: [[sequence-batch-with-overlap-check]]
+- id: sequence-batch-with-overlap-check
+  type: function
+  x: 1610
+  y: 1980
+  config:
+    name: 'check: Batch with overlap'
+    code:
+      $file: sequence/sequence-batch-with-overlap-check.py
+  wires: [[sequence-batch-with-overlap-light, sequence-results, sequence-report]]
+- id: sequence-batch-with-overlap-light
+  type: ui-light
+  x: 1840
+  y: 1980
+  config:
+    name: Batch with overlap
+    group: Tests
+    label: Split, Join, Sort, Batch · Batch with overlap
+    property: ok
+  wires: []
+- id: sequence-batch-by-interval-in
+  type: inject
+  x: 0
+  y: 2070
+  config:
+    name: Batch by interval
+    once: true
+    payload: 'null'
+  wires: [[sequence-batch-by-interval-feed]]
+- id: sequence-batch-by-interval-feed
+  type: function
+  x: 230
+  y: 2070
+  config:
+    name: feed
+    code:
+      $file: sequence/sequence-batch-by-interval-feed.py
+  wires: [[sequence-batch-by-interval-n0]]
+- id: sequence-batch-by-interval-n0
+  type: batch
+  x: 460
+  y: 2070
+  config:
+    mode: interval
+    interval: 0.2
+  wires: [[sequence-batch-by-interval-n1]]
+- id: sequence-batch-by-interval-n1
+  type: join
+  x: 690
+  y: 2070
+  config: {}
+  wires: [[sequence-batch-by-interval-check]]
+- id: sequence-batch-by-interval-check
+  type: function
+  x: 1610
+  y: 2070
+  config:
+    name: 'check: Batch by interval'
+    code:
+      $file: sequence/sequence-batch-by-interval-check.py
+  wires: [[sequence-batch-by-interval-light, sequence-results, sequence-report]]
+- id: sequence-batch-by-interval-light
+  type: ui-light
+  x: 1840
+  y: 2070
+  config:
+    name: Batch by interval
+    group: Tests
+    label: Split, Join, Sort, Batch · Batch by interval
+    property: ok
+  wires: []
