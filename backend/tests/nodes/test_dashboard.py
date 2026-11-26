@@ -23,6 +23,7 @@ from bluenode.nodes.dashboard import (
     UiButton,
     UiChart,
     UiFlow,
+    UiHtml,
     UiGauge,
     UiLight,
     UiNotification,
@@ -35,7 +36,7 @@ from bluenode.runtime import FlowDef, NodeDef, Runtime
 from bluenode.testing import NodeHarness
 
 REG = default_registry()
-ALL_WIDGETS = [UiButton, UiSwitch, UiSlider, UiText, UiLight, UiGauge, UiChart, UiNotification, UiFlow]
+ALL_WIDGETS = [UiButton, UiSwitch, UiSlider, UiText, UiLight, UiGauge, UiChart, UiNotification, UiFlow, UiHtml]
 
 
 # ----------------------------------------------------------------- helpers

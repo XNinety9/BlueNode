@@ -11,18 +11,25 @@
   import ChartWidget from './widgets/ChartWidget.svelte';
   import FlowWidget from './widgets/FlowWidget.svelte';
   import LightWidget from './widgets/LightWidget.svelte';
+  import HtmlWidget from './widgets/HtmlWidget.svelte';
 
   type WidgetProps = { nodeId: string; config: Record<string, unknown> };
+  // by widget kind, so a Studio node with `widget = "gauge"` shows a gauge; `html`, `html:<name>`: its own file
   const widgets: Record<string, Component<WidgetProps>> = {
-    'ui-button': ButtonWidget,
-    'ui-switch': SwitchWidget,
-    'ui-slider': SliderWidget,
-    'ui-text': TextWidget,
-    'ui-gauge': GaugeWidget,
-    'ui-chart': ChartWidget,
-    'ui-flow': FlowWidget,
-    'ui-light': LightWidget,
+    button: ButtonWidget,
+    switch: SwitchWidget,
+    slider: SliderWidget,
+    text: TextWidget,
+    gauge: GaugeWidget,
+    chart: ChartWidget,
+    flow: FlowWidget,
+    light: LightWidget,
+    html: HtmlWidget,
   };
+  function widgetFor(kind: string | null | undefined): Component<WidgetProps> | null {
+    if (!kind) return null;
+    return widgets[kind.startsWith('html') ? 'html' : kind] ?? null;
+  }
 
   let {
     nodeId,
@@ -42,7 +49,7 @@
 
   const node = $derived(flows.findNode(nodeId));
   const t = $derived(node ? typeOf(node.data.type) : null);
-  const Widget = $derived(node ? widgets[node.data.type] : null);
+  const Widget = $derived(node ? widgetFor(t?.widget) : null);
   const title = $derived.by(() => {
     const c = node?.data.config;
     if (c?.label || c?.name) return String(c.label || c.name);

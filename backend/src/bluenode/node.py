@@ -201,6 +201,15 @@ class Node:
     async def on_widget(self, value: Any, send: SendFn) -> None:
         """Called when a user interacts with the node's dashboard widget."""
 
+    async def on_widget_set(self, topic: str | None, value: Any) -> None:
+        """An HTML widget changed the value it shows (`bluenode.set(topic, value)`): every screen gets it, and
+        nothing goes out. Default: with a topic, that key of the value (an object); without, the whole value."""
+        if topic is None:
+            self.ui.set(value)
+            return
+        current = self.ui.value
+        self.ui.set({**current, topic: value} if isinstance(current, dict) else {topic: value})
+
     async def on_stop(self) -> None:
         """Called when the node is removed or redeployed. Release resources."""
 

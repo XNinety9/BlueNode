@@ -13,6 +13,7 @@ from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 
 from ..fields import validate_config
+from ..widgets import WARN_BYTES, WidgetError, WidgetNotFound, WidgetStore, owner_of
 from .workspace import AiError, AiWorkspace, ChangeResult, from_api_tab, mask_secrets
 
 if TYPE_CHECKING:
@@ -41,6 +42,9 @@ Workflow: `list_node_types` -> `get_node_type` for the nodes you need -> `create
 message -> `read_debug` to see what came out (add `debug` nodes where you want to look) -> `update_flow`
 to fix it. Read the config errors and deploy errors returned by `create_flow` / `update_flow`.
 
+Dashboard widgets with their own look: `write_widget` makes an HTML file (see its description), and a
+`ui-html` (Custom widget) node in your tab shows it on a dashboard page and turns its clicks into messages.
+
 Example, a flow that doubles a number every 5 seconds and shows it:
   [{"id": "tick", "type": "inject", "config": {"payload": "21", "repeat": "interval", "interval": 5},
     "wires": [["double"]]},
@@ -58,6 +62,7 @@ def build_mcp(
     runtime: Runtime,
     registry: Registry,
     current: Callable[[], ApiFlows],
+    widgets: WidgetStore | None = None,
 ) -> MCPServer:
     mcp: MCPServer = MCPServer("BlueNode", instructions=INSTRUCTIONS)
     # every tool is async: the SDK runs sync tools in a worker thread, and the runtime belongs to its loop
@@ -205,4 +210,76 @@ def build_mcp(
             "statuses": {k: v for k, v in runtime.statuses.items() if nodes is None or k in nodes},
         }
 
+    if widgets is not None:
+        _widget_tools(mcp, widgets, runtime)
     return mcp
+
+
+WIDGET_DOC = """Create or replace one of your dashboard widgets: `widgets/<name>.html`, HTML with its CSS and
+JavaScript inline (one file; SVG pasted in, images as data: URLs). At most 2 MB. You may change only the
+widgets you made (they start with an owner comment, added for you); the user's widgets are read-only to you.
+
+The widget runs in an isolated frame with no network: no fetch, no external scripts, fonts or images. It talks
+to BlueNode through `bluenode`:
+- `bluenode.onValue(fn)` — `fn(value)` with the node's current value, then at every change;
+- `bluenode.send(value)` — an event for the flow: it comes out of the node as a message (a click to act on);
+- `bluenode.set(topic, value)` — the widget's own state (a mode, a selected tab…): the node keeps it as if a
+  message with that topic had come in, every screen shows it, it survives a reload, and no message goes out.
+  `bluenode.set(value)` replaces the whole value. Never wire a node's output back to its own input for this;
+- `bluenode.config` — the node's settings; `bluenode.theme` is "light" or "dark", `bluenode.onTheme(fn)`.
+Colours follow the app's theme through CSS variables: --bn-bg, --bn-surface, --bn-text, --bn-muted,
+--bn-border, --bn-accent, --bn-ok, --bn-warn, --bn-danger, and the font --bn-font. Use them, not fixed colours.
+
+Show it with a `ui-html` node (config: group = dashboard page, label, widget = the name). That node keeps one
+value per message topic and hands the widget an object {topic: payload, ...}; a message without topic
+replaces the whole value, `reset: true` clears it. `bluenode.send({topic, payload})` comes out of the node as a
+message with that topic and payload. Example: rooms of a house plan coloured from value[room].on, a click
+sending {topic: room, payload: "click"}; a clock switching between hands and digits on a click calls
+bluenode.set("mode", "digital")."""
+
+
+def _widget_tools(mcp: MCPServer, widgets: WidgetStore, runtime: Runtime) -> None:
+    def info(i: Any) -> dict[str, Any]:
+        return {"name": i.name, "size": i.size, "owner": i.owner, "pack": i.pack}
+
+    def changed(name: str) -> None:
+        runtime.bus.emit({"t": "widget-file", "name": name})
+
+    @mcp.tool()
+    async def list_widgets() -> list[dict[str, Any]]:
+        """Every dashboard widget: name, size in bytes, owner ("ai": yours, "": the user's), pack (a pack's widget,
+        read-only, named <pack>/<name>)."""
+        return [info(i) for i in widgets.list()]
+
+    @mcp.tool()
+    async def get_widget(name: str) -> dict[str, Any]:
+        """The HTML of one widget (any widget: the user's are a good model of what they like)."""
+        try:
+            html = widgets.read(name)
+        except WidgetNotFound as exc:
+            raise ToolError(f"no widget {name!r}: see list_widgets") from exc
+        return {"name": name, "html": html, "owner": owner_of(html), "pack": name.rpartition("/")[0] or None}
+
+    @mcp.tool(description=WIDGET_DOC)
+    async def write_widget(name: str, html: str) -> dict[str, Any]:
+        try:
+            i = widgets.write(name, html, as_ai=True)
+        except WidgetError as exc:
+            raise ToolError(str(exc)) from exc
+        changed(name)
+        out = info(i)
+        if i.size > WARN_BYTES:
+            out["warning"] = f"{i.size // 1024} KB: large for a widget (2 MB at most); prefer SVG or smaller images"
+        return out
+
+    @mcp.tool()
+    async def delete_widget(name: str) -> dict[str, Any]:
+        """Delete one of your widgets (the user's cannot be deleted). Nodes showing it then say it is not found."""
+        try:
+            widgets.delete(name, as_ai=True)
+        except WidgetNotFound as exc:
+            raise ToolError(f"no widget {name!r}: see list_widgets") from exc
+        except WidgetError as exc:
+            raise ToolError(str(exc)) from exc
+        changed(name)
+        return {"ok": True}

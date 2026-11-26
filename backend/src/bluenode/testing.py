@@ -24,6 +24,7 @@ class FakeRuntime:
         self.statuses: dict[str, dict[str, str] | None] = {}
         self.errors: list[tuple[str, Exception, Msg | None]] = []
         self.widget_values: dict[str, Any] = {}
+        self.widget_exists = lambda _name: True  # HTML widget files: all exist here
         self.widget_series: dict[str, list[float]] = {}
         self.toasts: list[tuple[str, str]] = []
         self.debugged: list[Msg] = []

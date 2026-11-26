@@ -31,6 +31,7 @@ from ..palette import deps
 from ..project import write_file
 from ..registry import Registry
 from .worker import node_classes, typed
+from ..widgets import html_widget_of
 
 log = logging.getLogger("bluenode.studio")
 
@@ -472,7 +473,16 @@ class Studio:
             if cases.exists():
                 z.writestr(root + f"src/{pkg}/{name}.tests.yaml", cases.read_text())
                 z.writestr(root + f"tests/test_{name}.py", PLUGIN_TEST_TEMPLATE.format(name=name, pkg=pkg))
-            z.writestr(root + "README.md", f"# {dist}\n\nA BlueNode node, exported from the Node Studio.\n\n```bash\npip install .\n```\n")
+            readme = f"# {dist}\n\nA BlueNode node, exported from the Node Studio.\n\n```bash\npip install .\n```\n"
+            widget = html_widget_of(code)
+            widget_file = self.root / "widgets" / f"{widget}.html" if widget else None
+            if widget_file and widget_file.is_file() and not widget_file.is_symlink():
+                z.writestr(root + f"widgets/{widget}.html", widget_file.read_text(encoding="utf-8"))
+                readme += (
+                    f"\nIts dashboard widget is `widgets/{widget}.html`: copy it into your project's `widgets/` folder"
+                    " (a pip plugin does not install widgets).\n"
+                )
+            z.writestr(root + "README.md", readme)
         return buf.getvalue()
 
 

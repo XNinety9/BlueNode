@@ -63,13 +63,14 @@ async def fails(client: Client, tool: str, **args: Any) -> str:
     return res.content[0].text
 
 
-async def test_lists_the_ten_tools(tmp_path: Path) -> None:
+async def test_lists_the_fourteen_tools(tmp_path: Path) -> None:
     async with running(tmp_path) as app:
         async with Client(app.state.mcp) as c:
             names = {t.name for t in (await c.list_tools()).tools}
         assert names == {
             "list_node_types", "get_node_type", "list_flows", "get_flow", "validate_node",
             "create_flow", "update_flow", "delete_flow", "inject", "read_debug",
+            "list_widgets", "get_widget", "write_widget", "delete_widget",
         }  # fmt: skip
 
 

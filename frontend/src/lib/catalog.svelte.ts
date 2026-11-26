@@ -28,6 +28,11 @@ import {
   SlidersHorizontal,
   Type,
   Gauge,
+  LayoutTemplate,
+  Clock,
+  AlarmClock,
+  CalendarDays,
+  BellRing,
   ChartLine,
   Bell,
   FileInput,
@@ -101,7 +106,7 @@ export interface JsonSchemaProp {
   'x-regex'?: string;
   /** the author's `hint=`, or the shortcut phrases when there is none */
   'x-hint'?: string;
-  format?: 'code' | 'value' | 'template' | 'shell' | 'password' | 'textarea' | 'color' | 'dashboard-page' | 'flow-tab' | 'server-ref' | 'node-list' | 'link-channel' | 'env-vars' | 'flow-tab-list';
+  format?: 'code' | 'value' | 'template' | 'shell' | 'password' | 'textarea' | 'color' | 'dashboard-page' | 'flow-tab' | 'server-ref' | 'node-list' | 'link-channel' | 'env-vars' | 'flow-tab-list' | 'html-widget';
   /** labels shown for the `enum` options, same order */
   enumLabels?: string[];
   /** Show the field only when other fields have these values (a list = any of them). */
@@ -175,6 +180,11 @@ const icons: Record<string, Component> = {
   'sliders-horizontal': SlidersHorizontal,
   type: Type,
   gauge: Gauge,
+  'layout-template': LayoutTemplate,
+  clock: Clock,
+  'alarm-clock': AlarmClock,
+  'calendar-days': CalendarDays,
+  'bell-ring': BellRing,
   'chart-line': ChartLine,
   bell: Bell,
   'file-input': FileInput,

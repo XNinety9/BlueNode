@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { ui } from '../stores/ui.svelte';
+  import { live } from '../stores/live.svelte';
   import { loadMonaco } from './monaco';
   import type * as Monaco from 'monaco-editor';
   import { languageFor, type CodeFormat } from './codefield';
@@ -22,6 +23,7 @@
     format = 'code',
     compact = false,
     readonly = false,
+    ondropfile,
   }: {
     value: string;
     onchange: (v: string) => void;
@@ -37,7 +39,26 @@
     compact?: boolean;
     /** a preview: the text can be read and selected, not changed */
     readonly?: boolean;
+    /** files dropped on the editor: the text to insert at the cursor (an error is shown as a toast) */
+    ondropfile?: (file: File) => Promise<string>;
   } = $props();
+
+  async function drop(e: DragEvent) {
+    if (!ondropfile || !editor || readonly || !e.dataTransfer?.files.length) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const ed = editor;
+    for (const file of e.dataTransfer.files) {
+      try {
+        const text = await ondropfile(file);
+        const sel = ed.getSelection();
+        if (sel) ed.executeEdits('drop', [{ range: sel, text, forceMoveMarkers: true }]);
+      } catch (err) {
+        live.toast(err instanceof Error ? err.message : String(err), 'error');
+      }
+    }
+    ed.focus();
+  }
 
   const LINE = 19;
   const PAD = 6;
@@ -154,7 +175,13 @@
 </script>
 
 <div class="code" class:compact style="height: {boxHeight}">
-  <div class="host" bind:this={host}></div>
+  <div
+    class="host"
+    bind:this={host}
+    role="presentation"
+    ondragovercapture={(e) => ondropfile && e.dataTransfer?.types.includes('Files') && e.preventDefault()}
+    ondropcapture={drop}
+  ></div>
   {#if !ready}
     <!-- Read-only preview while Monaco loads: same font & metrics, so no blank frame. -->
     {#if compact}

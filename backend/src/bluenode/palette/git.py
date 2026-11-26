@@ -32,6 +32,7 @@ from ..project import ignore_in_git, write_file
 from ..studio.service import NAME_RE, Studio, pack_package
 from . import deps
 from .files import WARNING, first_error, problems_of
+from ..widgets import BUILTIN, check_folder as check_widgets
 
 WARNING_DEPS = (
     "This code, and the Python packages it lists, will run on the BlueNode server, with the server's rights. "
@@ -112,7 +113,7 @@ def pack_name(url: str, taken: set[str]) -> str:
 
 def _taken(studio: Studio) -> set[str]:
     names = {p.name for p in studio.packs_dir.iterdir()} if studio.packs_dir.is_dir() else set()
-    return names | set(_records(studio))
+    return names | set(_records(studio)) | {BUILTIN}  # bluenode/<name> are BlueNode's own widgets
 
 
 def _types(studio: Studio, pack: str) -> list[str]:
@@ -243,6 +244,8 @@ async def check_pack(
     (Preview entries).
     """
     problems = [_problem_file(name, "a symbolic link is refused in a pack") for name in await links(repo, rev)]
+    widgets, widget_problems = check_widgets(tree)
+    problems += [_problem_file(name, message) for name, message in widget_problems]
     paths: list[str] = []
     package = None
     try:
@@ -271,6 +274,7 @@ async def check_pack(
         "requirements_changed": changed,
         "paths": paths + studio.extra_paths(skip=pack),
         "problems": problems,
+        "widgets": widgets,
     }
 
 
@@ -310,6 +314,7 @@ async def preview_git(studio: Studio, store_dir: Path, url: str, ref: str | None
         raise
     return {
         "requirements": extra["requirements"],
+        "widgets": extra["widgets"],
         "package": extra["package"],
         "paths": extra["paths"],
         "kind": "git",
@@ -429,6 +434,7 @@ async def preview_update(studio: Studio, store_dir: Path, pack: str) -> dict[str
         "changed": changed,
         "removed_types": removed_types,
         "requirements": extra["requirements"],
+        "widgets": extra["widgets"],
         "package": extra["package"],
         "requirements_changed": extra["requirements_changed"],
         "restart": restart,

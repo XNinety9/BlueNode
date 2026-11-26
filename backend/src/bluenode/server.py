@@ -9,7 +9,9 @@ import logging
 import math
 import os
 import secrets
+from collections.abc import Callable
 from contextlib import asynccontextmanager
+from dataclasses import asdict
 from pathlib import Path
 from typing import Annotated, Any, Literal
 
@@ -24,6 +26,7 @@ from pydantic import (
     Field,
     model_serializer,
     model_validator,
+    StrictStr,
 )
 
 from . import __version__
@@ -41,6 +44,7 @@ from .studio import templates as studio_templates
 from .studio.service import Studio, StudioError
 from .subflows import SubflowDef, SubflowParam, check_param, find_cycle, sync_types
 from .watchdog import LoopWatchdog
+from .widgets import WidgetError, WidgetNotFound, WidgetStore, owner_of
 
 log = logging.getLogger("bluenode.server")
 
@@ -187,6 +191,24 @@ class ConfigCheck(BaseModel):
 
 class WidgetInput(BaseModel):
     value: FiniteJson = None
+
+
+class WidgetState(BaseModel):
+    topic: StrictStr | None = None
+    value: FiniteJson = None
+
+
+class WidgetBody(BaseModel):
+    html: str
+
+
+class WidgetNew(BaseModel):
+    name: str
+    template: str = "blank"
+
+
+class WidgetRename(BaseModel):
+    to: str
 
 
 class StudioCode(BaseModel):
@@ -356,6 +378,8 @@ def create_app(project_dir: Path, ui_dir: Path | None = None, registry: Registry
     runtime.project_root = project_dir
     project = Project(project_dir, registry)
     studio = Studio(project_dir, registry, runtime.bus)
+    widgets = WidgetStore(project_dir, studio.packs_dir)
+    runtime.widget_exists = widgets.exists
     watchdog = LoopWatchdog(runtime)
 
     @asynccontextmanager
@@ -393,6 +417,7 @@ def create_app(project_dir: Path, ui_dir: Path | None = None, registry: Registry
     app.state.runtime = runtime
     app.state.project = project
     app.state.studio = studio
+    app.state.widgets = widgets
     app.state.watchdog = watchdog
 
     # ---- user endpoints created by "HTTP in" nodes -------------------------
@@ -403,6 +428,9 @@ def create_app(project_dir: Path, ui_dir: Path | None = None, registry: Registry
         ours = path.startswith("/api/") or path == "/mcp" or path.startswith("/mcp/")  # not HTTP-in endpoints
         if ours and not same_origin(request.headers):
             return JSONResponse({"detail": "cross-site request refused"}, 403)
+        if ours and request.headers.get("sec-fetch-dest") == "iframe":
+            # nothing of the API is ever shown in a frame: a widget navigating its own frame gets nothing
+            return JSONResponse({"detail": "not for frames"}, 403)
         node = table.match(request.method, path) if table and not ours else None
         if node is None:
             return await call_next(request)
@@ -440,7 +468,14 @@ def create_app(project_dir: Path, ui_dir: Path | None = None, registry: Registry
 
     @app.get("/api/node-types")
     async def node_types() -> list[dict[str, Any]]:
-        return registry.describe()
+        out = registry.describe()
+        for t in out:  # a pack node's "html:<name>" means its own pack's widget first: say which
+            w = t.get("widget")
+            if isinstance(w, str) and w.startswith("html:"):
+                full = widgets.resolve(w[5:], registry.pack(t["type"]))
+                if full:
+                    t["widget"] = f"html:{full}"
+        return out
 
     @app.post("/api/node-types/{type}/validate")
     async def validate_node_config(type: str, body: ConfigCheck) -> dict[str, list[FieldError]]:
@@ -502,7 +537,7 @@ def create_app(project_dir: Path, ui_dir: Path | None = None, registry: Registry
 
     from .ai.mcp_server import build_mcp
 
-    mcp = build_mcp(ai, runtime, registry, current_flows)
+    mcp = build_mcp(ai, runtime, registry, current_flows, widgets)
     app.state.mcp = mcp
     mcp_http = mcp.streamable_http_app(
         streamable_http_path="/",
@@ -562,6 +597,12 @@ def create_app(project_dir: Path, ui_dir: Path | None = None, registry: Registry
             raise HTTPException(404, "node not running")
         return {"ok": True}
 
+    @app.post("/api/widgets/{node_id}/state")
+    async def widget_state(node_id: str, data: WidgetState) -> dict[str, Any]:
+        if not await runtime.widget_set(node_id, data.topic, data.value):
+            raise HTTPException(404, "node not running")
+        return {"ok": True}
+
     @app.post("/api/widgets/{node_id}")
     async def widget(node_id: str, data: WidgetInput) -> dict[str, Any]:
         if not await runtime.widget_input(node_id, data.value):
@@ -597,6 +638,62 @@ def create_app(project_dir: Path, ui_dir: Path | None = None, registry: Registry
             raise HTTPException(400, str(exc)) from exc
         except FileNotFoundError as exc:
             raise HTTPException(404, f"no node file {exc}") from exc
+
+    # ---- HTML widgets ------------------------------------------------------
+    def widget_call(fn: Callable[..., Any], *args: Any) -> Any:
+        try:
+            return fn(*args)
+        except WidgetNotFound as exc:
+            raise HTTPException(404, f"no widget {exc.args[0]!r}") from exc
+        except WidgetError as exc:
+            raise HTTPException(400, str(exc)) from exc
+
+    def widget_changed(*names: str) -> None:
+        for name in names:
+            runtime.bus.emit({"t": "widget-file", "name": name})
+
+    @app.get("/api/html-widgets")
+    async def html_widgets() -> list[dict[str, Any]]:
+        return [asdict(i) for i in widgets.list()]
+
+    @app.get("/api/html-widgets/{name:path}")
+    async def html_widget(name: str) -> dict[str, Any]:
+        html = widget_call(widgets.read, name)
+        return {"name": name, "html": html, "owner": owner_of(html), "pack": name.rpartition("/")[0] or None}
+
+    @app.put("/api/html-widgets/{name}")
+    async def html_widget_save(name: str, data: WidgetBody) -> dict[str, Any]:
+        info = await asyncio.to_thread(widget_call, widgets.write, name, data.html)
+        widget_changed(name)
+        return asdict(info)
+
+    @app.delete("/api/html-widgets/{name}")
+    async def html_widget_delete(name: str) -> dict[str, Any]:
+        widget_call(widgets.delete, name)
+        widget_changed(name)
+        return {"ok": True}
+
+    @app.post("/api/html-widgets/{name}/rename")
+    async def html_widget_rename(name: str, data: WidgetRename) -> dict[str, Any]:
+        info = widget_call(widgets.rename, name, data.to)
+        widget_changed(name, data.to)
+        return asdict(info)
+
+    @app.get("/api/studio/widget-templates")
+    async def studio_widget_templates() -> list[dict[str, str]]:
+        return [{k: t[k] for k in ("id", "label", "description")} for t in studio_templates.WIDGET_TEMPLATES]
+
+    @app.post("/api/studio/widgets")
+    async def studio_widget_create(data: WidgetNew) -> dict[str, Any]:
+        try:
+            html = studio_templates.render_widget(data.template)
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
+        if widget_call(widgets.exists, data.name):
+            raise HTTPException(409, f"widgets/{data.name}.html already exists")
+        info = await asyncio.to_thread(widget_call, widgets.write, data.name, html)
+        widget_changed(data.name)
+        return asdict(info)
 
     @app.get("/api/studio/templates")
     async def studio_list_templates() -> list[dict[str, str]]:
