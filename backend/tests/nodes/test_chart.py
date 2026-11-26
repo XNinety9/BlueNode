@@ -333,3 +333,10 @@ async def test_without_the_setting_nothing_is_written() -> None:
 def test_keep_after_restart_setting() -> None:
     p = UiChart.Config.model_json_schema()["properties"]["persist"]
     assert (p["title"], p["default"]) == ("Keep after restart", False)
+
+
+async def test_a_redeployed_time_chart_clears_the_dashboard() -> None:
+    h = NodeHarness(UiChart, {"kind": "histogram"})
+    h.rt.widget_series[h.node.id] = {"": [{"t": 1.0, "v": 9.0}]}  # what the dashboards still hold
+    await h.start()
+    assert h.rt.widget_series[h.node.id] == {}

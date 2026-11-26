@@ -532,7 +532,7 @@ async def test_chart_non_numeric_payload_is_not_plotted(payload) -> None:
     await h.start()
     await h.input({"payload": payload})
     assert h.status == {"color": "yellow", "text": "payload is not a number"}
-    assert h.node.id not in h.rt.widget_series
+    assert h.rt.points(h.node.id) == []  # nothing plotted
     assert h.sent == []
 
 

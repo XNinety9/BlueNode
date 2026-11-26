@@ -212,8 +212,19 @@ class TimeShape(Shape):
         series = data.get("series")
         if not isinstance(series, dict):
             raise ValueError("no series")
-        self.series = {str(k): [dict(p) for p in v][-self.opts.keep :] for k, v in series.items() if isinstance(v, list)}
+        if len(series) > MAX_SERIES:
+            raise ValueError(f"{MAX_SERIES} series at most")
+        self.series = {str(k): [self._saved_point(p) for p in v][-self.opts.keep :] for k, v in series.items() if isinstance(v, list)}
         self.opts.set_series(self.series)
+
+    @staticmethod
+    def _saved_point(raw: Any) -> dict[str, float]:
+        """A point of a saved file: {t, v} or a candle {t, o, h, l, c}, every field a number."""
+        keys = ("t", "o", "h", "l", "c") if isinstance(raw, dict) and "o" in raw else ("t", "v")
+        values = {k: number(raw.get(k)) if isinstance(raw, dict) else None for k in keys}
+        if any(v is None for v in values.values()):
+            raise ValueError(f"saved point {raw!r}: {', '.join(keys)} are numbers")
+        return values  # type: ignore[return-value]
 
 
 # ------------------------------------------------------------------ categories
@@ -348,6 +359,8 @@ class XYShape(Shape):
         series = data.get("series")
         if not isinstance(series, dict):
             raise ValueError("no series")
+        if len(series) > MAX_SERIES:
+            raise ValueError(f"{MAX_SERIES} series at most")
         self.series = {str(k): [self._point(p) for p in v][-self.opts.keep :] for k, v in series.items() if isinstance(v, list)}
 
 
@@ -399,6 +412,10 @@ class GridShape(Shape):
         cells = data.get("cells")
         if not isinstance(cells, list):
             raise ValueError("no cells")
+        if not all(isinstance(c, list) and len(c) == 3 for c in cells):
+            raise ValueError("a saved cell is [x, y, value]")
+        if len(cells) > MAX_CELLS:
+            raise ValueError(f"{MAX_CELLS} cells at most")
         self.cells = {(x, y): v for x, y, v in (self._cell({"x": c[0], "y": c[1], "value": c[2]}) for c in cells)}
 
 
@@ -491,12 +508,34 @@ class LinkShape(Shape):
             links = {(a, b): v for a, b, v in (self._link(x) for x in payload)}
             if len(links) > MAX_LINKS:
                 raise ValueError(f"{MAX_LINKS} links at most")
-            self.links = links
-            return
-        a, b, v = self._link(payload)
-        if (a, b) not in self.links and len(self.links) >= MAX_LINKS:
-            raise ValueError(f"{MAX_LINKS} links at most")
-        self.links[(a, b)] = v
+        else:
+            a, b, v = self._link(payload)
+            if (a, b) not in self.links and len(self.links) >= MAX_LINKS:
+                raise ValueError(f"{MAX_LINKS} links at most")
+            links = {**self.links, (a, b): v}
+        self._no_cycle(links)
+        self.links = links
+
+    @staticmethod
+    def _no_cycle(links: dict[tuple[str, str], float]) -> None:
+        """A sankey flows one way: a path that comes back (House → Grid → House) cannot be drawn."""
+        out: dict[str, list[str]] = {}
+        for a, b in links:
+            out.setdefault(a, []).append(b)
+        state: dict[str, int] = {}  # 1 on the current path, 2 done
+
+        def visit(n: str) -> None:
+            state[n] = 1
+            for m in out.get(n, []):
+                if state.get(m) == 1:
+                    raise ValueError(f"links make a cycle through {m!r} → {n!r}: a sankey flows one way")
+                if m not in state:
+                    visit(m)
+            state[n] = 2
+
+        for n in list(out):
+            if n not in state:
+                visit(n)
 
     def reset(self) -> None:
         self.links = {}

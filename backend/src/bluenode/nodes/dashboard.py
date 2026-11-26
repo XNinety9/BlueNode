@@ -577,6 +577,8 @@ class UiChart(Node):
         self._sent_at = 0.0
         self._pending: asyncio.Task[None] | None = None
         self._saving: asyncio.Task[None] | None = None
+        if self._shape.streams:
+            self.ui.set_series({})  # dashboards still hold the points of before the redeploy
         if c.persist:
             self._restore()
         if self._shape.streams:

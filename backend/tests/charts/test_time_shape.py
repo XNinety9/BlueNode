@@ -113,3 +113,24 @@ def test_a_period_longer_than_the_window_still_shows(opts, rec) -> None:  # noqa
     rec.now = 7200.0 + 1800
     s.read({"payload": 2})
     assert [p["v"] for p in s.to_disk()["series"][""]] == [2.0]
+
+
+@pytest.mark.parametrize(
+    "saved",
+    [
+        {"series": {"": [{"v": 1}]}},
+        {"series": {"": [{"t": "x", "v": 1}]}},
+        {"series": {"": [{"t": 1, "v": "hot"}]}},
+        {"series": {"": [{"t": 1, "o": 1, "h": 2}]}},
+        {"series": {f"s{i}": [{"t": 1, "v": 1}] for i in range(21)}},
+    ],
+)
+def test_a_bad_saved_file_is_refused(opts, saved) -> None:  # noqa: ANN001
+    with pytest.raises(ValueError):
+        TimeShape(opts()).from_disk(saved)
+
+
+def test_saved_candles_and_values_are_kept(opts) -> None:  # noqa: ANN001
+    s = TimeShape(opts())
+    s.from_disk({"series": {"": [{"t": 1, "v": "2"}], "c": [{"t": 1, "o": 1, "h": 2, "l": 0, "c": 1}]}})
+    assert s.to_disk()["series"] == {"": [{"t": 1.0, "v": 2.0}], "c": [{"t": 1.0, "o": 1.0, "h": 2.0, "l": 0.0, "c": 1.0}]}

@@ -49,3 +49,11 @@ def test_reset_and_disk(opts) -> None:  # noqa: ANN001
     assert b.snapshot() == a.snapshot()
     a.reset()
     assert a.snapshot() == {"cells": [], "xs": [], "ys": []}
+
+
+def test_a_saved_file_over_the_limit_or_malformed_is_refused(opts, monkeypatch) -> None:  # noqa: ANN001
+    monkeypatch.setattr(shapes, "MAX_CELLS", 1)
+    with pytest.raises(ValueError, match="1 cells"):
+        GridShape(opts()).from_disk({"cells": [["a", "b", 1], ["c", "d", 2]]})
+    with pytest.raises(ValueError):
+        GridShape(opts()).from_disk({"cells": [["a", "b"]]})

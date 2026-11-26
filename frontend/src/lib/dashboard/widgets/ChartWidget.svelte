@@ -35,9 +35,20 @@
     });
   });
 
+  let failed = $state(false);
+
   $effect(() => {
-    if (chart && option) chart.setOption(option, { notMerge: true });
-    else if (chart) chart.clear();
+    if (!chart) return;
+    failed = false;
+    try {
+      if (option) chart.setOption(option, { notMerge: true });
+      else chart.clear();
+    } catch (e) {
+      // data ECharts cannot draw: an empty chart, never a broken dashboard
+      console.warn('chart not drawn:', e);
+      failed = true;
+      chart.clear();
+    }
   });
 
   $effect(() => {
@@ -53,6 +64,8 @@
   <div class="canvas" bind:this={el}></div>
   {#if !option}
     <div class="empty">No data yet</div>
+  {:else if failed}
+    <div class="empty">This data cannot be drawn</div>
   {:else if !chart}
     <div class="empty"><span class="spinner"></span></div>
   {/if}

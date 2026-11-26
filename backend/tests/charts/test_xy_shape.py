@@ -47,3 +47,8 @@ def test_reset_and_disk(opts) -> None:  # noqa: ANN001
     assert b.snapshot() == a.snapshot()
     a.reset()
     assert a.snapshot() == {"series": {}}
+
+
+def test_a_saved_file_with_too_many_series_is_refused(opts) -> None:  # noqa: ANN001
+    with pytest.raises(ValueError, match="20 series"):
+        XYShape(opts()).from_disk({"series": {f"s{i}": [[1, 1]] for i in range(21)}})
