@@ -48,6 +48,7 @@ type Event =
   | { t: 'log'; entry: RawEntry }
   | { t: 'value'; node: string; value: unknown }
   | ({ t: 'point'; node: string } & PointEvent)
+  | { t: 'series'; node: string; series: History }
   | { t: 'toast'; text: string; level: Toast['level']; duration?: number }
   | { t: 'deployed'; rev: number }
   | { t: 'ai-change'; id: string; tab: string; label: string; action: 'created' | 'updated' | 'deleted'; undo?: boolean }
@@ -125,6 +126,9 @@ class Live {
         break;
       case 'value':
         this.values.set(ev.node, ev.value);
+        break;
+      case 'series':
+        this.history.set(ev.node, ev.series);
         break;
       case 'point': {
         // the window counts from the point's own time: the server's clock, not the browser's

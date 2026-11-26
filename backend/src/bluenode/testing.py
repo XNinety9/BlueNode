@@ -77,6 +77,9 @@ class FakeRuntime:
     ) -> None:
         self.point_events.append(add_chart_point(self.widget_series, node_id, point, keep, series, replace=replace, window=window))
 
+    def set_widget_series(self, node_id: str, series: dict[str, list[dict[str, float]]]) -> None:
+        self.widget_series[node_id] = {k: list(v) for k, v in series.items()}
+
     def points(self, node_id: str, series: str = "") -> list[float]:
         """The values of a chart's series, oldest first."""
         return [p["v"] for p in self.widget_series.get(node_id, {}).get(series, [])]

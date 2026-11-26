@@ -107,3 +107,23 @@ async def test_handle_passes_series_replace_and_window() -> None:
     h.node.ui.append(1.0, keep=5, series="x")
     h.node.ui.append(2.0, keep=5, series="x", replace=True, window=60)
     assert [p["v"] for p in h.rt.widget_series["n1"]["x"]] == [2.0]
+
+
+def test_set_series_replaces_every_series_and_says_so(rt: Runtime) -> None:
+    q = rt.bus.subscribe()
+    rt.append_widget_point("n", 1, keep=5, series="a")
+    rt.set_widget_series("n", {"b": [{"t": 1.0, "v": 2.0}]})
+    assert rt.widget_series["n"] == {"b": [{"t": 1.0, "v": 2.0}]}
+    events = []
+    while not q.empty():
+        events.append(q.get_nowait())
+    assert events[-1] == {"t": "series", "node": "n", "series": {"b": [{"t": 1.0, "v": 2.0}]}}
+    rt.set_widget_series("n", {})
+    assert rt.widget_series["n"] == {}
+
+
+async def test_handle_set_series() -> None:
+    h = NodeHarness(Meter)
+    h.node.ui.append(1.0)
+    h.node.ui.set_series({})
+    assert h.rt.widget_series["n1"] == {}

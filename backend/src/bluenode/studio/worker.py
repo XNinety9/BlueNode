@@ -203,7 +203,11 @@ async def run(req: dict[str, Any]) -> dict[str, Any]:
 
     rt.route, rt.set_status, rt.report_error = route, set_status, report_error  # type: ignore[method-assign]
     rt.set_widget_value, rt.toast = set_widget_value, toast  # type: ignore[method-assign]
+    def set_widget_series(node_id: str, series: dict[str, Any]) -> None:
+        events.append({"t": ms(t0), "kind": "series", "value": sanitize(series)})
+
     rt.append_widget_point = append_widget_point  # type: ignore[method-assign]
+    rt.set_widget_series = set_widget_series  # type: ignore[method-assign]
 
     handler = _Collector(logs, t0)
     logging.getLogger("bluenode").addHandler(handler)

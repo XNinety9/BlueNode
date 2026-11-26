@@ -138,6 +138,10 @@ class WidgetHandle:
         at most per series."""
         self._node._rt.append_widget_point(self._node.id, value, keep, series or "", replace=replace, window=window)
 
+    def set_series(self, series: dict[str, list[dict[str, float]]]) -> None:
+        """Replace every series of the widget's chart: `{name: [{t, v}, ...]}`, `{}` to clear it."""
+        self._node._rt.set_widget_series(self._node.id, series)
+
     def toast(self, text: str, level: str = "info", duration: float | None = None) -> None:
         """Show a notification on every connected dashboard (`duration` in seconds)."""
         self._node._rt.toast(text, level, duration)

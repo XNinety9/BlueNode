@@ -605,6 +605,11 @@ class Runtime:
     ) -> None:
         self.bus.emit(add_chart_point(self.widget_series, node_id, point, keep, series, replace=replace, window=window))
 
+    def set_widget_series(self, node_id: str, series: dict[str, list[dict[str, float]]]) -> None:
+        """Replace every series of a chart (cleared, restored, or given whole) and tell the dashboards."""
+        self.widget_series[node_id] = {k: list(v) for k, v in series.items()}
+        self.bus.emit({"t": "series", "node": node_id, "series": self.widget_series[node_id]})
+
     def toast(self, text: str, level: str = "info", duration: float | None = None) -> None:
         event: dict[str, Any] = {"t": "toast", "text": _short(text, 1000), "level": str(level)}
         if duration is not None:
