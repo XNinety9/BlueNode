@@ -270,6 +270,11 @@ def main(argv: list[str] | None = None) -> int:
     log_file = configure_logging(args.log_level)
     if log_file:
         log.info("log file: %s", log_file)
+    if sys.platform == "linux":
+        from .sandbox import apply_sandbox_policy
+
+        if apply_sandbox_policy():  # before Qt WebEngine is imported
+            log.info("Chromium sandbox off: this system blocks unprivileged user namespaces")
 
     try:
         import webview
