@@ -52,7 +52,7 @@ docker compose up --build
 
 BlueNode is on `http://localhost:1890`, the broker on port **1883**.
 
-**Apple Home.** To pair BlueNode with the Home app (HomeKit and Matter), BlueNode must be on your
+**Apple Home.** To pair BlueNode with the Home app (HomeKit), BlueNode must be on your
 network directly, not behind Docker's bridge. Add the override file:
 
 ```bash
