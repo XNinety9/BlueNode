@@ -104,6 +104,7 @@ def node_page(entry: dict[str, Any]) -> str:
         "---",
         f"title: {json.dumps(label, ensure_ascii=False)}",
         f"description: {json.dumps(entry.get('description') or '', ensure_ascii=False)}",
+        "editUrl: false",  # generated and git-ignored: there is no file to edit on GitHub
         "---",
         "",
         _demote_titles((entry.get("help") or "").strip()),
@@ -135,7 +136,7 @@ def node_page(entry: dict[str, Any]) -> str:
 def _front(title: str, description: str, sidebar_label: str) -> str:
     """Front matter of an index page: listed first in its sidebar group, under `sidebar_label`."""
     return (
-        f"---\ntitle: {json.dumps(title)}\ndescription: {json.dumps(description)}\n"
+        f"---\ntitle: {json.dumps(title)}\ndescription: {json.dumps(description)}\neditUrl: false\n"
         f"sidebar:\n  label: {json.dumps(sidebar_label)}\n  order: 0\n---\n\n"
     )
 

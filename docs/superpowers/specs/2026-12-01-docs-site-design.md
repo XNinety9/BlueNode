@@ -83,7 +83,7 @@ Custom Astro page (not Starlight's splash template), in this order:
 1. **Hero**: one-line pitch, short subtitle, a large animated capture of the editor (looping video
    or GIF, with a still fallback), the command
    `docker run -p 1890:1890 ghcr.io/xninety9/bluenode` with a copy button (the image is already
-   published publicly by `ci.yml` on `main` and `v*` tags; verified pullable), buttons
+   published by `ci.yml` on `main` and `v*` tags; the GHCR package must be made **public** before the site goes live — it was private on 2026-12-01), buttons
    *Get started* and *GitHub*.
 2. **Five feature blocks**, one per selling point, each with a visual:
    - Modern UI: editor and dashboard side by side, light/dark.

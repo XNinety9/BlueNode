@@ -102,3 +102,11 @@ def test_sidebar_labels(tmp_path):
     assert "sidebar:\n  label: \"Overview\"\n  order: 0" in (tmp_path / "Common/index.md").read_text()
     assert "sidebar:\n  label: \"All nodes\"\n  order: 0" in (tmp_path / "index.md").read_text()
     assert "order: 0" not in (tmp_path / "Common/inject.md").read_text()
+
+
+def test_generated_pages_have_no_edit_link(tmp_path):
+    """The pages are generated and git-ignored: Starlight's "Edit page" would point to a file GitHub lacks."""
+    write_reference(default_registry(), tmp_path)
+    for rel in ("index.md", "Common/index.md", "Common/inject.md"):
+        front = (tmp_path / rel).read_text().split("\n---\n", 1)[0]
+        assert "\neditUrl: false" in front, rel

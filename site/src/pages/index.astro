@@ -91,11 +91,11 @@ const charts = [
 				<p class="after-run">Then open <code>http://localhost:1890</code>.</p>
 
 				<div class="window hero-window">
-					<video class="only-dark" autoplay muted loop playsinline preload="metadata" poster={posters.dark} aria-label="BlueNode tour: running flows, the dashboard, Node Studio">
+					<video class="only-dark" muted loop playsinline preload="metadata" poster={posters.dark} aria-label="BlueNode tour: running flows, the dashboard, Node Studio">
 						<source src={heroDarkWebm} type="video/webm" />
 						<source src={heroDarkMp4} type="video/mp4" />
 					</video>
-					<video class="only-light" autoplay muted loop playsinline preload="metadata" poster={posters.light} aria-label="BlueNode tour: running flows, the dashboard, Node Studio">
+					<video class="only-light" muted loop playsinline preload="metadata" poster={posters.light} aria-label="BlueNode tour: running flows, the dashboard, Node Studio">
 						<source src={heroLightWebm} type="video/webm" />
 						<source src={heroLightMp4} type="video/mp4" />
 					</video>
@@ -251,12 +251,15 @@ const charts = [
 				document.documentElement.dataset.theme = next;
 				localStorage.setItem('starlight-theme', next);
 			});
-			// play only the video of the current theme
+			// play only the video of the current theme, and none for visitors who asked for less motion
+			// (they see its poster)
+			const still = matchMedia('(prefers-reduced-motion: reduce)');
 			const sync = () =>
 				document.querySelectorAll<HTMLVideoElement>('.hero-window video').forEach((v) => {
-					if (getComputedStyle(v).display === 'none') v.pause();
+					if (still.matches || getComputedStyle(v).display === 'none') v.pause();
 					else v.play().catch(() => {});
 				});
+			still.addEventListener('change', sync);
 			new MutationObserver(sync).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
 			sync();
 		</script>
