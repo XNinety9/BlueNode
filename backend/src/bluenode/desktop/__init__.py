@@ -44,6 +44,18 @@ def data_dir() -> Path:
     return base / "bluenode"
 
 
+APP_MUTEX = "BlueNodeDesktop"  # the Windows installer (desktop/windows/bluenode.iss) waits while it exists
+
+
+def hold_app_mutex() -> object | None:
+    """Windows: a named mutex held while the app runs, so the installer asks to close it first."""
+    if sys.platform != "win32":
+        return None
+    import ctypes
+
+    return ctypes.windll.kernel32.CreateMutexW(None, False, APP_MUTEX)  # type: ignore[attr-defined]
+
+
 LOG_FORMAT = "%(asctime)s %(levelname)-7s %(name)s: %(message)s"
 
 
@@ -270,6 +282,7 @@ def main(argv: list[str] | None = None) -> int:
     log_file = configure_logging(args.log_level)
     if log_file:
         log.info("log file: %s", log_file)
+    app_mutex = hold_app_mutex()  # noqa: F841 - kept until the process exits
     if sys.platform == "linux":
         from .sandbox import apply_sandbox_policy
 
