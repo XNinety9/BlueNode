@@ -1,0 +1,54 @@
+---
+title: Architecture
+description: How BlueNode is put together — the runtime, the server, the UI, and how a message travels.
+---
+
+BlueNode is one Python process that runs the flows and serves a single-page app.
+
+```
+browser ── HTTP + WebSocket ──▶  server.py (FastAPI)  ──▶  runtime.py  ──▶  nodes (asyncio)
+  editor · dashboard · Studio        REST API, /mcp            deploy, routing     one task per node
+                                                                    │
+                                                    project.py: the project folder (YAML, .py)
+```
+
+## The pieces
+
+| Path | What it holds |
+| --- | --- |
+| `backend/src/bluenode/node.py` | The [Node API](/BlueNode/nodes/node-api/): `Node`, `Server`, contexts, field helpers. |
+| `backend/src/bluenode/runtime.py` | Deploy (start, stop, rewire only what changed), message routing, statuses, errors. |
+| `backend/src/bluenode/server.py` | The REST API and the WebSocket the UI talks to; serves the built UI. |
+| `backend/src/bluenode/project.py` | Reads and writes the project folder: `bluenode.yaml`, `flows/*.yaml`, Function code as `.py` files, atomically. |
+| `backend/src/bluenode/nodes/` | The built-in nodes. |
+| `backend/src/bluenode/subflows.py` | Subflow definitions, and their expansion into plain nodes at deploy. |
+| `backend/src/bluenode/ai/` | The MCP server and the AI's own workspace (its tabs, undo). |
+| `backend/src/bluenode/studio/` | The Node Studio's back end: the sandboxed test bench, test cases, export. |
+| `backend/src/bluenode/importers/` | The Node-RED import. |
+| `backend/src/bluenode/charts/` | The Chart node's data shapes. |
+| `frontend/` | The editor, the dashboard and the Studio: Svelte 5, Svelte Flow, Monaco, ECharts. |
+| `desktop/` | The desktop app's packaging (PyInstaller). |
+| `examples/home/` | The example project. |
+| `examples/tests/` | The test project, generated: one self-checking flow per node behaviour. |
+| `site/` | This site: Astro + Starlight; the node reference is generated from the code. |
+
+## How a message travels
+
+- A message is a Python `dict`. Inside the runtime it moves **in memory, never serialized**; it is turned
+  into JSON only at the edges — the console, the dashboard, the API.
+- Each node has a queue and a task: messages are handled one at a time, in order, and a slow node does
+  not block the others.
+- When an output feeds several nodes, the first gets the message and the others a copy, so a node that
+  changes its message never surprises another. `bytes` are immutable, so they are shared, never copied.
+
+## Deploy
+
+A deploy compares the new flows with the running ones: new nodes start, removed nodes stop, changed nodes
+restart, and nodes whose only change is their wires are rewired without a restart. Subflow instances are
+expanded into their inner nodes first, so the runtime only ever runs plain nodes.
+
+## Why these choices
+
+The [specification](https://github.com/XNinety9/BlueNode/blob/develop/docs/cahier-des-charges.md) (in
+French) has the decisions and their reasons: Python and asyncio for the runtime, Pydantic for the settings
+and the forms, Svelte for a light UI that runs well on a modest tablet, one Docker container.

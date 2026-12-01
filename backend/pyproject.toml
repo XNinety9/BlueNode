@@ -3,6 +3,7 @@ name = "bluenode"
 version = "0.3.0"
 description = "Modern flow-based programming for IoT, in Python"
 readme = "README.md"
+license = "Apache-2.0"
 authors = [
     { name = "X99", email = "deadbird99@gmail.com" }
 ]

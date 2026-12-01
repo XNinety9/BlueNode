@@ -2,6 +2,7 @@ name: Desktop app
 
 # Builds the standalone desktop app (PyInstaller) and smoke-tests it on the target OS.
 # Manual (Actions → Desktop app → Run workflow) and on version tags only: macOS minutes are costly.
+# On a version tag, the `release` job attaches the builds and their checksums to the GitHub release.
 on:
   workflow_dispatch:
   push:
@@ -142,3 +143,32 @@ jobs:
           name: ${{ matrix.artifact }}
           path: ${{ matrix.artifact }}.zip
           retention-days: 14
+
+  release:
+    name: Attach to the GitHub release
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          merge-multiple: true
+      - name: Checksums
+        run: sha256sum *.zip > SHA256SUMS && cat SHA256SUMS
+      # creates the release when the tag has none yet; re-running replaces the assets (--clobber)
+      - name: Create or update the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          VERSION="${TAG#v}"
+          if ! gh release view "$TAG" >/dev/null 2>&1; then
+            gh release create "$TAG" --verify-tag --title "BlueNode $VERSION" --generate-notes
+            NOTES="$(gh release view "$TAG" --json body -q .body)"
+            printf 'Docker image: `ghcr.io/%s/bluenode:%s`\n\n%s\n' "${GITHUB_REPOSITORY_OWNER,,}" "$VERSION" "$NOTES" > notes.md
+            gh release edit "$TAG" --notes-file notes.md
+          fi
+          gh release upload "$TAG" *.zip SHA256SUMS --clobber

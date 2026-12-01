@@ -35,7 +35,7 @@ Ce qui le distingue de Node-RED :
 | Déploiement | **Docker** en priorité (un seul conteneur) ; installation native sur Raspberry Pi souhaitable | |
 | Multi-utilisateur | **Non** : pas d'édition collaborative | Pas de vrai besoin. |
 | Authentification | **Oui, plus tard** (hors v1) | L'architecture doit permettre de l'ajouter facilement. |
-| Licence | **À décider** au moment de rendre le dépôt public | |
+| Licence | **Apache-2.0** (avec NOTICE) | Ouverte ; les forks doivent conserver le NOTICE qui crédite le projet d'origine. |
 
 ## 4. Modèle de message
 
