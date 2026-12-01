@@ -44,6 +44,35 @@ def data_dir() -> Path:
     return base / "bluenode"
 
 
+LOG_FORMAT = "%(asctime)s %(levelname)-7s %(name)s: %(message)s"
+
+
+def configure_logging(level: str, stderr: object | None = sys.stderr, folder: Path | None = None) -> Path | None:
+    """Log to stderr, and to `<folder>/bluenode.log` when there is no console to read it.
+
+    A windowed build has none: PyInstaller sets `sys.stderr` to None on Windows. The frozen Windows app
+    always keeps the file, so its log can be found after a problem. Returns the file, or None.
+    """
+    from logging.handlers import RotatingFileHandler
+
+    root = logging.getLogger()
+    root.setLevel(level.upper())
+    formatter = logging.Formatter(LOG_FORMAT)
+    if stderr is not None:
+        console = logging.StreamHandler(stderr)  # type: ignore[arg-type]
+        console.setFormatter(formatter)
+        root.addHandler(console)
+    if stderr is not None and not (sys.platform == "win32" and getattr(sys, "frozen", False)):
+        return None
+    folder = folder or data_dir()
+    folder.mkdir(parents=True, exist_ok=True)
+    path = folder / "bluenode.log"
+    file = RotatingFileHandler(path, maxBytes=2_000_000, backupCount=3, encoding="utf-8")
+    file.setFormatter(formatter)
+    root.addHandler(file)
+    return path
+
+
 def bind_socket(host: str, preferred: int, tries: int = PORT_TRIES) -> socket.socket:
     """Bind a listening socket on the first free port from `preferred`, else any free port.
 
@@ -238,10 +267,9 @@ def main(argv: list[str] | None = None) -> int:
     )
     args = parser.parse_args(argv)
 
-    logging.basicConfig(
-        level=args.log_level.upper(),
-        format="%(asctime)s %(levelname)-7s %(name)s: %(message)s",
-    )
+    log_file = configure_logging(args.log_level)
+    if log_file:
+        log.info("log file: %s", log_file)
 
     try:
         import webview

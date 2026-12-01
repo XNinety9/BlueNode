@@ -226,3 +226,50 @@ def test_already_running_project_is_refused(
         assert "already running" in capsys.readouterr().err
     finally:
         held.release()
+
+
+# ---- logging without a console ------------------------------------------------
+
+import io  # noqa: E402
+import logging  # noqa: E402
+
+
+@pytest.fixture
+def clean_logging():
+    root = logging.getLogger()
+    before = list(root.handlers)
+    yield
+    for h in list(root.handlers):
+        if h not in before:
+            root.removeHandler(h)
+            h.close()
+
+
+def _flush() -> None:
+    for h in logging.getLogger().handlers:
+        h.flush()
+
+
+def test_no_console_logs_to_file(tmp_path: Path, clean_logging) -> None:
+    path = desktop.configure_logging("info", stderr=None, folder=tmp_path)
+    assert path == tmp_path / "bluenode.log"
+    logging.getLogger("bluenode.desktop").info("flows stopped")
+    _flush()
+    assert "flows stopped" in path.read_text(encoding="utf-8")
+
+
+def test_console_only_by_default(tmp_path: Path, clean_logging) -> None:
+    out = io.StringIO()
+    assert desktop.configure_logging("info", stderr=out, folder=tmp_path) is None
+    logging.getLogger("bluenode.desktop").info("hello")
+    _flush()
+    assert "hello" in out.getvalue()
+    assert not (tmp_path / "bluenode.log").exists()
+
+
+def test_log_file_under_unicode_data_dir(tmp_path: Path, clean_logging) -> None:
+    folder = tmp_path / "Élodie Martin"
+    path = desktop.configure_logging("info", stderr=None, folder=folder)
+    logging.getLogger("bluenode.desktop").info("démarré")
+    _flush()
+    assert path is not None and "démarré" in path.read_text(encoding="utf-8")
