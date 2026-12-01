@@ -49,9 +49,21 @@ a = Analysis(
 )
 
 
+# Linux: the libraries every desktop provides (glibc, GL, X11/xcb, Wayland, ALSA, fontconfig…) come from the
+# user's system, not from the build machine: bundling the build machine's would require its glibc.
+EXCLUDED_SONAMES: set[str] = set()
+if sys.platform == "linux":
+    for line in (ROOT / "desktop" / "linux" / "excludelist.txt").read_text().splitlines():
+        name = line.split("#", 1)[0].strip()
+        if name:
+            EXCLUDED_SONAMES.add(name)
+
+
 def wanted(dest: str) -> bool:
-    """Drop the parts of Qt the app never uses (about 150 MB)."""
+    """Drop the parts of Qt the app never uses (about 150 MB), and on Linux the system's own libraries."""
     d = dest.replace("\\", "/")
+    if d.rsplit("/", 1)[-1] in EXCLUDED_SONAMES:
+        return False
     if d.startswith("PyQt6/Qt6/translations/"):
         return d.endswith("/en-US.pak")  # WebEngine needs its default locale; Qt UI strings are unused
     if d.startswith("PyQt6/Qt6/qml/"):
