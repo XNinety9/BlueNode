@@ -36,7 +36,13 @@ desktop=$(curl -sf http://127.0.0.1:1890/api/node-types | grep -o '"category":"d
 echo "desktop node types: $desktop"
 
 if [ -n "${winpid:-}" ]; then
-  taskkill //PID "$winpid" >/dev/null # WM_CLOSE: the window closes, the app quits (--no-tray)
+  # WM_CLOSE to the app's windows: the window closes, the app quits (--no-tray)
+  taskkill //PID "$winpid" || echo "taskkill (no /F) failed"
+  sleep 5
+  if kill -0 "$pid" 2>/dev/null; then
+    echo "still running after taskkill; asking its main window to close (PowerShell CloseMainWindow)"
+    powershell -NoProfile -Command "\$p = Get-Process -Id $winpid; 'main window: ' + \$p.MainWindowHandle + ' ' + \$p.MainWindowTitle; \$p.CloseMainWindow()"
+  fi
 else
   kill -TERM "$pid"
 fi

@@ -232,7 +232,9 @@ jobs:
       - name: A desktop's libraries
         run: |
           case "${{ matrix.image }}" in
-            ubuntu*) echo 'Acquire::Retries "5";' > /etc/apt/apt.conf.d/80-retries  # the archive is sometimes unreachable
+            ubuntu*) # GitHub's runners reach Ubuntu's archive through Azure's mirror, not archive.ubuntu.com
+                     sed -i 's#http://archive.ubuntu.com#http://azure.archive.ubuntu.com#; s#http://security.ubuntu.com#http://azure.archive.ubuntu.com#' /etc/apt/sources.list.d/ubuntu.sources
+                     echo 'Acquire::Retries "5";' > /etc/apt/apt.conf.d/80-retries
                      apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends \
                        curl xvfb libgl1 libegl1 libxkbcommon0 libxkbcommon-x11-0 libfontconfig1 fonts-dejavu-core libdbus-1-3 \
                        libxcb-cursor0 libxcb-icccm4 libxcb-image0 libxcb-keysyms1 libxcb-render-util0 libxcb-xinerama0 \
