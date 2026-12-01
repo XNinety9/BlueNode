@@ -313,3 +313,16 @@ def test_app_mutex_only_on_windows(monkeypatch) -> None:
 def test_app_mutex_name_matches_the_installer() -> None:
     iss = (Path(__file__).resolve().parents[3] / "desktop" / "windows" / "bluenode.iss").read_text()
     assert f"AppMutex={desktop.APP_MUTEX}" in iss
+
+
+def test_windows_window_icon_is_an_ico(monkeypatch) -> None:
+    """WinForms only takes .ico files as a window icon (a PNG crashes the window)."""
+    monkeypatch.setattr(sys, "platform", "win32")
+    icon = desktop.icon_path()
+    assert icon is not None and icon.endswith(".ico")
+    assert Path(icon).read_bytes()[:4] == b"\x00\x00\x01\x00"  # ICO header
+
+
+def test_other_systems_window_icon_is_the_png(monkeypatch) -> None:
+    monkeypatch.setattr(sys, "platform", "linux")
+    assert desktop.icon_path().endswith("icon.png")

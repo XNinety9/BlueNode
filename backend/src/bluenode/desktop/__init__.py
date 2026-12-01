@@ -415,6 +415,7 @@ def bundled_ui_dir() -> Path | None:
 
 def icon_path() -> str | None:
     base = Path(getattr(sys, "_MEIPASS", Path(__file__).parents[1]))
-    icon = base / "assets" / "icon.png"
+    # WinForms (the Windows window) only takes .ico; the PNG everywhere else
+    icon = base / "assets" / ("icon.ico" if sys.platform == "win32" else "icon.png")
     return str(icon) if icon.exists() else None
 
