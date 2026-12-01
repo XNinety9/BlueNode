@@ -92,10 +92,10 @@ def install_desktop_entry(icon: Path | None, base: Path | None = None) -> Path |
                 shutil.copyfile(icon, target)
             icon_name = APP_ID
         content = desktop_entry(launch_command(), icon_name)
-        if entry.exists() and entry.read_text() == content:
+        if entry.exists() and entry.read_text(encoding="utf-8") == content:
             return None
         entry.parent.mkdir(parents=True, exist_ok=True)
-        entry.write_text(content)
+        entry.write_text(content, encoding="utf-8")
     except OSError as e:
         log.info("could not install the desktop entry: %s", e)
         return None

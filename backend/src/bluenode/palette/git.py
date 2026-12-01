@@ -136,7 +136,7 @@ def _records(studio: Studio) -> dict[str, dict[str, Any]]:
     f = studio.packs_dir / PACKS_FILE
     if not f.exists():
         return {}
-    data = yaml.safe_load(f.read_text()) or {}
+    data = yaml.safe_load(f.read_text(encoding="utf-8")) or {}
     return {str(k): v for k, v in data.items() if isinstance(v, dict)} if isinstance(data, dict) else {}
 
 
@@ -256,7 +256,7 @@ async def check_pack(
         paths.append(str(tree))
     req_file = tree / deps.REQUIREMENTS_FILE
     # a link is reported above and never read: it could be any file of the server
-    reqs = deps.parse_requirements(req_file.read_text()) if req_file.is_file() and not req_file.is_symlink() else []  # ValueError → 400
+    reqs = deps.parse_requirements(req_file.read_text(encoding="utf-8")) if req_file.is_file() and not req_file.is_symlink() else []  # ValueError → 400
     changed = previous is None or deps.requirements_hash(reqs) != deps.requirements_hash(previous)
     if not reqs:
         changed = bool(previous)

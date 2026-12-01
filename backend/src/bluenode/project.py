@@ -94,7 +94,7 @@ class Project:
 
     def _settings(self) -> dict[str, Any]:
         f = self.root / "bluenode.yaml"
-        return (yaml.safe_load(f.read_text()) or {}) if f.exists() else {}
+        return (yaml.safe_load(f.read_text(encoding="utf-8")) or {}) if f.exists() else {}
 
     @property
     def name(self) -> str:
@@ -107,7 +107,7 @@ class Project:
         return [self._load_flow(files[i]) for i in ids]
 
     def _load_flow(self, path: Path) -> FlowDef:
-        data = yaml.safe_load(path.read_text()) or {}
+        data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
         owner = "ai" if data.get("owner") == "ai" else ""
         flow = FlowDef(id=str(data.get("id", path.stem)), label=str(data.get("label", path.stem)), owner=owner)
         flow.nodes = self._load_nodes(data, flow.id, self.flows_dir)
@@ -139,7 +139,7 @@ class Project:
             if not f.is_relative_to(base.resolve()):
                 log.warning("ignored a code file outside the project: %s", value[FILE_REF])
                 return ""
-            return f.read_text() if f.is_file() else ""
+            return f.read_text(encoding="utf-8") if f.is_file() else ""
         return value
 
     def save_flows(self, flows: list[FlowDef], subflows: list[SubflowDef] | None = None) -> None:
@@ -192,7 +192,7 @@ class Project:
                     rel = f"{graph_id}/{n.id}.py" if key == "code" else f"{graph_id}/{n.id}.{key}.py"
                     target = base / rel
                     target.parent.mkdir(parents=True, exist_ok=True)
-                    if not target.exists() or target.read_text() != value:
+                    if not target.exists() or target.read_text(encoding="utf-8") != value:
                         write_file(target, value)
                     keep.add(target)
                     config[key] = {FILE_REF: rel}
@@ -232,7 +232,7 @@ class Project:
     def load_subflows(self) -> list[SubflowDef]:
         out = []
         for path in sorted(self.subflows_dir.glob("*.yaml")):
-            data = yaml.safe_load(path.read_text()) or {}
+            data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
             sid = str(data.get("id", path.stem))
             out.append(
                 SubflowDef(
@@ -315,7 +315,7 @@ class Project:
     def load_secrets(self) -> dict[str, dict[str, str]]:
         f = self.root / SECRETS_FILE
         try:
-            data = (yaml.safe_load(f.read_text()) or {}) if f.exists() else {}
+            data = (yaml.safe_load(f.read_text(encoding="utf-8")) or {}) if f.exists() else {}
         except (OSError, yaml.YAMLError) as e:
             log.warning("cannot read %s: %s", f, e)
             return {}
@@ -371,7 +371,7 @@ class Project:
 
     def load_dashboard(self) -> dict[str, Any]:
         f = self.root / "dashboard.yaml"
-        data = (yaml.safe_load(f.read_text()) or {}) if f.exists() else {}
+        data = (yaml.safe_load(f.read_text(encoding="utf-8")) or {}) if f.exists() else {}
         return {"pages": data.get("pages") or ["Home"], "layouts": data.get("layouts") or {}}
 
     def save_dashboard(self, data: dict[str, Any]) -> None:
@@ -382,7 +382,7 @@ class Project:
 def ignore_in_git(root: Path, name: str) -> None:
     """Add `name` to the project's .gitignore (once)."""
     gitignore = root / ".gitignore"
-    lines = gitignore.read_text().splitlines() if gitignore.exists() else []
+    lines = gitignore.read_text(encoding="utf-8").splitlines() if gitignore.exists() else []
     if name not in (line.strip() for line in lines):
         write_file(gitignore, "\n".join([*lines, name]) + "\n")
 

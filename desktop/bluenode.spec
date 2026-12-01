@@ -101,6 +101,9 @@ exe = EXE(
     exclude_binaries=True,
     name="BlueNode",
     console=False,
+    # Python's UTF-8 mode: files and pipes are UTF-8 by default, as on Linux and macOS (Windows: cp1252),
+    # for packs' code that opens files without an encoding
+    options=[("X utf8_mode=1", None, "OPTION")],
     icon=str(ROOT / "backend" / "src" / "bluenode" / "assets" / "icon.png"),
 )
 coll = COLLECT(exe, a.binaries, a.datas, name="BlueNode")

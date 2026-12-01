@@ -116,7 +116,7 @@ class ProjectLock:
 
     def acquire(self) -> bool:
         for _ in range(5):
-            f = self.path.open("a+")
+            f = self.path.open("a+", encoding="utf-8")
             try:
                 if sys.platform == "win32":
                     import msvcrt

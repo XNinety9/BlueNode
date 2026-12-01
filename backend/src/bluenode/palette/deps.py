@@ -94,7 +94,7 @@ def deps_path(packs_dir: Path, pack: str, tag: str | None = None) -> Path:
 def installed_hash(folder: Path) -> str | None:
     """The hash of the requirements installed in `folder`, or None (nothing installed, or unreadable)."""
     try:
-        value = json.loads((folder / MARKER).read_text()).get("hash")
+        value = json.loads((folder / MARKER).read_text(encoding="utf-8")).get("hash")
     except (OSError, ValueError, AttributeError):
         return None
     return value if isinstance(value, str) else None
@@ -122,7 +122,7 @@ def _own_pins() -> dict[str, str]:
     pins: dict[str, str] = {}
     if frozen():
         try:
-            text = (Path(getattr(sys, "_MEIPASS", "")) / BUNDLED_FILE).read_text()
+            text = (Path(getattr(sys, "_MEIPASS", "")) / BUNDLED_FILE).read_text(encoding="utf-8")
         except OSError:
             text = ""
         for line in text.splitlines():
@@ -259,8 +259,8 @@ async def install(reqs: list[str], target: Path, extra_dirs: list[Path]) -> None
         return
     with tempfile.TemporaryDirectory(prefix="bluenode-deps-") as tmp:
         req_file, constraints_file = Path(tmp) / "requirements.txt", Path(tmp) / "constraints.txt"
-        req_file.write_text("".join(f"{r}\n" for r in reqs))
-        constraints_file.write_text(constraints(extra_dirs))
+        req_file.write_text("".join(f"{r}\n" for r in reqs), encoding="utf-8")
+        constraints_file.write_text(constraints(extra_dirs), encoding="utf-8")
         cmd = installer_command(target, req_file, constraints_file)
         first = frozen() and _no_python_yet()
         target.mkdir(parents=True, exist_ok=True)
@@ -280,7 +280,7 @@ async def install(reqs: list[str], target: Path, extra_dirs: list[Path]) -> None
         lines = [line for line in err.decode(errors="replace").strip().splitlines() if line.strip()]
         message = "\n".join(lines[-6:]) or "the install failed"
         raise DepsError(f"{message}\n{FIRST_PYTHON_HINT}" if first else message)
-    (target / MARKER).write_text(json.dumps({"hash": requirements_hash(reqs), "requirements": reqs, "tag": platform_tag()}))
+    (target / MARKER).write_text(json.dumps({"hash": requirements_hash(reqs), "requirements": reqs, "tag": platform_tag()}), encoding="utf-8")
 
 
 async def _stop(proc: asyncio.subprocess.Process) -> None:
