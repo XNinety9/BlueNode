@@ -49,6 +49,9 @@ expanded into their inner nodes first, so the runtime only ever runs plain nodes
 
 ## Why these choices
 
-The [specification](https://github.com/XNinety9/BlueNode/blob/develop/docs/cahier-des-charges.md) (in
-French) has the decisions and their reasons: Python and asyncio for the runtime, Pydantic for the settings
-and the forms, Svelte for a light UI that runs well on a modest tablet, one Docker container.
+- **Python and asyncio** for the runtime: simple to read and extend, and fast enough for home automation
+  and IoT loads.
+- **Pydantic** for the settings: one declaration gives the validation and the editor's form.
+- **Svelte** for the UI: light enough for a modest tablet on a wall.
+- **One Docker container**, with a project that is a plain folder of YAML and Python files you can keep
+  in git.

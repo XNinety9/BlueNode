@@ -44,8 +44,7 @@ BlueNode has no login yet: keep it on a network you trust
 - [Node reference](https://xninety9.github.io/BlueNode/reference/) — every built-in node, generated from the code
 - [Contributing](https://xninety9.github.io/BlueNode/contributing/architecture/): architecture, tests, git flow
 
-The site's sources are in [`site/`](site/); the specification (in French) is
-[docs/cahier-des-charges.md](docs/cahier-des-charges.md).
+The site's sources are in [`site/`](site/).
 
 ## Contributing
 
