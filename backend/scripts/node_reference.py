@@ -17,6 +17,9 @@ from typing import Any
 
 from bluenode.registry import Registry, default_registry
 
+# Where the pages are served (Astro `base` + the docs folder): the site's link checker wants absolute links.
+URL_ROOT = "/BlueNode/reference"
+
 CATEGORIES: dict[str, str] = {
     "common": "Common",
     "function": "Function",
@@ -129,12 +132,20 @@ def node_page(entry: dict[str, Any]) -> str:
     return "\n".join(lines) + "\n"
 
 
-def _front(title: str, description: str) -> str:
-    return f"---\ntitle: {json.dumps(title)}\ndescription: {json.dumps(description)}\n---\n\n"
+def _front(title: str, description: str, sidebar_label: str) -> str:
+    """Front matter of an index page: listed first in its sidebar group, under `sidebar_label`."""
+    return (
+        f"---\ntitle: {json.dumps(title)}\ndescription: {json.dumps(description)}\n"
+        f"sidebar:\n  label: {json.dumps(sidebar_label)}\n  order: 0\n---\n\n"
+    )
 
 
 def write_reference(registry: Registry, out_dir: Path) -> list[Path]:
-    """Recreate `out_dir` with the pages; returns the files written."""
+    """Recreate `out_dir` with the pages; returns the files written.
+
+    Each category is a folder named after its title ("Parsers"): Starlight names the sidebar group
+    after the folder, and serves it at the slugified name (`/reference/parsers/`).
+    """
     if out_dir.exists():
         shutil.rmtree(out_dir)
     out_dir.mkdir(parents=True)
@@ -144,26 +155,27 @@ def write_reference(registry: Registry, out_dir: Path) -> list[Path]:
         by_cat.setdefault(entry["category"], []).append(entry)
 
     for cat, entries in by_cat.items():
-        cat_dir = out_dir / cat
+        title = _category_title(cat)
+        url = f"{URL_ROOT}/{title.lower()}"
+        cat_dir = out_dir / title
         cat_dir.mkdir()
         for entry in entries:
             path = cat_dir / f"{entry['type']}.md"
             path.write_text(node_page(entry), encoding="utf-8")
             written.append(path)
-        listing = "\n".join(f"- [{e['label']}](./{e['type']}/) — {e.get('description') or ''}" for e in entries)
+        listing = "\n".join(f"- [{e['label']}]({url}/{e['type']}/) — {e.get('description') or ''}" for e in entries)
         index = cat_dir / "index.md"
-        index.write_text(
-            _front(_category_title(cat), f"The {_category_title(cat)} nodes.") + listing + "\n", encoding="utf-8"
-        )
+        index.write_text(_front(f"{title} nodes", f"The {title} nodes.", "Overview") + listing + "\n", encoding="utf-8")
         written.append(index)
 
     total = sum(len(v) for v in by_cat.values())
     cats = "\n".join(
-        f"- [{_category_title(c)}](./{c}/) — {len(v)} node{'s' if len(v) > 1 else ''}" for c, v in by_cat.items()
+        f"- [{_category_title(c)}]({URL_ROOT}/{_category_title(c).lower()}/) — {len(v)} node{'s' if len(v) > 1 else ''}"
+        for c, v in by_cat.items()
     )
     top = out_dir / "index.md"
     top.write_text(
-        _front("Node reference", "Every node built into BlueNode.")
+        _front("Node reference", "Every node built into BlueNode.", "All nodes")
         + f"BlueNode ships {total} nodes. Each page is generated from the node's own help, the same text "
         "as the editor's Help panel.\n\n"
         + cats

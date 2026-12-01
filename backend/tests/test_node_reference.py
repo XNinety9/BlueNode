@@ -80,7 +80,7 @@ def test_write_reference_layout(tmp_path):
     (tmp_path / "old.md").write_text("stale")
     write_reference(default_registry(), tmp_path)
     write_reference(default_registry(), tmp_path)
-    for rel in ("index.md", "common/index.md", "common/inject.md", "subflows/subflow-in.md"):
+    for rel in ("index.md", "Common/index.md", "Common/inject.md", "Subflows/subflow-in.md", "Parsers/json.md"):
         assert (tmp_path / rel).is_file(), rel
     assert not (tmp_path / "old.md").exists()
 
@@ -88,3 +88,17 @@ def test_write_reference_layout(tmp_path):
 def test_empty_registry_writes_only_the_index(tmp_path):
     write_reference(Registry(), tmp_path)
     assert [p.name for p in tmp_path.iterdir()] == ["index.md"]
+
+
+def test_index_links_are_absolute_under_the_site_base(tmp_path):
+    write_reference(default_registry(), tmp_path)
+    assert "](/BlueNode/reference/common/inject/)" in (tmp_path / "Common/index.md").read_text()
+    assert "](/BlueNode/reference/parsers/)" in (tmp_path / "index.md").read_text()
+
+
+def test_sidebar_labels(tmp_path):
+    """Folders carry the category title (Starlight names sidebar groups after them); index pages come first."""
+    write_reference(default_registry(), tmp_path)
+    assert "sidebar:\n  label: \"Overview\"\n  order: 0" in (tmp_path / "Common/index.md").read_text()
+    assert "sidebar:\n  label: \"All nodes\"\n  order: 0" in (tmp_path / "index.md").read_text()
+    assert "order: 0" not in (tmp_path / "Common/inject.md").read_text()
