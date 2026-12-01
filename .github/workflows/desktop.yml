@@ -215,6 +215,8 @@ jobs:
   appimage-distros:
     name: AppImage on ${{ matrix.image }}
     needs: build
+    # runs once the builds are done even if another OS failed (the release still needs everything green)
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-24.04
     container: ${{ matrix.image }}
     strategy:
