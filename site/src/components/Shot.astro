@@ -11,9 +11,9 @@ interface Props {
 	eager?: boolean;
 }
 const { name, alt, width = 1440, class: cls = '', eager = false } = Astro.props;
-const files = import.meta.glob<{ default: ImageMetadata }>('../../assets/captures/*.webp');
+const files = import.meta.glob<{ default: ImageMetadata }>('../assets/captures/*.webp');
 const load = async (theme: string) => {
-	const key = `../../assets/captures/${name}-${theme}.webp`;
+	const key = `../assets/captures/${name}-${theme}.webp`;
 	if (!files[key]) throw new Error(`missing capture ${key}`);
 	return (await files[key]()).default;
 };

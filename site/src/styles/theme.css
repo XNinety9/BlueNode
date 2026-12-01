@@ -46,3 +46,16 @@
 	border-radius: 10px;
 	border: 1px solid var(--sl-color-gray-5);
 }
+
+/* captures of the app: the variant of the current theme (src/components/Shot.astro) */
+:root[data-theme='dark'] .only-light,
+:root[data-theme='light'] .only-dark {
+	display: none !important;
+}
+
+.sl-markdown-content img.shot {
+	display: block;
+	width: 100%;
+	height: auto;
+	box-shadow: 0 10px 30px rgba(0, 0, 0, 0.18);
+}
