@@ -1,5 +1,5 @@
 /**
- * The user-facing strings of the field rules, as the editor shows them (cahier des charges §11).
+ * The user-facing strings of the field rules, as the editor shows them.
  *
  * The `check.*`, `hint.joiner`, `regex.default` and `error.*` entries are the backend's `TEXTS`
  * in backend/src/bluenode/fields.py, word for word: a test compares them with that file. The

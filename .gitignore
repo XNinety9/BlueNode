@@ -21,3 +21,6 @@ examples/**/errors.log
 
 # agent workspaces
 .superpowers/
+
+# the specification (in French) stays on the author's machine
+docs/cahier-des-charges.md
