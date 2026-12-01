@@ -125,16 +125,16 @@ jobs:
           mkdir -p "$RUNNER_TEMP/tray" && "$BIN" "$RUNNER_TEMP/tray" &
           PID=$!; WINPID=$(cat /proc/$PID/winpid)
           for _ in $(seq 1 90); do curl -sf http://127.0.0.1:1890/api/info >/dev/null && break; sleep 1; done
-          timeout 60 "$BIN" --no-tray "$RUNNER_TEMP/tray"; CODE=$?
+          CODE=0; timeout 60 "$BIN" --no-tray "$RUNNER_TEMP/tray" || CODE=$?
           [ "$CODE" = 1 ] || { echo "second instance: exit $CODE, 1 expected"; exit 1; }
-          taskkill //PID "$WINPID"; sleep 5
+          powershell -NoProfile -Command "(Get-Process -Id $WINPID).CloseMainWindow() | Out-Null"; sleep 5
           kill -0 "$PID" || { echo "closing the window quit the app: no tray"; cat "$DATA/bluenode.log"; exit 1; }
           curl -sf http://127.0.0.1:1890/api/info >/dev/null || { echo "server gone after the window closed"; exit 1; }
           grep -q "keeps running in the tray" "$DATA/bluenode.log"
           # installing over a running BlueNode must not half-replace it: Setup closes it, or refuses
           BEFORE=$(sha256sum "$BIN" | cut -d' ' -f1)
           ./"${{ matrix.artifact }}" //VERYSILENT //SUPPRESSMSGBOXES //CURRENTUSER //CLOSEAPPLICATIONS \
-            "//DIR=$(cygpath -w "$RUNNER_TEMP/BlueNode")"; SETUP=$?
+            "//DIR=$(cygpath -w "$RUNNER_TEMP/BlueNode")" && SETUP=0 || SETUP=$?
           if [ "$SETUP" = 0 ]; then
             for _ in $(seq 1 20); do kill -0 "$PID" 2>/dev/null || break; sleep 1; done
             kill -0 "$PID" 2>/dev/null && { echo "Setup succeeded while the app still runs"; exit 1; }

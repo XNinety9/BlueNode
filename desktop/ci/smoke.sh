@@ -4,8 +4,8 @@
 #   desktop/ci/smoke.sh <log file> <project> <command...>
 #
 # Starts `<command> --no-tray <project>`, waits for the server on 127.0.0.1:1890, checks the Studio sandbox
-# and the 13 desktop node types, asks the app to stop the way a user's system would (SIGTERM; on Windows a
-# window close, WM_CLOSE), and checks that it stopped the flows. <log file> is where the app logs: its
+# and the 13 desktop node types, asks the app to stop the way a user's system would (SIGTERM; on Windows its
+# main window is closed), and checks that it stopped the flows. <log file> is where the app logs: its
 # stdout/stderr on macOS and Linux, data_dir()/bluenode.log on Windows (a windowed exe has no console).
 # Needs only bash, curl and grep.
 set -u
@@ -36,13 +36,9 @@ desktop=$(curl -sf http://127.0.0.1:1890/api/node-types | grep -o '"category":"d
 echo "desktop node types: $desktop"
 
 if [ -n "${winpid:-}" ]; then
-  # WM_CLOSE to the app's windows: the window closes, the app quits (--no-tray)
-  taskkill //PID "$winpid" || echo "taskkill (no /F) failed"
-  sleep 5
-  if kill -0 "$pid" 2>/dev/null; then
-    echo "still running after taskkill; asking its main window to close (PowerShell CloseMainWindow)"
-    powershell -NoProfile -Command "\$p = Get-Process -Id $winpid; 'main window: ' + \$p.MainWindowHandle + ' ' + \$p.MainWindowTitle; \$p.CloseMainWindow()"
-  fi
+  # close the main window, as a click on its close button does (taskkill without /F cannot: the app
+  # has no console); with --no-tray the app quits
+  powershell -NoProfile -Command "(Get-Process -Id $winpid).CloseMainWindow() | Out-Null"
 else
   kill -TERM "$pid"
 fi
