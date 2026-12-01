@@ -273,3 +273,30 @@ def test_log_file_under_unicode_data_dir(tmp_path: Path, clean_logging) -> None:
     logging.getLogger("bluenode.desktop").info("démarré")
     _flush()
     assert path is not None and "démarré" in path.read_text(encoding="utf-8")
+
+
+# ---- the launcher entry of an AppImage --------------------------------------
+
+from bluenode.desktop.install import exec_line, launch_command  # noqa: E402
+
+
+def test_appimage_is_the_launch_command(tmp_path: Path, monkeypatch) -> None:
+    image = tmp_path / "BlueNode-x86_64.AppImage"
+    image.write_bytes(b"")
+    monkeypatch.setenv("APPIMAGE", str(image))
+    assert launch_command() == [str(image)]
+
+
+def test_appimage_path_with_spaces_in_exec(tmp_path: Path, monkeypatch) -> None:
+    image = tmp_path / "Mes Téléchargements" / "BlueNode-x86_64.AppImage"
+    image.parent.mkdir()
+    image.write_bytes(b"")
+    monkeypatch.setenv("APPIMAGE", str(image))
+    assert exec_line(launch_command()) == f'"{image}"'
+
+
+def test_stale_appimage_variable_ignored(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.delenv("APPIMAGE", raising=False)
+    expected = launch_command()
+    monkeypatch.setenv("APPIMAGE", str(tmp_path / "gone.AppImage"))
+    assert launch_command() == expected

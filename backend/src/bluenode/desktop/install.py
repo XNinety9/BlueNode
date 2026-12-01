@@ -23,7 +23,14 @@ def xdg_data_home() -> Path:
 
 
 def launch_command() -> list[str]:
-    """How to start this very app again: the frozen binary, or the `bluenode-desktop` script."""
+    """How to start this very app again: the AppImage, the frozen binary, or the `bluenode-desktop` script.
+
+    Inside an AppImage, `sys.executable` lives in a mount that changes at every start: the AppImage's own
+    path is in `$APPIMAGE`.
+    """
+    appimage = os.environ.get("APPIMAGE")
+    if appimage and Path(appimage).is_file():
+        return [appimage]
     if getattr(sys, "frozen", False):
         return [sys.executable]
     script = Path(sys.argv[0]).resolve() if sys.argv and sys.argv[0] else None
