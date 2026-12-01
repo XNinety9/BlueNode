@@ -28,6 +28,9 @@ cd frontend && npm install && npm run build && cd ..
 cd backend && uv run bluenode run ~/my-home
 ```
 
+Or install the **desktop app** — Linux (AppImage), Windows (installer), macOS — from the
+[latest release](https://github.com/XNinety9/BlueNode/releases/latest).
+
 BlueNode has no login yet: keep it on a network you trust
 ([Security and access](https://xninety9.github.io/BlueNode/guides/security/)).
 
