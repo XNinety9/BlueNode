@@ -10,6 +10,17 @@ cd frontend && npm test             # the UI's unit tests
 cd site && npm run build           # the site: node reference, links, base path
 ```
 
+## Develop the UI
+
+Run BlueNode as usual, then the UI's dev server, which reloads as you edit and sends the API calls to it:
+
+```bash
+cd backend && uv run bluenode run ../examples/home
+cd frontend && npm run dev          # http://localhost:5173, API proxied to :1890
+```
+
+## The checklist
+
 Every node is tested against a checklist — `backend/tests/README.md` — of the behaviours each must have.
 
 ## The test project
@@ -27,6 +38,15 @@ page **Tests** has one Light per check and a summary; the page **Charts**, one c
 
 The project is generated: add a case to `backend/scripts/node_tests/cases.py`, then
 `uv run python scripts/node_tests/build.py` in `backend/`.
+
+## The desktop app
+
+A standalone build — one folder, no Python needed on the target:
+
+```bash
+uv run --project backend --extra desktop --with pyinstaller --with uv pyinstaller desktop/bluenode.spec
+dist/BlueNode/BlueNode
+```
 
 ## Continuous integration
 

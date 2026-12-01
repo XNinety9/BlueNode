@@ -93,6 +93,25 @@ palette: global shortcuts, notifications, clipboard, media control, idle and pow
   uv run bluenode-desktop ~/my-home  # or any project folder
   ```
 
+The **Desktop** category, in the desktop app only:
+
+| Node | What it does |
+| --- | --- |
+| **Hotkey** | A global keyboard shortcut starts a flow (Linux: the GlobalShortcuts portal — KDE, GNOME 48+, Hyprland; macOS and Windows: pynput). |
+| **Notification** | A desktop notification, with up to three buttons whose clicks come back into the flow. |
+| **Clipboard** / **Clipboard watch** | Write or read the clipboard; a message each time text is copied. |
+| **Ask** | Asks a question in a small window (buttons, optional text field); the answer goes on in the flow. |
+| **Session** | Screen locked or unlocked, computer going to sleep or waking up. |
+| **Open** | Opens a URL, a file or a folder with its default application. |
+| **Keep awake** | Prevents sleep (and optionally the screen saver) while on. |
+| **Active app** | The application in front changed (Hyprland, X11, macOS). |
+| **Idle** | Nobody used the computer for N minutes, then back. |
+| **Power** | Mains or battery, and the battery level. |
+| **Media control** / **Now playing** | Play, pause, next…; what is playing (MPRIS players on Linux). |
+
+The example project has a **Desktop** tab that uses each of them. A flow with these nodes still loads on a
+server, where they show *desktop app only*.
+
 The desktop app is experimental: expect rough edges, and tell us about them in the
 [issues](https://github.com/XNinety9/BlueNode/issues).
 
