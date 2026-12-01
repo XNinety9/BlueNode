@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { htmlWidgets } from '../stores/htmlwidgets.svelte';
   // Generic form generated from a JSON Schema — the real product feeds it the
   // schema of each node's Pydantic Config model. No per-node UI code needed.
   import type { FieldError, JsonSchema } from '../catalog.svelte';
@@ -8,6 +9,7 @@
   import { links } from './linkstate.svelte';
   import { typeOf, type JsonSchemaProp } from '../catalog.svelte';
   import { checkField, fieldHint } from './fieldcheck';
+  import { shownBy } from './showif';
   import { fieldtexts, fill } from './fieldtexts';
   import { Check, Lock, LockOpen, Plus, Trash2 } from '@lucide/svelte';
   import { addRow, asRows, envVarProblems, removeRow, setRow } from './envvars';
@@ -32,14 +34,13 @@
   } = $props();
 
   function visible(p: JsonSchemaProp): boolean {
-    const cond = p['x-show-if'];
-    if (!cond) return true;
-    return Object.entries(cond).every(([k, want]) =>
-      Array.isArray(want) ? want.includes(values[k]) : values[k] === want,
-    );
+    return shownBy(p['x-show-if'], values);
   }
 
   const fields = $derived(Object.entries(schema.properties).filter(([, p]) => visible(p)));
+  $effect(() => {
+    if (Object.values(schema.properties).some((p) => p.format === 'html-widget')) htmlWidgets.refreshList();
+  });
   const visibleKeys = $derived(new Set(fields.map(([key]) => key)));
   const titleOf = (key: string) => schema.properties[key]?.title ?? key;
 
@@ -70,14 +71,16 @@
   function shownWhen(key: string): string {
     const cond = schema.properties[key]?.['x-show-if'];
     if (!cond) return '';
-    const conditions = Object.entries(cond)
-      .map(([k, want]) =>
-        fill(fieldtexts['hidden.condition'], {
-          key: titleOf(k),
-          value: (Array.isArray(want) ? want : [want]).map(String).join(fieldtexts['hidden.or']),
-        }),
-      )
-      .join(fieldtexts['hidden.and']);
+    const one = (c: Record<string, unknown>) =>
+      Object.entries(c)
+        .map(([k, want]) =>
+          fill(fieldtexts['hidden.condition'], {
+            key: titleOf(k),
+            value: (Array.isArray(want) ? want : [want]).map(String).join(fieldtexts['hidden.or']),
+          }),
+        )
+        .join(fieldtexts['hidden.and']);
+    const conditions = (Array.isArray(cond) ? cond : [cond]).map(one).join(fieldtexts['hidden.or']);
     return ' ' + fill(fieldtexts['hidden.shown_when'], { conditions });
   }
 
@@ -226,6 +229,14 @@
           <datalist id="ch-{key}">
             {#each links.channels as ch (ch)}<option value={ch}></option>{/each}
           </datalist>
+        {:else if p.format === 'html-widget'}
+          {@const names = htmlWidgets.list.map((w) => w.name)}
+          <select id="f-{key}" class="input" value={v ?? ''} onchange={(e) => onchange(key, e.currentTarget.value)}>
+            <option value="">— choose a widget —</option>
+            {#each v && !names.includes(String(v)) ? [...names, String(v)] : names as name (name)}
+              <option value={name}>{name}{names.includes(name) ? '' : ' (not found)'}</option>
+            {/each}
+          </select>
         {:else if p.format === 'dashboard-page'}
           <select id="f-{key}" class="input" value={v} onchange={(e) => onchange(key, e.currentTarget.value)}>
             {#each dashboard.knownPages.includes(String(v)) ? dashboard.knownPages : [...dashboard.knownPages, String(v)] as page}

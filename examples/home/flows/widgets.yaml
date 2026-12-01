@@ -1,0 +1,131 @@
+id: widgets
+label: Widgets
+nodes:
+- id: w-note
+  type: comment
+  x: 0
+  y: -80
+  config:
+    name: 'Ready-made widgets on the Widgets page. Send alerts from any tab with a Link out on the channel
+      "alerts", and events to the calendar on the channel "calendar".'
+  wires: []
+- id: w-clock-analog
+  type: ui-clock
+  x: 0
+  y: 0
+  config:
+    group: Widgets
+    label: Clock
+  wires: []
+- id: w-clock-digital
+  type: ui-clock
+  x: 0
+  y: 70
+  config:
+    group: Widgets
+    display: digital
+  wires: []
+- id: w-timer
+  type: ui-timer
+  x: 0
+  y: 160
+  config:
+    group: Widgets
+    label: Timer
+  wires: [[], [w-timer-done]]
+- id: w-timer-done
+  type: change
+  x: 240
+  y: 160
+  config:
+    name: Timer done
+    to: '"⏰ Timer done"'
+  wires: [[w-toast, w-alerts]]
+- id: w-toast
+  type: ui-notification
+  x: 480
+  y: 120
+  config:
+    name: Toast
+    level: success
+    duration: 10
+  wires: []
+- id: w-events
+  type: inject
+  x: 0
+  y: 280
+  config:
+    name: Some events
+    payload: '{"2026-12-24": "Christmas Eve", "2026-12-31": ["Party", "Fireworks"]}'
+    once: true
+  wires: [[w-calendar]]
+- id: w-calendar-in
+  type: link-in
+  x: 0
+  y: 340
+  config:
+    name: calendar
+    channel: calendar
+  wires: [[w-calendar]]
+- id: w-calendar
+  type: ui-calendar
+  x: 240
+  y: 310
+  config:
+    group: Widgets
+    label: Calendar
+    holidays: fr
+  wires: [[w-day]]
+- id: w-day
+  type: debug
+  x: 480
+  y: 310
+  config:
+    name: Day clicked
+  wires: []
+- id: w-alerts-in
+  type: link-in
+  x: 0
+  y: 430
+  config:
+    name: alerts
+    channel: alerts
+  wires: [[w-alerts]]
+- id: w-catch
+  type: catch
+  x: 0
+  y: 490
+  config:
+    name: Errors of this tab
+  wires: [[w-alerts]]
+- id: w-test-warning
+  type: inject
+  x: 0
+  y: 550
+  config:
+    name: 'Test: warning'
+    payload: '{"level": "warning", "text": "Living room is hot", "source": "Test"}'
+  wires: [[w-alerts]]
+- id: w-test-error
+  type: inject
+  x: 0
+  y: 610
+  config:
+    name: 'Test: error'
+    payload: '{"level": "error", "text": "Sensor unreachable", "source": "Test"}'
+  wires: [[w-alerts]]
+- id: w-alerts
+  type: ui-alerts
+  x: 480
+  y: 490
+  config:
+    group: Widgets
+    label: Alerts
+  wires: [[w-acks]]
+- id: w-acks
+  type: debug
+  x: 720
+  y: 490
+  config:
+    name: Acknowledged
+  wires: []

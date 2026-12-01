@@ -1479,15 +1479,26 @@ class Converter:
 
     def _ui_chart(self, m: dict[str, Any]) -> tuple[str, dict[str, Any]]:
         chart = m.get("chartType") or "line"
-        kind = {"line": "line", "bar": "bar", "horizontalBar": "bar"}.get(chart, "line")
-        if chart == "horizontalBar":
-            self.report.add("warning", m, "horizontal bars are drawn as vertical bars")
-        elif chart not in ("line", "bar"):
+        kinds = {"line": "line", "bar": "bar", "horizontalBar": "hbars", "pie": "pie", "polar-area": "donut", "radar": "radar"}
+        kind = kinds.get(chart, "line")
+        if chart not in kinds:
             self.report.add("warning", m, f"chart type {chart!r} is not supported: drawn as a line")
+        cfg: dict[str, Any] = {"group": self._page(m), "label": self._ui_label(m, "Chart"), "kind": kind}
         older, unit, points = m.get("removeOlder", 1), m.get("removeOlderUnit", 3600), m.get("removeOlderPoints")
-        if points not in (None, "") or str(older) != "1" or str(unit) != "3600":
-            self.report.add("warning", m, "removeOlder / removeOlderPoints are not supported: BlueNode keeps its own number of points")
-        return "ui-chart", {"group": self._page(m), "label": self._ui_label(m, "Chart"), "kind": kind}
+        if str(older) != "1" or str(unit) != "3600":
+            try:
+                seconds = float(older) * float(unit)
+            except (TypeError, ValueError):
+                self.report.add("warning", m, f"removeOlder {older!r} × {unit!r} is not a duration: no time window")
+            else:
+                if seconds > 0:
+                    cfg.update(window="duration", window_s=seconds)
+        if points not in (None, ""):
+            try:
+                cfg["points"] = min(1000, max(2, int(float(points))))
+            except (TypeError, ValueError):
+                self.report.add("warning", m, f"removeOlderPoints {points!r} is not a number: 40 points kept")
+        return "ui-chart", cfg
 
     def _ui_switch(self, m: dict[str, Any]) -> tuple[str, dict[str, Any]]:
         def val(v: Any, vt: Any) -> str:

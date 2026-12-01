@@ -26,7 +26,7 @@ if TYPE_CHECKING:
     from .node import Node
 
 # Every user-facing string of the field rules. The editor's texts live in
-# frontend/src/lib/editor/fieldtexts.ts (cahier des charges §11).
+# frontend/src/lib/editor/fieldtexts.ts.
 TEXTS: dict[str, str] = {
     "check.lowercase": "lowercase letters only",
     "check.uppercase": "capital letters only",

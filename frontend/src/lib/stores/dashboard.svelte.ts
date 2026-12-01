@@ -24,6 +24,20 @@ const DEFAULT_SIZE: Record<string, { w: number; h: number }> = {
   chart: { w: 6, h: 3 },
   flow: { w: 6, h: 3 },
   light: { w: 3, h: 2 },
+  html: { w: 4, h: 3 },
+  'html:bluenode/calendar': { w: 4, h: 5 },
+};
+
+// charts that are round or wide get more room than a chart over time
+const CHART_SIZE: Record<string, { w: number; h: number }> = {
+  pie: { w: 4, h: 4 },
+  donut: { w: 4, h: 4 },
+  radar: { w: 4, h: 4 },
+  funnel: { w: 4, h: 4 },
+  heatmap: { w: 6, h: 4 },
+  calendar: { w: 6, h: 4 },
+  sankey: { w: 6, h: 4 },
+  treemap: { w: 6, h: 4 },
 };
 
 let saveTimer: ReturnType<typeof setTimeout> | undefined;
@@ -76,6 +90,7 @@ class DashboardStore {
   /** Widget kind rendered for a node, if it has one that lives on a grid. */
   widgetOf(type: string): string | null {
     const w = findType(type)?.widget;
+    if (w && (w === 'html' || w.startsWith('html:'))) return w;
     return w && w in DEFAULT_SIZE ? w : null;
   }
 
@@ -101,8 +116,12 @@ class DashboardStore {
     return true;
   }
 
-  place(id: string, type: string) {
-    const size = DEFAULT_SIZE[this.widgetOf(type) ?? ''] ?? { w: 3, h: 2 };
+  place(id: string, type: string, config: Record<string, unknown> = {}) {
+    const kind = this.widgetOf(type) ?? '';
+    const size =
+      (kind === 'chart' ? CHART_SIZE[String(config.kind)] : undefined) ??
+      DEFAULT_SIZE[kind] ??
+      DEFAULT_SIZE[kind.startsWith('html') ? 'html' : kind] ?? { w: 3, h: 2 };
     for (let y = 0; y < 100; y++) {
       for (let x = 0; x <= COLS - size.w; x++) {
         const p = { id, x, y, ...size };

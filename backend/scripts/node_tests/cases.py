@@ -690,4 +690,137 @@ WIDGETS = Family(
     ],
 )
 
-FAMILIES = [INJECT, FUNCTION, CHANGE, SWITCH, FILTER, TEMPLATE, TIMING, SEQUENCE, PARSERS, LINKS, LINKS_CALLED, EVENTS, CATCH_ALL, ENV, FILES, HTTP, MQTT, MQTT_REF, PING, WIDGETS]
+# ------------------------------------------------------------------ Ready-made widgets
+
+
+def watched(node: N, watcher: str, *after: N) -> list[N]:
+    """`node` (id w, no wires) and a Catch, Status or Complete node watching it, then `after`."""
+    node.id, node.to = "w", [[]] * max(1, len(node.to or [])) if node.to else []
+    return [node, N(watcher, {"scope": "selected nodes", "nodes": ["@w"]} if watcher != "complete" else {"nodes": ["@w"]}), *after]
+
+
+def failing(type_: str, outputs: int, **case: object) -> Case:
+    """A widget node refusing its input: a Catch node watching it reports the error."""
+    return Case(nodes=watched(widget(type_, {}, to=[[]] * outputs), "catch"), pick="error.source.type", expect=type_, **case)  # type: ignore[arg-type]
+
+
+# a status of the watched node that counts something (the empty ones at start are skipped)
+COUNTED = switch("regex", r"^[1-9]")
+
+READY = Family(
+    "ready-widgets",
+    "Clock, Timer, Calendar, Alerts",
+    "Ready-made widgets and the Custom widget (page Widgets): what they keep and send is checked, not their drawing.",
+    [
+        Case("Clock takes a display", watched(widget("ui-clock", {"label": "Test clock"}), "complete"), send="digital", expect="digital"),
+        failing("ui-clock", 0, name="Clock refuses other displays", send="sundial"),
+        Case(
+            "Timer rings once, on done",
+            [widget("ui-timer", {"label": "Test timer"}, to=[[], ["check"]])],
+            msgs=[{"topic": "start", "payload": 0.2}],
+            count=1,
+            exact=True,
+            expect=0.2,
+        ),
+        Case(
+            "Timer pauses and resumes",
+            [widget("ui-timer", {"label": "Test timer 2"}, to=[["check"], []])],
+            msgs=[{"topic": "start", "payload": 0.3}, {"topic": "pause"}, {"topic": "resume"}],
+            gap=0.1,
+            pick="payload.status",
+            count=4,
+            exact=True,
+            expect=["running", "paused", "running", "done"],
+        ),
+        Case(
+            "Timer stops",
+            [widget("ui-timer", {}, to=[["check"], ["check"]])],
+            msgs=[{"payload": 30}, {"topic": "stop"}],
+            pick="payload.status",
+            count=2,
+            exact=True,
+            expect=["running", "idle"],
+        ),
+        failing("ui-timer", 2, name="Timer refuses a bad duration", msgs=[{"topic": "start", "payload": "soon"}]),
+        Case(
+            "Calendar counts the events",
+            watched(widget("ui-calendar", {"label": "Test calendar", "holidays": "fr"}), "status", *COUNTED),
+            send={"2026-12-24": "Christmas Eve", "2026-12-31": ["Party", "Fireworks"]},
+            expect="3 events",
+        ),
+        Case(
+            "Calendar sets one day",
+            watched(widget("ui-calendar", {}), "status", *COUNTED),
+            msgs=[{"topic": "2026-07-14", "payload": "Fireworks"}, {"topic": "2026-07-15", "payload": ["Rest", "Tidy up"]}],
+            count=2,
+            expect=["1 event", "3 events"],
+        ),
+        failing("ui-calendar", 1, name="Calendar refuses a bad date", send={"24/12/2026": "x"}),
+        Case(
+            "Alerts count what to acknowledge",
+            watched(widget("ui-alerts", {"label": "Test alerts"}), "status", *COUNTED),
+            msgs=[{"payload": "Door open", "topic": "hall"}, {"payload": {"level": "warning", "text": "Hot"}}],
+            count=2,
+            expect=["1 to acknowledge", "2 to acknowledge"],
+        ),
+        Case(
+            "Alerts take a Catch message",
+            [
+                N("function", {"code": RAISE_ODD}, id="bad", to=[[]]),
+                N("catch", {"scope": "selected nodes", "nodes": ["@bad"]}, to=[["w"]]),
+                *watched(widget("ui-alerts", {}), "complete"),
+            ],
+            send=3,
+            pick="error.message",
+            expect="ValueError: odd: 3",
+        ),
+        failing("ui-alerts", 1, name="Alerts refuse an unknown level", msgs=[{"payload": "x", "level": "panic"}]),
+        Case(
+            "Custom widget keeps one value per topic",
+            watched(widget("ui-html", {"label": "Test custom widget", "widget": "bluenode/clock"}), "status", *COUNTED),
+            msgs=[{"topic": "a", "payload": 1}, {"topic": "b", "payload": 2}, {"topic": "a", "payload": 3}],
+            count=2,
+            expect=["1 topic", "2 topics"],
+        ),
+    ],
+)
+
+# ------------------------------------------------------------------ Charts
+
+
+def chart(kind: str, **cfg: object) -> N:
+    return widget("ui-chart", {"kind": kind, "label": f"Test {kind}", **cfg})
+
+
+CHARTS = Family(
+    "charts",
+    "Charts",
+    "The Chart node, every family of kinds (page Widgets): what it takes, refuses and reports; the drawing is the frontend's.",
+    [
+        Case("Line takes a number", watched(chart("line"), "complete"), send=21.5, expect=21.5),
+        Case("Series by topic", watched(chart("stacked-area"), "complete"), msgs=[{"topic": "salon", "payload": 1}, {"topic": "cuisine", "payload": 2}], pick="topic", count=2, expect=["salon", "cuisine"]),
+        Case("An object is one point per series", watched(chart("line"), "complete"), send={"temp": 21, "hum": 40}, pick="payload.hum", expect=40),
+        Case("Text is not a number", watched(chart("area"), "status"), send="warm", expect="payload is not a number"),
+        Case("Aggregates per period", watched(chart("line", aggregate="avg", period=60), "complete"), msgs=[{"payload": 2}, {"payload": 4}], count=2, expect=[2, 4]),
+        Case("Bars take labels", watched(chart("bars"), "complete"), send={"Salon": 21, "Cuisine": 19}, pick="payload.Cuisine", expect=19),
+        Case("Pie takes one label per message", watched(chart("pie"), "complete"), msgs=[{"topic": "Heating", "payload": 12}, {"topic": "Water", "payload": 4}], pick="topic", count=2, expect=["Heating", "Water"]),
+        Case("Several series by label", watched(chart("stacked-bars"), "complete"), send={"2025": {"Jan": 3}, "2026": {"Jan": 5}}, pick="payload.2026.Jan", expect=5),
+        Case("Radar refuses a lone number", watched(chart("radar"), "catch"), send=3, pick="error.message", expect="ValueError: payload: a number needs msg.topic, its label; or send {\"label\": number, ...}"),
+        Case("Reset is accepted", watched(chart("donut"), "complete"), msgs=[{"reset": True}], pick="reset", expect=True),
+        Case("Scatter takes a point", watched(chart("scatter"), "complete"), send={"x": 1, "y": 2}, pick="payload.y", expect=2),
+        Case("Bubbles take a list", watched(chart("bubble"), "complete"), send=[[1, 2, 3], [4, 5, 6]], expect=[[1, 2, 3], [4, 5, 6]]),
+        Case("Heatmap takes a cell", watched(chart("heatmap"), "complete"), send={"x": "8h", "y": "Mon", "value": 3}, pick="payload.value", expect=3),
+        Case("Calendar takes a day by topic", watched(chart("calendar"), "complete"), msgs=[{"topic": "2026-11-26", "payload": 12.4}], pick="topic", expect="2026-11-26"),
+        Case("Calendar refuses a bad date", watched(chart("calendar"), "catch"), send={"26/11/2026": 1}, pick="error.source.type", expect="ui-chart"),
+        Case("Box plot takes numbers", watched(chart("boxplot"), "complete"), msgs=[{"payload": v} for v in (1, 5, 3)], count=3, expect=[1, 5, 3]),
+        Case("Candlesticks take numbers", watched(chart("candlestick", period=60), "complete"), send=21.5, expect=21.5),
+        Case("Sankey takes links", watched(chart("sankey"), "complete"), send=[{"from": "Solar", "to": "House", "value": 3}], expect=[{"from": "Solar", "to": "House", "value": 3}]),
+        Case("Sankey refuses a loop", watched(chart("sankey"), "catch"), send={"from": "A", "to": "A", "value": 1}, pick="error.source.type", expect="ui-chart"),
+        Case("Funnel takes labels", watched(chart("funnel"), "complete"), send={"Visits": 100, "Carts": 30}, pick="payload.Carts", expect=30),
+        Case("Treemap takes labels", watched(chart("treemap"), "complete"), send={"Heating": 12}, pick="payload.Heating", expect=12),
+        Case("Kept after restart: the setting is accepted", watched(chart("line", persist=True), "complete"), send=1, expect=1),
+        Case("Histogram counts numbers", watched(chart("histogram", bins=5), "complete"), msgs=[{"payload": v} for v in (1, 2, 2)], count=3, expect=[1, 2, 2]),
+    ],
+)
+
+FAMILIES = [INJECT, FUNCTION, CHANGE, SWITCH, FILTER, TEMPLATE, TIMING, SEQUENCE, PARSERS, LINKS, LINKS_CALLED, EVENTS, CATCH_ALL, ENV, FILES, HTTP, MQTT, MQTT_REF, PING, WIDGETS, READY, CHARTS]

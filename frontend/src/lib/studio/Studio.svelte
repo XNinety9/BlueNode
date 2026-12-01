@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { Save, Download, Trash2, Code2, Circle } from '@lucide/svelte';
+  import { Save, Download, Trash2, Code2, Circle, LayoutTemplate, Lock, Pencil, TriangleAlert } from '@lucide/svelte';
+  import { imageToSnippet } from './imagedrop';
   import { studio } from '../stores/studio.svelte';
   import CodeEditor from '../editor/CodeEditor.svelte';
   import FileList from './FileList.svelte';
@@ -8,6 +9,19 @@
   import TestBench from './TestBench.svelte';
 
   let confirmDelete = $state(false);
+  let renaming = $state<string | null>(null);
+  const WARN_BYTES = 500 * 1024;
+  const htmlBytes = $derived(studio.mode === 'widget' ? new Blob([studio.html]).size : 0);
+  const widgetPath = $derived.by(() => {
+    const [pack, name] = studio.widget?.includes('/') ? studio.widget.split('/') : [null, studio.widget];
+    return pack ? `nodes/packs/${pack}/widgets/${name}.html` : `widgets/${name}.html`;
+  });
+
+  async function rename() {
+    const to = renaming?.trim();
+    renaming = null;
+    if (to) await studio.renameWidget(to).catch((e) => alert(e instanceof Error ? e.message : e));
+  }
 
   onMount(async () => {
     await studio.refresh();
@@ -30,11 +44,61 @@
   );
 </script>
 
-<div class="studio">
+<div class="studio" class:widget-mode={studio.mode === 'widget'}>
   <FileList />
 
   <div class="center">
-    {#if studio.current}
+    {#if studio.mode === 'widget' && studio.widget}
+      <div class="toolbar">
+        <LayoutTemplate size={15} />
+        {#if renaming !== null}
+          <!-- svelte-ignore a11y_autofocus -->
+          <input
+            class="input mono rename"
+            bind:value={renaming}
+            autofocus
+            onkeydown={(e) => (e.key === 'Enter' ? rename() : e.key === 'Escape' && (renaming = null))}
+            onblur={rename}
+          />
+        {:else}
+          <span class="file mono">{widgetPath}</span>
+        {/if}
+        {#if studio.htmlDirty}<span class="dirty" title="Unsaved changes"><Circle size={8} fill="currentColor" /></span>{/if}
+        {#if htmlBytes > WARN_BYTES}
+          <span class="size" title="Widgets are refused above 2 MB: prefer SVG, or smaller images">
+            <TriangleAlert size={13} /> {(htmlBytes / 1024).toFixed(0)} KB
+          </span>
+        {/if}
+        <span class="spacer"></span>
+        {#if studio.widgetReadonly}
+          <span class="ro"><Lock size={13} /> from a pack, read-only</span>
+        {:else}
+          <button class="btn btn-ghost btn-icon" title="Rename" onclick={() => (renaming = studio.widget)}><Pencil size={14} /></button>
+          {#if confirmDelete}
+            <button class="btn danger" onclick={() => ((confirmDelete = false), studio.removeWidget())}>Delete widget?</button>
+            <button class="btn btn-ghost" onclick={() => (confirmDelete = false)}>Cancel</button>
+          {:else}
+            <button class="btn btn-ghost btn-icon" title="Delete widget" onclick={() => (confirmDelete = true)}><Trash2 size={14} /></button>
+          {/if}
+          <button class="btn" class:btn-primary={studio.htmlDirty} disabled={studio.saving} onclick={() => studio.saveWidget()} title="Save (Ctrl+S)">
+            <Save size={14} /> Save
+          </button>
+        {/if}
+      </div>
+      <div class="editor">
+        {#key studio.widget}
+          <CodeEditor
+            value={studio.html}
+            format="html"
+            onchange={(v) => (studio.html = v)}
+            onsave={() => studio.saveWidget()}
+            readonly={studio.widgetReadonly}
+            ondropfile={imageToSnippet}
+            height="100%"
+          />
+        {/key}
+      </div>
+    {:else if studio.current}
       <div class="toolbar">
         <Code2 size={15} />
         <span class="file mono">nodes/{studio.current}.py</span>
@@ -81,9 +145,11 @@
 
   <Preview />
 
-  <div class="bottom">
-    <TestBench />
-  </div>
+  {#if studio.mode !== 'widget'}
+    <div class="bottom">
+      <TestBench />
+    </div>
+  {/if}
 </div>
 
 <style>
@@ -96,6 +162,27 @@
   }
   .studio > :global(.files) {
     grid-row: 1 / 3;
+  }
+  .studio.widget-mode > .center,
+  .studio.widget-mode > :global(.preview) {
+    grid-row: 1 / 3;
+  }
+  .rename {
+    height: 28px;
+    width: 220px;
+  }
+  .size,
+  .ro {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    font-size: var(--text-xs);
+  }
+  .size {
+    color: var(--warn);
+  }
+  .ro {
+    color: var(--text-3);
   }
   .center {
     display: flex;

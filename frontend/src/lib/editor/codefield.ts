@@ -1,6 +1,6 @@
 /** Config fields that hold code or something like it, shown in a compact code editor. */
 export const CODE_FORMATS = ['value', 'template', 'shell'] as const;
-export type CodeFormat = (typeof CODE_FORMATS)[number] | 'code';
+export type CodeFormat = (typeof CODE_FORMATS)[number] | 'code' | 'html';
 
 /**
  * The Monaco language of a field. A `value` (Inject payload, Change "to"…) is JSON or plain text: it is
@@ -11,6 +11,7 @@ export function languageFor(format: CodeFormat, text: string): string {
   if (format === 'template') return 'handlebars';
   if (format === 'shell') return 'shell';
   if (format === 'code') return 'python';
+  if (format === 'html') return 'html';
   if (!text.trim()) return 'plaintext';
   try {
     JSON.parse(text);

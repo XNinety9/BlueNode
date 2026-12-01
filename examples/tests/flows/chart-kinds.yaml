@@ -1,0 +1,374 @@
+id: chart-kinds
+label: Chart kinds
+nodes:
+- id: chart-kinds-about
+  type: comment
+  x: 0
+  y: -90
+  config:
+    name: Chart kinds
+    text: 'Look at the page **Charts**: one chart of each kind, fed once with sample data.'
+  wires: []
+- id: chart-kinds-go-time
+  type: inject
+  x: 0
+  y: 0
+  config:
+    name: time data
+    once: true
+  wires: [[chart-kinds-sample-time]]
+- id: chart-kinds-go-categories
+  type: inject
+  x: 0
+  y: 90
+  config:
+    name: categories data
+    once: true
+  wires: [[chart-kinds-sample-categories]]
+- id: chart-kinds-go-xy
+  type: inject
+  x: 0
+  y: 180
+  config:
+    name: xy data
+    once: true
+  wires: [[chart-kinds-sample-xy]]
+- id: chart-kinds-go-grid
+  type: inject
+  x: 0
+  y: 270
+  config:
+    name: grid data
+    once: true
+  wires: [[chart-kinds-sample-grid]]
+- id: chart-kinds-go-calendar
+  type: inject
+  x: 0
+  y: 360
+  config:
+    name: calendar data
+    once: true
+  wires: [[chart-kinds-sample-calendar]]
+- id: chart-kinds-go-links
+  type: inject
+  x: 0
+  y: 450
+  config:
+    name: links data
+    once: true
+  wires: [[chart-kinds-sample-links]]
+- id: chart-kinds-area
+  type: ui-chart
+  x: 460
+  y: 0
+  config:
+    name: Area
+    group: Charts
+    label: Area
+  wires: []
+- id: chart-kinds-line
+  type: ui-chart
+  x: 460
+  y: 54
+  config:
+    name: Line
+    group: Charts
+    label: Line
+    kind: line
+  wires: []
+- id: chart-kinds-step
+  type: ui-chart
+  x: 460
+  y: 108
+  config:
+    name: Steps
+    group: Charts
+    label: Steps
+    kind: step
+  wires: []
+- id: chart-kinds-stacked-area
+  type: ui-chart
+  x: 460
+  y: 162
+  config:
+    name: Stacked areas
+    group: Charts
+    label: Stacked areas
+    kind: stacked-area
+  wires: []
+- id: chart-kinds-bar
+  type: ui-chart
+  x: 460
+  y: 216
+  config:
+    name: Bars over time
+    group: Charts
+    label: Bars over time
+    kind: bar
+  wires: []
+- id: chart-kinds-scatter-time
+  type: ui-chart
+  x: 460
+  y: 270
+  config:
+    name: Points over time
+    group: Charts
+    label: Points over time
+    kind: scatter-time
+  wires: []
+- id: chart-kinds-histogram
+  type: ui-chart
+  x: 460
+  y: 324
+  config:
+    name: Histogram
+    group: Charts
+    label: Histogram
+    kind: histogram
+  wires: []
+- id: chart-kinds-boxplot
+  type: ui-chart
+  x: 460
+  y: 378
+  config:
+    name: Box plot
+    group: Charts
+    label: Box plot
+    kind: boxplot
+  wires: []
+- id: chart-kinds-sample-tick
+  type: inject
+  x: 0
+  y: 540
+  config:
+    name: every second
+    repeat: interval
+    interval: 1
+    once: true
+  wires: [[chart-kinds-sample-walk]]
+- id: chart-kinds-sample-walk
+  type: function
+  x: 230
+  y: 540
+  config:
+    name: random walk
+    code:
+      $file: chart-kinds/chart-kinds-sample-walk.py
+  wires: [[chart-kinds-candlestick]]
+- id: chart-kinds-candlestick
+  type: ui-chart
+  x: 460
+  y: 432
+  config:
+    name: Candlesticks
+    group: Charts
+    label: Candlesticks
+    kind: candlestick
+    period: 5
+  wires: []
+- id: chart-kinds-bars
+  type: ui-chart
+  x: 460
+  y: 486
+  config:
+    name: Bars
+    group: Charts
+    label: Bars
+    kind: bars
+  wires: []
+- id: chart-kinds-hbars
+  type: ui-chart
+  x: 460
+  y: 540
+  config:
+    name: Horizontal bars
+    group: Charts
+    label: Horizontal bars
+    kind: hbars
+  wires: []
+- id: chart-kinds-grouped-bars
+  type: ui-chart
+  x: 460
+  y: 594
+  config:
+    name: Grouped bars
+    group: Charts
+    label: Grouped bars
+    kind: grouped-bars
+  wires: []
+- id: chart-kinds-stacked-bars
+  type: ui-chart
+  x: 460
+  y: 648
+  config:
+    name: Stacked bars
+    group: Charts
+    label: Stacked bars
+    kind: stacked-bars
+  wires: []
+- id: chart-kinds-pie
+  type: ui-chart
+  x: 460
+  y: 702
+  config:
+    name: Pie
+    group: Charts
+    label: Pie
+    kind: pie
+  wires: []
+- id: chart-kinds-donut
+  type: ui-chart
+  x: 460
+  y: 756
+  config:
+    name: Donut
+    group: Charts
+    label: Donut
+    kind: donut
+  wires: []
+- id: chart-kinds-radar
+  type: ui-chart
+  x: 460
+  y: 810
+  config:
+    name: Radar
+    group: Charts
+    label: Radar
+    kind: radar
+  wires: []
+- id: chart-kinds-funnel
+  type: ui-chart
+  x: 460
+  y: 864
+  config:
+    name: Funnel
+    group: Charts
+    label: Funnel
+    kind: funnel
+  wires: []
+- id: chart-kinds-treemap
+  type: ui-chart
+  x: 460
+  y: 918
+  config:
+    name: Treemap
+    group: Charts
+    label: Treemap
+    kind: treemap
+  wires: []
+- id: chart-kinds-scatter
+  type: ui-chart
+  x: 460
+  y: 972
+  config:
+    name: Scatter
+    group: Charts
+    label: Scatter
+    kind: scatter
+  wires: []
+- id: chart-kinds-bubble
+  type: ui-chart
+  x: 460
+  y: 1026
+  config:
+    name: Bubbles
+    group: Charts
+    label: Bubbles
+    kind: bubble
+  wires: []
+- id: chart-kinds-xy-line
+  type: ui-chart
+  x: 460
+  y: 1080
+  config:
+    name: X/Y line
+    group: Charts
+    label: X/Y line
+    kind: xy-line
+  wires: []
+- id: chart-kinds-heatmap
+  type: ui-chart
+  x: 460
+  y: 1134
+  config:
+    name: Heatmap
+    group: Charts
+    label: Heatmap
+    kind: heatmap
+  wires: []
+- id: chart-kinds-calendar
+  type: ui-chart
+  x: 460
+  y: 1188
+  config:
+    name: Calendar
+    group: Charts
+    label: Calendar
+    kind: calendar
+  wires: []
+- id: chart-kinds-sankey
+  type: ui-chart
+  x: 460
+  y: 1242
+  config:
+    name: Sankey
+    group: Charts
+    label: Sankey
+    kind: sankey
+  wires: []
+- id: chart-kinds-sample-time
+  type: function
+  x: 230
+  y: 0
+  config:
+    name: sample time
+    code:
+      $file: chart-kinds/chart-kinds-sample-time.py
+  wires: [[chart-kinds-area, chart-kinds-line, chart-kinds-step, chart-kinds-stacked-area, chart-kinds-bar,
+      chart-kinds-scatter-time, chart-kinds-histogram, chart-kinds-boxplot]]
+- id: chart-kinds-sample-categories
+  type: function
+  x: 230
+  y: 90
+  config:
+    name: sample categories
+    code:
+      $file: chart-kinds/chart-kinds-sample-categories.py
+  wires: [[chart-kinds-bars, chart-kinds-hbars, chart-kinds-grouped-bars, chart-kinds-stacked-bars, chart-kinds-pie,
+      chart-kinds-donut, chart-kinds-radar, chart-kinds-funnel, chart-kinds-treemap]]
+- id: chart-kinds-sample-xy
+  type: function
+  x: 230
+  y: 180
+  config:
+    name: sample xy
+    code:
+      $file: chart-kinds/chart-kinds-sample-xy.py
+  wires: [[chart-kinds-scatter, chart-kinds-bubble, chart-kinds-xy-line]]
+- id: chart-kinds-sample-grid
+  type: function
+  x: 230
+  y: 270
+  config:
+    name: sample grid
+    code:
+      $file: chart-kinds/chart-kinds-sample-grid.py
+  wires: [[chart-kinds-heatmap]]
+- id: chart-kinds-sample-calendar
+  type: function
+  x: 230
+  y: 360
+  config:
+    name: sample calendar
+    code:
+      $file: chart-kinds/chart-kinds-sample-calendar.py
+  wires: [[chart-kinds-calendar]]
+- id: chart-kinds-sample-links
+  type: function
+  x: 230
+  y: 450
+  config:
+    name: sample links
+    code:
+      $file: chart-kinds/chart-kinds-sample-links.py
+  wires: [[chart-kinds-sankey]]

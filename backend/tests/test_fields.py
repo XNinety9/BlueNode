@@ -340,3 +340,10 @@ def test_a_broken_example_config_is_reported(tmp_path: Path, monkeypatch: pytest
     errors = _config_errors(project)
     assert list(errors) == ["broker"]
     assert [e["field"] for e in errors["broker"]] == ["address"]
+
+
+
+def test_show_if_any_is_a_list_of_conditions() -> None:
+    from bluenode.node import show_if_any
+
+    assert show_if_any({"kind": ["a"], "mode": "x"}, {"kind": "b"}) == {"x-show-if": [{"kind": ["a"], "mode": "x"}, {"kind": "b"}]}

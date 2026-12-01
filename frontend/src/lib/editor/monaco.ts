@@ -135,6 +135,9 @@ export function loadMonaco(): Promise<typeof Monaco> {
       import('monaco-editor/languages/definitions/javascript/register'),
       import('monaco-editor/languages/definitions/handlebars/register'),
       import('monaco-editor/languages/definitions/shell/register'),
+      // HTML widgets of the Node Studio (tokenizers only: no worker)
+      import('monaco-editor/languages/definitions/html/register'),
+      import('monaco-editor/languages/definitions/css/register'),
     ]);
     self.MonacoEnvironment = { getWorker: () => new EditorWorker() };
     const monaco = m as unknown as typeof Monaco;

@@ -32,6 +32,14 @@
 
   <p class="warning"><TriangleAlert size={15} /><span>{preview.warning}</span></p>
 
+  {#if preview.widgets?.length}
+    <div class="changed">
+      <span class="label">Dashboard widgets, shown in isolated frames</span>
+      <ul>
+        {#each preview.widgets as w (w.name)}<li class="mono">{w.name}.html <span class="kb">{Math.max(1, Math.round(w.size / 1024))} KB</span></li>{/each}
+      </ul>
+    </div>
+  {/if}
   {#if preview.requirements?.length || preview.package}
     <div class="changed">
       {#if preview.requirements?.length}
@@ -261,5 +269,9 @@
     display: flex;
     justify-content: flex-end;
     gap: var(--space-2);
+  }
+  .kb {
+    color: var(--text-3);
+    margin-left: 4px;
   }
 </style>

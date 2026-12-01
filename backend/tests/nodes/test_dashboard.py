@@ -23,6 +23,7 @@ from bluenode.nodes.dashboard import (
     UiButton,
     UiChart,
     UiFlow,
+    UiHtml,
     UiGauge,
     UiLight,
     UiNotification,
@@ -35,7 +36,7 @@ from bluenode.runtime import FlowDef, NodeDef, Runtime
 from bluenode.testing import NodeHarness
 
 REG = default_registry()
-ALL_WIDGETS = [UiButton, UiSwitch, UiSlider, UiText, UiLight, UiGauge, UiChart, UiNotification, UiFlow]
+ALL_WIDGETS = [UiButton, UiSwitch, UiSlider, UiText, UiLight, UiGauge, UiChart, UiNotification, UiFlow, UiHtml]
 
 
 # ----------------------------------------------------------------- helpers
@@ -159,7 +160,7 @@ def test_chart_points_bounds_are_accepted(points) -> None:
     assert UiChart.Config(points=points).points == points
 
 
-@pytest.mark.parametrize("kind", ["pie", "LINE", ""])
+@pytest.mark.parametrize("kind", ["sundial", "LINE", ""])
 def test_chart_unknown_kind_is_rejected(kind) -> None:
     with pytest.raises(ValidationError):
         UiChart.Config(kind=kind)
@@ -434,7 +435,7 @@ async def test_chart_keeps_only_the_last_points_values() -> None:
     await h.start()
     for v in range(1, 6):
         await h.input({"payload": v})
-    assert h.rt.widget_series[h.node.id] == [3.0, 4.0, 5.0]
+    assert h.rt.points(h.node.id) == [3.0, 4.0, 5.0]
     assert h.sent == []
 
 
@@ -443,7 +444,7 @@ async def test_chart_default_keeps_40_points() -> None:
     await h.start()
     for v in range(45):
         await h.input({"payload": v})
-    series = h.rt.widget_series[h.node.id]
+    series = h.rt.points(h.node.id)
     assert len(series) == 40
     assert series[0] == 5.0 and series[-1] == 44.0
 
@@ -453,7 +454,7 @@ async def test_chart_with_two_points_keeps_the_last_two() -> None:
     await h.start()
     for v in ("1", "2", "3"):
         await h.input({"payload": v})
-    assert h.rt.widget_series[h.node.id] == [2.0, 3.0]
+    assert h.rt.points(h.node.id) == [2.0, 3.0]
 
 
 @pytest.mark.parametrize(("level", "text"), [("info", "Door open"), ("success", "Door open")])
@@ -525,13 +526,13 @@ async def test_gauge_non_numeric_unicode_payload_is_yellow() -> None:
     assert h.status == {"color": "yellow", "text": "payload is not a number"}
 
 
-@pytest.mark.parametrize("payload", ["n/a", None, {"v": 1}])
+@pytest.mark.parametrize("payload", ["n/a", None, [1]])
 async def test_chart_non_numeric_payload_is_not_plotted(payload) -> None:
     h = NodeHarness(UiChart)
     await h.start()
     await h.input({"payload": payload})
     assert h.status == {"color": "yellow", "text": "payload is not a number"}
-    assert h.node.id not in h.rt.widget_series
+    assert h.rt.points(h.node.id) == []  # nothing plotted
     assert h.sent == []
 
 
@@ -742,7 +743,7 @@ async def test_gauge_and_chart_are_fed_by_an_inject_node(rt: Runtime) -> None:
     )
     rt.inject("inj")
     await until(lambda: rt.widget_values.get("g") == 21.5 and rt.widget_series.get("c"))
-    point = rt.widget_series["c"][-1]
+    point = rt.widget_series["c"][""][-1]
     assert point["v"] == 21.5
     assert set(point) == {"t", "v"}
 

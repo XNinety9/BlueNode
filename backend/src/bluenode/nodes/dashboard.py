@@ -6,14 +6,22 @@
 
 from __future__ import annotations
 
+import asyncio
 import colorsys
+import json
 import math
 import re
+import time
+from pathlib import Path
 from typing import Any, Literal
 
 import jinja2
+from pydantic import field_validator
 
-from ..node import Field, Msg, Node, SendFn, StatusColor
+from ..charts.kinds import KINDS
+from ..charts.shapes import SHAPES, ChartOpts, NotANumber
+from ..node import Field, Msg, Node, SendFn, StatusColor, show_if, show_if_any
+from ..project import write_file
 from .common import parse_value
 
 
@@ -438,24 +446,75 @@ class UiGauge(Node):
         self.ui.set(v)
 
 
-class UiChart(Node):
-    """Plots values over time.
+TIME_KINDS = [k for k, v in KINDS.items() if v.shape == "time"]
+KEEP_KINDS = [k for k, v in KINDS.items() if v.shape in ("time", "xy")]
+AXIS_KINDS = [k for k, v in KINDS.items() if v.family in ("time", "categories", "xy", "stats")]
+SMOOTH_KINDS = ["line", "area", "stacked-area"]
+AGGREGATE_KINDS = [k for k in TIME_KINDS if k != "candlestick"]  # a candlestick always aggregates
+ChartKind = Literal[tuple(KINDS)]  # type: ignore[valid-type]
 
-    Draws a chart of the numbers that arrive: each message adds a point, and the oldest points are dropped.
+
+def _axis_bound(v: str) -> str:
+    if v.strip() and _num(v) is None:
+        raise ValueError(f"{v!r}: a number, or empty for automatic")
+    return v.strip()
+
+
+class UiChart(Node):
+    """Draws a chart: values over time, by category, and more.
+
+    One node for every kind of chart. Pick the **Type**: it says what the node reads from its messages, and
+    the editor shows only the settings of that type. A message with `reset` true clears the chart.
 
     ### Inputs
-    - `payload` — a number, or numeric text. Anything else is ignored, and the node shows a yellow status.
+    - **Over time** (Area, Line, Steps, Stacked areas, Bars over time, Points over time) — each message adds
+      a point, timed when it arrives: `payload` a number (or numeric text), in the series named by `msg.topic`;
+      or `payload` `{"temp": 21, "hum": 40}`, a point in each series.
+    - **By category** (Bars, Horizontal bars, Grouped bars, Stacked bars, Pie, Donut, Radar) — each message
+      replaces the chart: `payload` `{"Living room": 21, "Kitchen": 19}`, or several series
+      `{"2025": {"Jan": 3, "Feb": 4}, "2026": {"Jan": 5}}`. A number with `msg.topic` sets that one label, as
+      in Node-RED.
+    - **Histogram** — numbers, as over time: it counts how many fall in each of **Bins** equal ranges.
+    - **Box plot** — numbers, as over time: min, quartiles, median and max of each series.
+    - **Candlesticks** — numbers, as over time: per **Period**, the first, highest, lowest and last value.
+    - **Funnel**, **Treemap** — as by category, one series.
+    - **Sankey** — flows between names: `payload` `[{"from": "Solar", "to": "House", "value": 3}, ...]` replaces
+      them all; one `{from, to, value}` sets that link.
+    - **Points** (Scatter, Bubbles, X/Y line) — `payload` `{x, y}` (and `size` for bubbles) adds a point to the
+      series `msg.topic`; a list `[[x, y], ...]` replaces that series.
+    - **Heatmap** — `payload` `{x, y, value}` sets a cell, such as `{"x": "08:00", "y": "Mon", "value": 3}`;
+      a list of cells replaces them all.
+    - **Calendar** — `payload` `{"2026-11-26": 12.4, ...}` sets those days; `msg.topic` a date and `payload` a
+      number sets one.
+    - Over time and by category, the node also takes Node-RED's chart data,
+      `[{series: [...], data: [[...]], labels: [...]}]`, which replaces everything.
 
     ### Configuration
     - **Dashboard page** — the dashboard page where the chart appears. Default `Home`.
     - **Label** — title of the chart. Default `History`.
-    - **Points kept** — how many points are shown, from 2 to 1000. Default 40.
-    - **Type** — drawing style: `line`, `area` (default) or `bar`.
+    - **Type** — the kind of chart. Default `Area`.
+    - **Points kept** — over time and for points: how many points each series keeps, from 2 to 1000. Default 40.
+    - **Window** — over time: keep a number of points (default), or the points of the last **Window (s)**.
+    - **Window (s)** — over time: the length of the window, in seconds. Default 3600.
+    - **Aggregate** — over time: `none` (default) draws each value; `avg`, `min`, `max` or `sum` draws one
+      point per **Period**, updated as values arrive.
+    - **Period (s)** — the length of a period when aggregating, and of a candlestick, in seconds. Default 60.
+    - **Unit** — shown on the values' axis, such as `°C`.
+    - **Y min** / **Y max** — the bounds of the values' axis; empty (default) for automatic.
+    - **Legend** — `auto` (default) shows it when there are several series; `show` or `hide` it always.
+    - **Smooth** — Line, Area and Stacked areas: a smooth curve (default) or straight segments.
+    - **Bins** — Histogram: the number of ranges, from 2 to 100. Default 10.
+    - **Keep after restart** — keeps the chart's data in the project (`charts/` folder, out of git): it is
+      back after a restart or a redeploy. Off by default.
 
     ### Details
-    - This node has no output.
-    - Each point is timestamped with the time it arrived.
-    - Points are kept in memory and are lost when the runtime restarts.
+    - Over time: a payload that is not a number is not drawn and the node shows a yellow status, until the
+      next number. A chart has 20 series at most: a new one beyond that is an error.
+    - The other types: a payload of another form is an error: a Catch node gets it, and the chart keeps what
+      it showed. Limits: 500 labels, 10 000 heatmap cells, 3660 calendar days (the oldest go first), 500 links.
+    - Without **Keep after restart**, the data is kept in memory: it is lost when the runtime restarts or the
+      node is redeployed. With it, the data is written at most every 5 seconds and when the node stops; a
+      change of Type to another form of data starts the chart empty.
     """
 
     type = "ui-chart"
@@ -468,16 +527,139 @@ class UiChart(Node):
     class Config(Node.Config):
         group: str = page_field()
         label: str = Field(default="History", title="Label")
-        points: int = Field(default=40, title="Points kept", ge=2, le=1000)
-        kind: Literal["line", "area", "bar"] = Field(default="area", title="Type")
+        kind: ChartKind = Field(  # type: ignore[valid-type]
+            default="area", title="Type", json_schema_extra={"enumLabels": [k.label for k in KINDS.values()]}
+        )
+        points: int = Field(default=40, title="Points kept", ge=2, le=1000, json_schema_extra=show_if(kind=KEEP_KINDS))
+        window: Literal["points", "duration"] = Field(
+            default="points",
+            title="Window",
+            json_schema_extra={**show_if(kind=TIME_KINDS), "enumLabels": ["Number of points", "Duration"]},
+        )
+        window_s: float = Field(default=3600.0, gt=0, title="Window (s)", json_schema_extra=show_if(kind=TIME_KINDS, window="duration"))
+        aggregate: Literal["none", "avg", "min", "max", "sum"] = Field(
+            default="none",
+            title="Aggregate",
+            json_schema_extra={**show_if(kind=AGGREGATE_KINDS), "enumLabels": ["None", "Average", "Minimum", "Maximum", "Sum"]},
+        )
+        period: float = Field(
+            default=60.0,
+            gt=0,
+            title="Period (s)",
+            json_schema_extra=show_if_any({"kind": AGGREGATE_KINDS, "aggregate": ["avg", "min", "max", "sum"]}, {"kind": ["candlestick"]}),
+        )
+        unit: str = Field(default="", title="Unit", json_schema_extra=show_if(kind=AXIS_KINDS))
+        y_min: str = Field(default="", title="Y min", json_schema_extra=show_if(kind=AXIS_KINDS))
+        y_max: str = Field(default="", title="Y max", json_schema_extra=show_if(kind=AXIS_KINDS))
+        legend: Literal["auto", "show", "hide"] = Field(default="auto", title="Legend", json_schema_extra={"enumLabels": ["Auto", "Show", "Hide"]})
+        smooth: bool = Field(default=True, title="Smooth", json_schema_extra=show_if(kind=SMOOTH_KINDS))
+        bins: int = Field(default=10, ge=2, le=100, title="Bins", json_schema_extra=show_if(kind=["histogram"]))
+        persist: bool = Field(default=False, title="Keep after restart")
+
+        _bounds = field_validator("y_min", "y_max")(classmethod(lambda cls, v: _axis_bound(v)))
+
+    UPDATE_EVERY = 0.25  # seconds between two values sent to the dashboard (non-streaming kinds)
+    SAVE_EVERY = 5.0  # seconds between two writes of the chart's file (Keep after restart)
+
+    async def on_start(self) -> None:
+        c = self.config
+        opts = ChartOpts(
+            keep=c.points,
+            append=self.ui.append,
+            set_series=self.ui.set_series,
+            window=c.window_s if c.window == "duration" else None,
+            aggregate=c.aggregate if c.kind != "candlestick" else "none",
+            candle=c.kind == "candlestick",
+        )
+        if c.aggregate != "none" or opts.candle:
+            opts.period = c.period
+        self._shape = SHAPES[KINDS[c.kind].shape](opts)
+        self._sent_at = 0.0
+        self._pending: asyncio.Task[None] | None = None
+        self._saving: asyncio.Task[None] | None = None
+        if self._shape.streams:
+            self.ui.set_series({})  # dashboards still hold the points of before the redeploy
+        if c.persist:
+            self._restore()
+        if self._shape.streams:
+            self.ui.set({"shape": self._shape.name})
+        else:
+            self._send()
+            self._sent_at = 0.0  # the empty chart of the start does not hold back the first message
+
+    async def on_stop(self) -> None:
+        if self._pending is not None:
+            self._pending.cancel()
+            self._pending = None
+        if self._saving is not None:
+            self._saving.cancel()
+            self._saving = None
+            self._save_now()
 
     async def on_message(self, msg: Msg, send: SendFn) -> None:
-        v = _num(msg.get("payload"))
-        if v is None:
-            self.status("yellow", "payload is not a number")
-            return
+        if msg.get("reset") is True:
+            self._shape.reset()
+        else:
+            try:
+                self._shape.read(msg)
+            except NotANumber as exc:
+                self.status("yellow", str(exc))
+                return
+            except ValueError as exc:
+                self.status("yellow", str(exc))
+                raise
         self.clear_status()
-        self.ui.append(v, keep=self.config.points)
+        if not self._shape.streams:
+            self._update()
+        if self.config.persist and self._saving is None:
+            self._saving = self.create_task(self._save_later())
+
+    def _update(self) -> None:
+        """Send the data now, or once the last send is UPDATE_EVERY old: the last state always goes."""
+        wait = self._sent_at + self.UPDATE_EVERY - time.monotonic()
+        if wait <= 0 and self._pending is None:
+            self._send()
+        elif self._pending is None:
+            self._pending = self.create_task(self._later(max(wait, 0.0)))
+
+    async def _later(self, wait: float) -> None:
+        await asyncio.sleep(wait)
+        self._pending = None
+        self._send()
+
+    # ---- keep after restart: data_dir("charts")/<node id>.json = {"shape": ..., "data": ...}
+
+    def _file(self) -> Path:
+        return self.data_dir("charts") / f"{self.id}.json"
+
+    def _restore(self) -> None:
+        path = self._file()
+        if not path.is_file():
+            return
+        try:
+            saved = json.loads(path.read_text(encoding="utf-8"))
+            if saved.get("shape") != self._shape.name:
+                path.unlink()  # the Type changed to another form of data: that data cannot be drawn
+                return
+            self._shape.from_disk(saved["data"])
+        except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
+            self.log.warning("chart data in %s not read, the chart starts empty: %s", path, exc)
+            self._shape.reset()
+
+    async def _save_later(self) -> None:
+        await asyncio.sleep(self.SAVE_EVERY)
+        self._saving = None
+        self._save_now()
+
+    def _save_now(self) -> None:
+        try:
+            write_file(self._file(), json.dumps({"shape": self._shape.name, "data": self._shape.to_disk()}))
+        except (OSError, ValueError) as exc:
+            self.log.warning("chart data not saved: %s", exc)
+
+    def _send(self) -> None:
+        self._sent_at = time.monotonic()
+        self.ui.set({"shape": self._shape.name, "data": self._shape.snapshot()})
 
 
 class UiNotification(Node):
@@ -551,4 +733,91 @@ class UiFlow(Node):
         """No input: nothing to pass on (and no output to pass it on)."""
 
 
-NODES = [UiButton, UiSwitch, UiSlider, UiText, UiLight, UiGauge, UiChart, UiNotification, UiFlow]
+class UiHtml(Node):
+    """A dashboard widget with its own look: an HTML file of the project.
+
+    Shows the widget file chosen in **Widget** (`widgets/<name>.html`, made in the Node Studio or by an AI) on a
+    dashboard page. The node keeps what it receives, one value per topic, and hands it all to the widget; what
+    the user does on the widget comes out as messages.
+
+    ### Inputs
+    - `topic` + `payload` — sets the value of that topic, e.g. `topic` `salon` and `payload` `{"on": true}`.
+    - `payload` without `topic` — replaces everything the widget shows.
+    - `reset` true — clears everything.
+
+    ### Outputs
+    - **Output** — one message per interaction: the widget's `bluenode.send({topic, payload})` gives a message
+      with that `topic` and `payload`; any other value is sent as `payload`.
+
+    ### Configuration
+    - **Dashboard page** — the dashboard page where the widget appears. Default `Home`.
+    - **Label** — title of the widget's card; empty for none.
+    - **Widget** — the widget file: one of the project's widgets, or `<pack>/<name>` for a pack's.
+
+    ### Details
+    - The widget receives an object with one key per topic: a house plan gets `{"salon": {"on": true},
+      "cuisine": {"on": false}}` and colours each room; a click on a room sends `{topic: "salon", payload: "click"}`.
+    - Received messages are not passed on. The values are kept in memory and are lost when the runtime restarts.
+    - The status shows how many topics are held, or that the widget file does not exist.
+    - In the widget, `bluenode.onValue(fn)` receives the value, `bluenode.send(value)` sends an interaction,
+      `bluenode.set(topic, value)` changes the value it shows (kept by the node, on every screen, no message),
+      `bluenode.config` holds these settings, and the CSS variables `--bn-bg`, `--bn-text`, `--bn-accent`…
+      follow the light or dark theme. The widget runs in an isolated frame, with no network.
+    """
+
+    type = "ui-html"
+    label = "Custom widget"
+    category = "dashboard"
+    icon = "layout-template"
+    widget = "html"  # the file comes from the `widget` setting
+
+    class Config(Node.Config):
+        group: str = page_field()
+        label: str = Field(default="", title="Label")
+        widget: str = Field(default="", title="Widget", json_schema_extra={"format": "html-widget"})
+
+    async def on_start(self) -> None:
+        self._state: Any = {}
+        name = self.config.widget
+        exists = getattr(self._rt, "widget_exists", None)
+        if not name:
+            self.status("grey", "choose a widget")
+        elif exists is not None and not exists(name):
+            self.status("red", f"widget {name} not found")
+
+    async def on_message(self, msg: Msg, send: SendFn) -> None:
+        topic = msg.get("topic")
+        if msg.get("reset") is True:
+            self._state = {}
+            self._show()
+        else:
+            self._put(topic if isinstance(topic, str) and topic else None, msg.get("payload"))
+
+    async def on_widget_set(self, topic: str | None, value: Any) -> None:
+        self._put(topic or None, value)  # the widget's own state: kept like a message's, nothing goes out
+
+    def _put(self, topic: str | None, value: Any) -> None:
+        if topic is None:
+            self._state = value
+        else:
+            if not isinstance(self._state, dict):
+                self._state = {}
+            self._state[topic] = value
+        self._show()
+
+    def _show(self) -> None:
+        self.ui.set(self._state)
+        if isinstance(self._state, dict):
+            n = len(self._state)
+            self.status("green", f"{n} topic" if n == 1 else f"{n} topics")
+        else:
+            self.clear_status()
+
+    async def on_widget(self, value: Any, send: SendFn) -> None:
+        if isinstance(value, dict) and "topic" in value:
+            await send({"topic": value["topic"], "payload": value.get("payload")})
+        else:
+            await send({"payload": value})
+
+
+NODES = [UiButton, UiSwitch, UiSlider, UiText, UiLight, UiGauge, UiChart, UiNotification, UiFlow, UiHtml]

@@ -984,7 +984,10 @@ def test_ui_gauge_title_is_the_label_and_label_is_the_unit():
     assert cfg == {"group": "Living room", "label": "Temperature", "unit": "°C", "min": 0.0, "max": 40.0}
 
 
-@pytest.mark.parametrize("chart_type, kind", [("bar", "bar"), ("horizontalBar", "bar"), ("line", "line"), (None, "line")])
+@pytest.mark.parametrize(
+    "chart_type, kind",
+    [("bar", "bar"), ("horizontalBar", "hbars"), ("line", "line"), (None, "line"), ("pie", "pie"), ("polar-area", "donut"), ("radar", "radar")],
+)
 def test_ui_chart_kind(chart_type, kind):
     extra = {} if chart_type is None else {"chartType": chart_type}
     cfg = one(N("ui_chart", group="group", label="History", **extra), *DASHBOARD)["config"]
@@ -1829,18 +1832,25 @@ def test_inject_repeat_below_the_minimum_is_reported(repeat):
     assert any(repeat in w for w in warnings(r))
 
 
-@pytest.mark.parametrize(
-    "fields",
-    [
-        {"chartType": "pie"},
-        {"chartType": "horizontalBar"},
-        {"chartType": "line", "removeOlder": 60, "removeOlderUnit": "60"},
-        {"chartType": "line", "removeOlderPoints": "50"},
-    ],
-)
-def test_ui_chart_settings_the_chart_cannot_keep_are_reported(fields):
-    r = convert_nodes(*DASHBOARD, N("ui_chart", group="g1", label="L", **fields))
-    assert warnings(r)
+def test_ui_chart_unknown_type_is_a_line_with_a_warning():
+    r = convert_nodes(*DASHBOARD, N("ui_chart", group="g1", label="L", chartType="sundial"))
+    assert warnings(r) and one(N("ui_chart", group="g1", label="L", chartType="sundial"), *DASHBOARD)["config"]["kind"] == "line"
+
+
+@pytest.mark.parametrize("chart_type", ["pie", "horizontalBar", "radar", "polar-area"])
+def test_ui_chart_supported_types_are_silent(chart_type):
+    assert not warnings(convert_nodes(*DASHBOARD, N("ui_chart", group="g1", label="L", chartType=chart_type)))
+
+
+def test_ui_chart_remove_older_becomes_a_window():
+    cfg = one(N("ui_chart", group="group", label="L", chartType="line", removeOlder=30, removeOlderUnit="60"), *DASHBOARD)["config"]
+    assert (cfg["window"], cfg["window_s"]) == ("duration", 1800.0)
+
+
+@pytest.mark.parametrize(("points", "kept"), [("50", 50), ("1", 2), ("5000", 1000)])
+def test_ui_chart_remove_older_points_becomes_points_kept(points, kept):
+    cfg = one(N("ui_chart", group="group", label="L", chartType="line", removeOlderPoints=points), *DASHBOARD)["config"]
+    assert cfg["points"] == kept
 
 
 def test_ui_chart_node_red_defaults_are_silent():

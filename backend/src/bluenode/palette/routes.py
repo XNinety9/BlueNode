@@ -16,7 +16,7 @@ from pydantic import BaseModel, Field
 
 from ..registry import Registry
 from ..studio.service import Studio
-from .duplicate import duplicate_source
+from .duplicate import copy_widget, duplicate_source
 from .files import install_file, preview_file
 from .deps import DepsUnavailable
 from .git import GitError, GitMissing, discard, install_git, list_packs, preview_git, preview_update, install_update, remove_pack
@@ -90,7 +90,7 @@ def register(app: FastAPI, studio: Studio, registry: Registry, redeploy: Callabl
         if not report.get("ok"):
             studio.delete(name)  # nothing half-made is left in the project
             raise HTTPException(422, {"message": "the copy does not load", "problems": report.get("problems", [])})
-        return {"name": name, "type": new_type, "label": body.label.strip()}
+        return {"name": name, "type": new_type, "label": body.label.strip(), "widget": copy_widget(registry, studio, body.type)}
 
     # ---- install from a .py file
 

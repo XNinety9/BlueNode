@@ -314,3 +314,23 @@ def _is_docstring(stmt: ast.stmt) -> bool:
 
 def _literal(value: Any) -> str:
     return json.dumps(value, ensure_ascii=False)
+
+
+def copy_widget(registry: Registry, studio: Studio, type_: str) -> str | None:
+    """A pack node's own HTML widget goes with its copy: into the project's widgets/ when that name is free
+    ("copied"); otherwise the project's widget of that name is the one used ("kept"). None: no such widget."""
+    from ..widgets import WidgetStore
+
+    cls = registry.get(type_)
+    kind = getattr(cls, "widget", None) if cls else None
+    pack = registry.pack(type_)
+    if not (isinstance(kind, str) and kind.startswith("html:") and pack):
+        return None
+    name = kind[5:]
+    store = WidgetStore(studio.root, studio.packs_dir)
+    if not store.exists(f"{pack}/{name}"):
+        return None
+    if store.exists(name):
+        return "kept"
+    store.write(name, store.read(f"{pack}/{name}"))
+    return "copied"

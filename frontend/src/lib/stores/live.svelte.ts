@@ -1,10 +1,12 @@
 // Live state of the runtime, streamed over the WebSocket (/api/ws):
 // messages travelling on wires, node statuses, console entries, widget values.
+import { htmlWidgets } from './htmlwidgets.svelte';
 import { SvelteMap } from 'svelte/reactivity';
 import { api, ApiError } from '../api';
 import { flows } from './flows.svelte';
 import { loadCatalog } from '../catalog.svelte';
 import { aiChangeText } from './aichange';
+import { addPoint, type History, type PointEvent } from '../dashboard/charts/history';
 
 export type Msg = Record<string, unknown> & { payload?: unknown; topic?: string; _msgid?: string };
 
@@ -39,18 +41,20 @@ export interface NodeStatus {
 
 type RawEntry = Omit<DebugEntry, 'time' | 'tabLabel'> & { time: number };
 type Event =
-  | { t: 'snapshot'; rev: number; statuses: Record<string, NodeStatus>; values: Record<string, unknown>; series: Record<string, { t: number; v: number }[]>; log: RawEntry[] }
+  | { t: 'snapshot'; rev: number; statuses: Record<string, NodeStatus>; values: Record<string, unknown>; series: Record<string, History>; log: RawEntry[] }
   | { t: 'batch'; events: Event[] }
   | { t: 'wire'; edge: string; msg: Msg }
   | { t: 'status'; node: string; status: NodeStatus | null }
   | { t: 'log'; entry: RawEntry }
   | { t: 'value'; node: string; value: unknown }
-  | { t: 'point'; node: string; point: { t: number; v: number }; keep: number }
+  | ({ t: 'point'; node: string } & PointEvent)
+  | { t: 'series'; node: string; series: History }
   | { t: 'toast'; text: string; level: Toast['level']; duration?: number }
   | { t: 'deployed'; rev: number }
   | { t: 'ai-change'; id: string; tab: string; label: string; action: 'created' | 'updated' | 'deleted'; undo?: boolean }
   | { t: 'dashboard'; data: unknown }
-  | { t: 'catalog' };
+  | { t: 'catalog' }
+  | { t: 'widget-file'; name: string };
 
 const MAX_ENTRIES = 500;
 let toastSeq = 0;
@@ -64,8 +68,8 @@ class Live {
   status = new SvelteMap<string, NodeStatus>();
   /** nodeId -> current widget value (shared by every dashboard client) */
   values = new SvelteMap<string, unknown>();
-  /** nodeId -> chart history */
-  history = new SvelteMap<string, { t: number; v: number }[]>();
+  /** nodeId -> chart history, series by series */
+  history = new SvelteMap<string, History>();
   debug = $state<DebugEntry[]>([]);
   toasts = $state<Toast[]>([]);
 
@@ -123,9 +127,12 @@ class Live {
       case 'value':
         this.values.set(ev.node, ev.value);
         break;
+      case 'series':
+        this.history.set(ev.node, ev.series);
+        break;
       case 'point': {
-        const h = [...(this.history.get(ev.node) ?? []), ev.point];
-        this.history.set(ev.node, h.slice(-ev.keep));
+        // the window counts from the point's own time: the server's clock, not the browser's
+        this.history.set(ev.node, addPoint(this.history.get(ev.node), ev, ev.point.t));
         break;
       }
       case 'deployed':
@@ -137,6 +144,9 @@ class Live {
         break;
       case 'toast':
         this.toast(ev.text, ev.level, ev.duration);
+        break;
+      case 'widget-file':
+        htmlWidgets.changed(ev.name);
         break;
       case 'ai-change': {
         if (ev.undo) break; // an undo: the window that asked says "Undone", and nothing more is undoable
@@ -171,6 +181,16 @@ class Live {
     // optimistic update so the widget feels instant
     if (typeof value !== 'boolean' || this.values.has(nodeId)) this.values.set(nodeId, value);
     api.post(`/api/widgets/${nodeId}`, { value }).catch((e) => this.toast(`Widget: ${e.message}`, 'error'));
+  }
+
+  /** An HTML widget sent an interaction: no optimistic update (what it sends is not its value). */
+  widgetSend(nodeId: string, value: unknown) {
+    api.post(`/api/widgets/${nodeId}`, { value }).catch((e) => this.toast(`Widget: ${e.message}`, 'error'));
+  }
+
+  /** An HTML widget changed the value it shows (bluenode.set): the node keeps it, every screen gets it back. */
+  widgetSet(nodeId: string, topic: string | null, value: unknown) {
+    api.post(`/api/widgets/${nodeId}/state`, { topic, value }).catch((e) => this.toast(`Widget: ${e.message}`, 'error'));
   }
 
   /** Inject button on the node itself. */

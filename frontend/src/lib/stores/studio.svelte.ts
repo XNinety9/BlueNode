@@ -1,5 +1,6 @@
 // Node Studio state: the node file being edited, live validation, the test
 // bench (config + steps → run report) and saved test cases.
+import { htmlWidgets } from './htmlwidgets.svelte';
 import { api } from '../api';
 import { defaultConfig, type JsonSchema } from '../catalog.svelte';
 import { live } from './live.svelte';
@@ -121,6 +122,19 @@ class StudioStore {
   reveal = $state<{ line: number; n: number } | null>(null);
 
   dirty = $derived(this.code !== this.saved);
+
+  // ---- HTML widgets (widgets/<name>.html): the editor shows a node file or a widget file
+  mode = $state<'node' | 'widget'>('node');
+  widget = $state<string | null>(null);
+  html = $state('');
+  htmlSaved = $state('');
+  htmlDirty = $derived(this.html !== this.htmlSaved);
+  /** a pack's widget: read-only */
+  widgetReadonly = $derived(!!this.widget?.includes('/'));
+  /** what drives the preview of a widget file opened alone */
+  sample = $state('{\n  "salon": { "on": true, "temp": 21.5 }\n}');
+  /** what the previewed widget sent (widget file alone) */
+  sends = $state<unknown[]>([]);
   node = $derived.by(() => {
     const nodes = this.report?.nodes.length ? this.report.nodes : this.lastNodes;
     return nodes.find((n) => n.type === this.selectedType) ?? nodes[0] ?? null;
@@ -138,6 +152,8 @@ class StudioStore {
   async open(name: string) {
     // never lose work: the file being edited is saved first (saving always writes, even with errors)
     if (this.current && this.current !== name && this.dirty && !(await this.save())) return;
+    if (this.mode === 'widget' && this.htmlDirty && !(await this.saveWidget())) return;
+    this.mode = 'node';
     const data = await api.get<{ code: string; cases: TestCase[] }>(`/api/studio/nodes/${name}`);
     this.current = name;
     this.code = this.saved = data.code;
@@ -165,6 +181,60 @@ class StudioStore {
     this.report = null;
     this.result = null;
     await this.refresh();
+  }
+
+  async openWidget(name: string) {
+    if (this.mode === 'widget' && this.widget === name) return; // already open: keep what is being typed
+    if (this.current && this.dirty && !(await this.save())) return;
+    if (this.mode === 'widget' && this.widget !== name && this.htmlDirty && !(await this.saveWidget())) return;
+    const data = await api.get<{ html: string }>(`/api/html-widgets/${name.split('/').map(encodeURIComponent).join('/')}`);
+    this.mode = 'widget';
+    this.widget = name;
+    this.html = this.htmlSaved = data.html;
+    this.sends = [];
+  }
+
+  async createWidget(name: string, template: string) {
+    await api.post('/api/studio/widgets', { name, template });
+    await htmlWidgets.refreshList();
+    await this.openWidget(name);
+  }
+
+  async saveWidget(): Promise<boolean> {
+    if (!this.widget || this.widgetReadonly) return true;
+    this.saving = true;
+    try {
+      await api.put(`/api/html-widgets/${this.widget}`, { html: this.html });
+      this.htmlSaved = this.html;
+      return true;
+    } catch (e) {
+      live.toast(`Widget not saved: ${e instanceof Error ? e.message : e}`, 'error');
+      return false;
+    } finally {
+      this.saving = false;
+    }
+  }
+
+  async removeWidget() {
+    if (!this.widget || this.widgetReadonly) return;
+    await api.del(`/api/html-widgets/${this.widget}`);
+    this.widget = null;
+    this.html = this.htmlSaved = '';
+    this.mode = 'node';
+    await htmlWidgets.refreshList();
+  }
+
+  async renameWidget(to: string) {
+    if (!this.widget || this.widgetReadonly || to === this.widget) return;
+    if (this.htmlDirty && !(await this.saveWidget())) return;
+    await api.post(`/api/html-widgets/${this.widget}/rename`, { to });
+    this.widget = to;
+    await htmlWidgets.refreshList();
+  }
+
+  /** The previewed widget of a node sent something: it becomes a "Widget value" step of the test bench. */
+  addWidgetStep(value: unknown) {
+    this.steps.push({ kind: 'widget', text: JSON.stringify(value, null, 2) ?? 'null' });
   }
 
   setCode(code: string) {

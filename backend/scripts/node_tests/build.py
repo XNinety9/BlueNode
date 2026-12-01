@@ -35,6 +35,10 @@ from bluenode.subflows import SubflowDef, SubflowParam
 ROOT = Path(__file__).resolve().parents[3] / "examples" / "tests"
 PAGE = "Tests"
 WIDGETS_PAGE = "Widgets"
+# the widgets laid out on the page Widgets, and their size (columns, rows) when not 3 x 2
+WIDGET_TYPES = ("ui-button", "ui-slider", "ui-switch", "ui-text", "ui-gauge", "ui-chart", "ui-clock", "ui-timer", "ui-calendar", "ui-alerts", "ui-html")
+CHART_KIND_SIZE = {"pie": (4, 4), "donut": (4, 4), "radar": (4, 4), "funnel": (4, 4), "heatmap": (6, 4), "calendar": (6, 4), "sankey": (6, 4), "treemap": (6, 4)}
+WIDGET_SIZE = {"ui-clock": (3, 3), "ui-timer": (4, 3), "ui-calendar": (4, 5), "ui-alerts": (4, 4), "ui-html": (3, 3)}
 RESULTS = "node-tests-results"  # link channel from every tab to the summary
 COL, ROW, LANE = 230, 90, 70  # editor layout
 CHECK_COL = 7  # the check and the light are aligned on these columns, whatever the case
@@ -218,7 +222,8 @@ class Built:
     flows: list[FlowDef] = field(default_factory=list)
     subflows: list[SubflowDef] = field(default_factory=list)
     lights: list[tuple[str, str]] = field(default_factory=list)  # (family label, light id)
-    widgets: list[str] = field(default_factory=list)  # widgets of the Widgets page
+    widgets: list[tuple[str, str]] = field(default_factory=list)
+    charts: list[tuple[str, str]] = field(default_factory=list)  # (id, kind) of the page Charts  # (id, type) of the widgets of the Widgets page
     checks: int = 0
 
 
@@ -381,6 +386,92 @@ def build_light_colours(built: Built) -> None:
     built.flows.append(FlowDef(id=flow, label="Light colours", nodes=defs))
 
 
+# sample data of each shape, for the page Charts: a Function feeds every chart once at deploy
+CHART_SAMPLES = {
+    "time": """import math, time
+
+
+def on_message(msg, send):
+    now = time.time() * 1000
+    data = [[{"x": now - (40 - i) * 60000, "y": round(20 + 3 * math.sin(i / 5) + s, 2)} for i in range(40)] for s in (0, 2.5)]
+    return {"payload": [{"series": ["Living room", "Kitchen"], "data": data, "labels": [""]}]}
+""",
+    "categories": """def on_message(msg, send):
+    return {"payload": {"Heating": {"Mon": 12, "Tue": 9, "Wed": 14, "Thu": 7, "Fri": 10},
+                        "Water": {"Mon": 4, "Tue": 6, "Wed": 3, "Thu": 5, "Fri": 8}}}
+""",
+    "xy": """import math
+
+
+def on_message(msg, send):
+    points = [[t, round(3 - 0.12 * t + 0.4 * math.sin(t), 2), round(1 + (t + 5) / 5, 1)] for t in range(-5, 21)]
+    return {"payload": points}
+""",
+    "grid": """import math
+
+
+def on_message(msg, send):
+    days = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
+    return {"payload": [{"x": f"{h}h", "y": d, "value": round(max(0, 5 * math.sin((h - 6) / 24 * math.pi * 2)) + (2 if i > 4 else 0), 1)}
+                        for i, d in enumerate(days) for h in range(24)]}
+""",
+    "calendar": """import datetime, math
+
+
+def on_message(msg, send):
+    today = datetime.date.today()
+    return {"payload": {(today - datetime.timedelta(days=i)).isoformat(): round(8 + 4 * math.cos(i / 9) + (i % 7 > 4) * 3, 1)
+                        for i in range(120)}}
+""",
+    "links": """def on_message(msg, send):
+    return {"payload": [{"from": "Solar", "to": "House", "value": 3.2}, {"from": "Solar", "to": "Battery", "value": 1.4},
+                        {"from": "Grid", "to": "House", "value": 1.1}, {"from": "Battery", "to": "House", "value": 0.6},
+                        {"from": "House", "to": "Heating", "value": 2.3}, {"from": "House", "to": "Appliances", "value": 2.6}]}
+""",
+}
+# a candlestick builds its candles over time: a value every second, a candle every 5 s
+CANDLE_FEED = """import random
+
+
+def on_message(msg, send):
+    last = context.get("last", 20.0)
+    value = round(last + random.uniform(-1, 1), 2)
+    context.set("last", value)
+    return {"payload": value}
+"""
+CHARTS_PAGE = "Charts"
+
+
+def build_chart_kinds(built: Built) -> None:
+    """Not a check: one chart of each kind, fed with sample data, to look at on the page Charts."""
+    from bluenode.charts.kinds import KINDS  # noqa: PLC0415 - the generator runs with the backend on its path
+
+    flow = "chart-kinds"
+    defs = [node(f"{flow}-about", "comment", flow, {"name": "Chart kinds", "text": "Look at the page **Charts**: one chart of each kind, fed once with sample data."}, 0, -ROW)]
+    feeds = {}
+    for i, shape in enumerate(CHART_SAMPLES):
+        feeds[shape] = f"{flow}-sample-{shape}"  # not {flow}-{kind}: the calendar kind is named like its shape
+        defs.append(node(f"{flow}-go-{shape}", "inject", flow, {"name": f"{shape} data", "once": True}, 0, i * ROW, [[feeds[shape]]]))
+    charts: dict[str, list[str]] = {shape: [] for shape in CHART_SAMPLES}
+    for j, (name, kind) in enumerate(KINDS.items()):
+        cid = f"{flow}-{name}"
+        cfg = {"name": kind.label, "group": CHARTS_PAGE, "label": kind.label, "kind": name}
+        if name == "candlestick":
+            cfg["period"] = 5
+            tick = f"{flow}-sample-tick"
+            defs.append(node(tick, "inject", flow, {"name": "every second", "repeat": "interval", "interval": 1, "once": True}, 0, len(CHART_SAMPLES) * ROW, [[f"{flow}-sample-walk"]]))
+            defs.append(node(f"{flow}-sample-walk", "function", flow, {"name": "random walk", "code": CANDLE_FEED}, COL, len(CHART_SAMPLES) * ROW, [[cid]]))
+        elif kind.shape in CHART_SAMPLES:
+            charts[kind.shape].append(cid)
+        else:
+            continue
+        defs.append(node(cid, "ui-chart", flow, cfg, 2 * COL, j * ROW * 0.6))
+        built.charts.append((cid, name))
+    for i, (shape, code) in enumerate(CHART_SAMPLES.items()):
+        defs.append(node(feeds[shape], "function", flow, {"name": f"sample {shape}", "code": code}, COL, i * ROW, [charts[shape]]))
+    built.flows.append(FlowDef(id=flow, label="Chart kinds", nodes=defs))
+
+
 def build_subflow(sf: Subflow) -> SubflowDef:
     defs = place(sf.nodes, sf.id, sf.id, 0, 0, None)
     return SubflowDef(id=sf.id, label=sf.label, params=sf.params, nodes=defs)
@@ -397,8 +488,22 @@ def dashboard(built: Built) -> dict[str, Any]:
         tests.append({"id": light, "x": x, "y": y, "w": 3, "h": 1})
         x += 3
     colours = [{"id": f"light-colours-show{i}", "x": 2 * i, "y": 0, "w": 2, "h": 1} for i in range(5)]
-    widgets = [{"id": w, "x": 3 * (i % 4), "y": i // 4, "w": 3, "h": 2} for i, w in enumerate(built.widgets)]
-    return {"pages": [PAGE, WIDGETS_PAGE, "Light colours"], "layouts": {PAGE: tests, WIDGETS_PAGE: widgets, "Light colours": colours}}
+    widgets, x, y, row = [], 0, 0, 0
+    for wid, type_ in built.widgets:  # in rows of 12 columns, each widget at its size
+        w, h = WIDGET_SIZE.get(type_, (3, 2))
+        if x + w > 12:
+            x, y, row = 0, y + row, 0
+        widgets.append({"id": wid, "x": x, "y": y, "w": w, "h": h})
+        x, row = x + w, max(row, h)
+    charts, x, y, row = [], 0, 0, 0
+    for cid, kind in built.charts:
+        w, h = CHART_KIND_SIZE.get(kind, (6, 3))
+        if x + w > 12:
+            x, y, row = 0, y + row, 0
+        charts.append({"id": cid, "x": x, "y": y, "w": w, "h": h})
+        x, row = x + w, max(row, h)
+    pages = [PAGE, WIDGETS_PAGE, CHARTS_PAGE, "Light colours"]
+    return {"pages": pages, "layouts": {PAGE: tests, WIDGETS_PAGE: widgets, CHARTS_PAGE: charts, "Light colours": colours}}
 
 
 def main() -> None:
@@ -410,15 +515,20 @@ def main() -> None:
         build_family(fam, built)
     build_summary(built)
     build_light_colours(built)
-    widget_types = ("ui-button", "ui-slider", "ui-switch", "ui-text", "ui-gauge", "ui-chart")
-    built.widgets = [n.id for f in built.flows for n in f.nodes if n.type in widget_types and n.config.get("group") == WIDGETS_PAGE]
+    build_chart_kinds(built)
+    built.widgets = [(n.id, n.type) for f in built.flows for n in f.nodes if n.type in WIDGET_TYPES and n.config.get("group") == WIDGETS_PAGE]
+
+    ids = [n.id for f in built.flows for n in f.nodes]
+    twice = sorted({i for i in ids if ids.count(i) > 1})
+    if twice:  # two nodes with one id: wires to one of them would reach the other (a loop, once)
+        raise SystemExit(f"node ids used twice: {', '.join(twice)}")
 
     for sub in ("flows", "subflows", "nodes"):
         shutil.rmtree(ROOT / sub, ignore_errors=True)
     ROOT.mkdir(parents=True, exist_ok=True)
     order = [f.id for f in built.flows]
     write_file(ROOT / "bluenode.yaml", yaml.safe_dump({"name": "node-tests", "flows": order}, sort_keys=False))
-    write_file(ROOT / ".gitignore", ".test-files/\n")
+    write_file(ROOT / ".gitignore", ".test-files/\ncharts/\n")  # charts/: the chart kept after restart
     project = Project(ROOT, default_registry())
     project.save_flows(built.flows, [build_subflow(s) for s in SUBFLOWS])
     project.save_dashboard(dashboard(built))

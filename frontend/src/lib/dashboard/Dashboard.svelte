@@ -164,7 +164,7 @@
           <span class="label">Available widgets</span>
           {#each dashboard.unplaced as n (n.id)}
             {@const t = typeOf(n.data.type)}
-            <button class="chip" onclick={() => dashboard.place(n.id, n.data.type)}>
+            <button class="chip" onclick={() => dashboard.place(n.id, n.data.type, n.data.config)}>
               <t.icon size={13} />
               {n.data.config.label || n.data.config.name || t.label}
               <Plus size={13} />

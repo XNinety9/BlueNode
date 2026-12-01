@@ -245,3 +245,82 @@ def render(template_id: str, name: str) -> str:
         label=" ".join(words).capitalize(),
         cls="".join(w.capitalize() for w in words),
     )
+
+
+# ---------------------------------------------------------------- widgets (widgets/<name>.html)
+
+_PLAN = """<!-- A house plan: each room lights up when its topic says {"on": true}, and a click sends its name.
+     Wire a Custom widget node: messages with topic "salon", "cuisine"… and payload {"on": true, "temp": 21.5};
+     a click comes out of the node as {topic: "salon", payload: "click"}. Replace the rooms with your own plan. -->
+<style>
+  svg { width: 100%; height: 100%; display: block; }
+  .room { fill: var(--bn-surface); stroke: var(--bn-border); stroke-width: 2; cursor: pointer; transition: fill .2s; }
+  .room:hover { stroke: var(--bn-accent); }
+  .room.on { fill: var(--bn-accent); }
+  text { fill: var(--bn-text); font: 600 13px var(--bn-font); pointer-events: none; }
+  text.temp { font-weight: 400; fill: var(--bn-muted); }
+  .room.on + text, .room.on + text + text { fill: #fff; }  /* readable on the accent colour */
+</style>
+<svg viewBox="0 0 400 260" preserveAspectRatio="xMidYMid meet">
+  <rect class="room" data-room="salon" x="4" y="4" width="230" height="150" rx="6" />
+  <text x="18" y="28">Living room</text><text class="temp" data-temp="salon" x="18" y="48"></text>
+  <rect class="room" data-room="cuisine" x="238" y="4" width="158" height="150" rx="6" />
+  <text x="252" y="28">Kitchen</text><text class="temp" data-temp="cuisine" x="252" y="48"></text>
+  <rect class="room" data-room="chambre" x="4" y="158" width="260" height="98" rx="6" />
+  <text x="18" y="182">Bedroom</text><text class="temp" data-temp="chambre" x="18" y="202"></text>
+  <rect class="room" data-room="sdb" x="268" y="158" width="128" height="98" rx="6" />
+  <text x="282" y="182">Bathroom</text><text class="temp" data-temp="sdb" x="282" y="202"></text>
+</svg>
+<script>
+  for (const room of document.querySelectorAll('.room')) {
+    room.addEventListener('click', () => bluenode.send({ topic: room.dataset.room, payload: 'click' }));
+  }
+  bluenode.onValue((rooms) => {
+    for (const room of document.querySelectorAll('.room')) {
+      const state = (rooms || {})[room.dataset.room] || {};
+      room.classList.toggle('on', !!state.on);
+      const temp = document.querySelector(`[data-temp="${room.dataset.room}"]`);
+      if (temp) temp.textContent = state.temp != null ? `${state.temp} °C` : '';
+    }
+  });
+</script>
+"""
+
+_BLANK = """<!-- A dashboard widget. bluenode.onValue(fn) receives what the node sends, bluenode.send(value) sends an
+     event out of the node (to the flow), bluenode.set(topic, value) changes the value the widget shows on every
+     screen (its own state: a mode, a choice…), bluenode.config holds the node's settings. The colours follow the theme:
+     --bn-bg, --bn-surface, --bn-text, --bn-muted, --bn-border, --bn-accent, --bn-ok, --bn-warn, --bn-danger, --bn-font.
+     No network: put images inline (drop one on the editor). -->
+<style>
+  body { display: grid; place-items: center; }
+  .value { font: 600 28px var(--bn-font); color: var(--bn-text); }
+</style>
+<div class="value">–</div>
+<script>
+  bluenode.onValue((value) => {
+    document.querySelector('.value').textContent = typeof value === 'object' ? JSON.stringify(value) : String(value);
+  });
+</script>
+"""
+
+WIDGET_TEMPLATES: list[dict[str, str]] = [
+    {
+        "id": "clickable-plan",
+        "label": "Clickable plan",
+        "description": "Rooms that light up from their topic and send a message when clicked — a house plan to start from.",
+        "html": _PLAN,
+    },
+    {
+        "id": "blank",
+        "label": "Blank",
+        "description": "Shows the value it receives; the API in a comment.",
+        "html": _BLANK,
+    },
+]
+
+
+def render_widget(template_id: str) -> str:
+    for t in WIDGET_TEMPLATES:
+        if t["id"] == template_id:
+            return t["html"]
+    raise ValueError(f"unknown widget template {template_id!r}")
