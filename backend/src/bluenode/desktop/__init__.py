@@ -373,6 +373,8 @@ def main(argv: list[str] | None = None) -> int:
             icon=icon_path(),
         )
         log.info("window closed, stopping flows")
+        if tray is not None:
+            tray.stop()
         tray = None
         server.stop()
         log.info(
