@@ -76,7 +76,7 @@ export const SCENES = {
 	async dashboard(page) {
 		await page.goto(`${APP}/#/dashboard`, { waitUntil: 'networkidle' });
 		await settle(page, 6000); // a few chart points
-		return null;
+		return { clip: { x: 0, y: 0, width: VIEWPORT.width, height: 640 } }; // the widgets, not the flow view below
 	},
 	async studio(page) {
 		await page.goto(`${APP}/#/studio`, { waitUntil: 'networkidle' });
