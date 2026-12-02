@@ -139,19 +139,18 @@ class ProjectLock:
         return False
 
     def write_port(self, port: int) -> None:
-        """Note the running server's port in the lock file, for a second instance to find it.
-
-        After one leading space: on Windows the first byte is the locked region, unreadable by others.
-        """
+        """Note the running server's port next to the lock, for a second start to find it (`.bluenode.port`,
+        removed with the lock). Not in the lock file itself: on Windows its locked byte is unreadable."""
         if self._file is None:
             return
-        self._file.truncate(0)
-        self._file.write(f" {port}\n")
-        self._file.flush()
+        with suppress(OSError):
+            (self.path.parent / ".bluenode.port").write_text(str(port), encoding="utf-8")
 
     def release(self) -> None:
         if self._file is None:
             return
+        with suppress(OSError):
+            (self.path.parent / ".bluenode.port").unlink()
         # removed while still locked: nobody can lock this file again after we let it go
         with suppress(OSError):
             self.path.unlink()
@@ -172,9 +171,7 @@ class ProjectLock:
 def running_port(project: Path) -> int | None:
     """The port of the BlueNode that holds the project's lock, or None."""
     try:
-        with (project / ".bluenode.lock").open(encoding="utf-8") as f:
-            f.seek(1)
-            return int(f.read().strip())
+        return int((project / ".bluenode.port").read_text(encoding="utf-8").strip())
     except (OSError, ValueError):
         return None
 
@@ -185,12 +182,14 @@ def show_running_instance(project: Path, timeout: float = 3) -> bool:
 
     port = running_port(project)
     if port is None:
+        log.info("no port noted for the running BlueNode")
         return False
     request = urllib.request.Request(f"http://127.0.0.1:{port}/api/desktop/show", data=b"", method="POST")
     try:
         with urllib.request.urlopen(request, timeout=timeout) as r:
             return r.status == 200
-    except OSError:
+    except OSError as e:
+        log.info("the running BlueNode (port %s) did not answer: %s", port, e)
         return False
 
 
