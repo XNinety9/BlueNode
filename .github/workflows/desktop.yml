@@ -123,8 +123,9 @@ jobs:
         run: |
           set -u
           mkdir -p "$RUNNER_TEMP/tray" && "$BIN" "$RUNNER_TEMP/tray" &
-          PID=$!; WINPID=$(cat /proc/$PID/winpid)
+          PID=$!
           for _ in $(seq 1 90); do curl -sf http://127.0.0.1:1890/api/info >/dev/null && break; sleep 1; done
+          WINPID=$(cat /proc/$PID/winpid)  # read once the app runs: right after `&` it may still be Git Bash's child
           CODE=0; timeout 60 "$BIN" --no-tray "$RUNNER_TEMP/tray" || CODE=$?
           [ "$CODE" = 1 ] || { echo "second instance: exit $CODE, 1 expected"; exit 1; }
           # the window (WebView2) appears after the server: wait for it, then close it as its close button does

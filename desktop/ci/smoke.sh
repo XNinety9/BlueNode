@@ -16,7 +16,6 @@ fail() { echo "SMOKE FAILED: $1"; echo "---- log"; cat "$log" "$out" 2>/dev/null
 
 "$@" --no-tray "$project" >"$out" 2>&1 &
 pid=$!
-[ -n "${WINDIR:-}" ] && [ -r "/proc/$pid/winpid" ] && winpid=$(cat "/proc/$pid/winpid")
 
 up=""
 for _ in $(seq 1 120); do
@@ -26,6 +25,8 @@ for _ in $(seq 1 120); do
 done
 [ -n "$up" ] || fail "no server on 127.0.0.1:1890 after 120 s"
 curl -s http://127.0.0.1:1890/api/info; echo
+# Windows: the app's own PID, read once it runs (right after `&` it may still be Git Bash's child)
+[ -n "${WINDIR:-}" ] && [ -r "/proc/$pid/winpid" ] && winpid=$(cat "/proc/$pid/winpid")
 
 report=$(curl -sf -X POST http://127.0.0.1:1890/api/studio/nodes -H 'content-type: application/json' \
   -d '{"name":"probe_node","template":"basic"}') || fail "Studio: creating a node failed"
