@@ -76,22 +76,42 @@ cd backend && uv run bluenode run ~/my-home
 `--port` (default 1890, or `BLUENODE_PORT`), `--host` (default `0.0.0.0`: every network interface).
 To try the example project: `uv run bluenode run ../examples/home`.
 
-## Desktop app (experimental)
+## Desktop app
 
 The same BlueNode in its own window, with no Docker and no browser. It listens on your computer only,
 keeps running in the system tray when you close the window, and adds a **Desktop** category to the
 palette: global shortcuts, notifications, clipboard, media control, idle and power events…
 
-- **macOS (Intel)**: download `BlueNode-macos-x86_64.zip` from the
-  [latest release](https://github.com/XNinety9/BlueNode/releases/latest).
-- **Linux and other systems**: run it from a clone of the repository:
+Download it from the [latest release](https://github.com/XNinety9/BlueNode/releases/latest):
 
-  ```bash
-  cd frontend && npm run build && cd ..
-  cd backend && uv sync --extra desktop
-  uv run bluenode-desktop            # your own project, in your user data folder
-  uv run bluenode-desktop ~/my-home  # or any project folder
-  ```
+| System | File | To start it |
+| --- | --- | --- |
+| **Linux** (x86_64, glibc 2.35 or later: Ubuntu 22.04+, Debian 12+, Fedora, Arch…) | `BlueNode-x86_64.AppImage` | `chmod +x BlueNode-x86_64.AppImage`, then run it. The first start adds BlueNode to your applications menu. |
+| **Windows** 10 and 11 (x64) | `BlueNode-Setup-x64.exe` | Run the installer: it installs for you only, no administrator rights, with a Start menu entry and an uninstaller. |
+| **macOS** 11 or later, Apple Silicon | `BlueNode-macos-arm64.zip` | Unzip, move `BlueNode.app` to Applications. |
+| **macOS** 11 or later, Intel | `BlueNode-macos-x86_64.zip` | The same. |
+
+`SHA256SUMS`, next to them, lets you check a download: `sha256sum -c SHA256SUMS --ignore-missing`.
+
+:::caution[The app is not signed yet]
+The first time, your system warns about an unknown publisher. **Windows**: *More info › Run anyway*.
+**macOS**: right-click the app › *Open*, then *Open*.
+:::
+
+- **Closing the window** keeps BlueNode running in the system tray (menu bar on macOS), flows and shortcuts
+  included; *Quit BlueNode* in its menu stops it. Start it with `--no-tray` to quit with the window.
+- **The log**, when you need it: on Windows, `bluenode.log` in `%APPDATA%\BlueNode`; on Linux and macOS,
+  start the app from a terminal and it prints its log there (`./BlueNode-x86_64.AppImage`,
+  `/Applications/BlueNode.app/Contents/MacOS/BlueNode`).
+- **Some Linux systems** — Ubuntu 24.04 and later, kernels with user namespaces turned off — block what the web
+  engine's sandbox needs inside an AppImage: BlueNode sees it and turns that sandbox off (it says so in the
+  log). Elsewhere the sandbox stays on.
+- **Starting BlueNode again** while it runs (from the menu, or the AppImage once more) brings its window back.
+- **Windows** needs the Microsoft Edge WebView2 Runtime, which Windows 10 and 11 have; the installer tells
+  you if it is missing.
+
+To run the desktop app from a clone of the repository instead, see
+[Running the tests](/BlueNode/contributing/tests/#the-desktop-app).
 
 The **Desktop** category, in the desktop app only:
 

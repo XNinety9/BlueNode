@@ -922,3 +922,13 @@ async def test_source_template_emits_on_its_own_timer() -> None:
     assert {m["payload"] for m in outs} == {7.0}
     assert {m["topic"] for m in outs} == {"random"}
     assert {"color": "green", "text": "last: 7.0"} in [e.get("status") for e in report["events"]]
+
+
+async def test_non_ascii_code_with_an_ascii_default_encoding(monkeypatch) -> None:
+    """The worker reads its request as UTF-8, whatever the locale (cp1252 on Windows)."""
+    for name, value in {"LC_ALL": "C", "LANG": "C", "PYTHONCOERCECLOCALE": "0", "PYTHONUTF8": "0"}.items():
+        monkeypatch.setenv(name, value)
+    code = DOUBLER.replace('msg["payload"] = msg["payload"] * 2', 'msg["payload"] = "Température °C — salon"')
+    report = await run_node(code, [{"input": {"payload": 1}}, {"input": {"payload": "déjà"}}])
+    assert report["ok"] is True, report["problems"]
+    assert [e["msg"]["payload"] for e in report["events"] if e["kind"] == "output"] == ["Température °C — salon"] * 2

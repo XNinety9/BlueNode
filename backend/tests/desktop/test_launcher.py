@@ -226,3 +226,238 @@ def test_already_running_project_is_refused(
         assert "already running" in capsys.readouterr().err
     finally:
         held.release()
+
+
+# ---- logging without a console ------------------------------------------------
+
+import io  # noqa: E402
+import logging  # noqa: E402
+
+
+@pytest.fixture
+def clean_logging():
+    root = logging.getLogger()
+    before = list(root.handlers)
+    yield
+    for h in list(root.handlers):
+        if h not in before:
+            root.removeHandler(h)
+            h.close()
+
+
+def _flush() -> None:
+    for h in logging.getLogger().handlers:
+        h.flush()
+
+
+def test_no_console_logs_to_file(tmp_path: Path, clean_logging) -> None:
+    path = desktop.configure_logging("info", stderr=None, folder=tmp_path)
+    assert path == tmp_path / "bluenode.log"
+    logging.getLogger("bluenode.desktop").info("flows stopped")
+    _flush()
+    assert "flows stopped" in path.read_text(encoding="utf-8")
+
+
+def test_console_only_by_default(tmp_path: Path, clean_logging) -> None:
+    out = io.StringIO()
+    assert desktop.configure_logging("info", stderr=out, folder=tmp_path) is None
+    logging.getLogger("bluenode.desktop").info("hello")
+    _flush()
+    assert "hello" in out.getvalue()
+    assert not (tmp_path / "bluenode.log").exists()
+
+
+def test_log_file_under_unicode_data_dir(tmp_path: Path, clean_logging) -> None:
+    folder = tmp_path / "Élodie Martin"
+    path = desktop.configure_logging("info", stderr=None, folder=folder)
+    logging.getLogger("bluenode.desktop").info("démarré")
+    _flush()
+    assert path is not None and "démarré" in path.read_text(encoding="utf-8")
+
+
+# ---- the launcher entry of an AppImage --------------------------------------
+
+from bluenode.desktop.install import exec_line, launch_command  # noqa: E402
+
+
+def test_appimage_is_the_launch_command(tmp_path: Path, monkeypatch) -> None:
+    image = tmp_path / "BlueNode-x86_64.AppImage"
+    image.write_bytes(b"")
+    monkeypatch.setenv("APPIMAGE", str(image))
+    assert launch_command() == [str(image)]
+
+
+def test_appimage_path_with_spaces_in_exec(tmp_path: Path, monkeypatch) -> None:
+    image = tmp_path / "Mes Téléchargements" / "BlueNode-x86_64.AppImage"
+    image.parent.mkdir()
+    image.write_bytes(b"")
+    monkeypatch.setenv("APPIMAGE", str(image))
+    assert exec_line(launch_command()) == f'"{image}"'
+
+
+def test_stale_appimage_variable_ignored(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.delenv("APPIMAGE", raising=False)
+    expected = launch_command()
+    monkeypatch.setenv("APPIMAGE", str(tmp_path / "gone.AppImage"))
+    assert launch_command() == expected
+
+
+# ---- the installer's "app is running" mutex (Windows) -------------------------
+
+
+def test_app_mutex_only_on_windows(monkeypatch) -> None:
+    monkeypatch.setattr(sys, "platform", "linux")
+    assert desktop.hold_app_mutex() is None
+
+
+def test_app_mutex_name_matches_the_installer() -> None:
+    iss = (Path(__file__).resolve().parents[3] / "desktop" / "windows" / "bluenode.iss").read_text()
+    assert f"AppMutex={desktop.APP_MUTEX}" in iss
+
+
+def test_windows_window_icon_is_an_ico(monkeypatch) -> None:
+    """WinForms only takes .ico files as a window icon (a PNG crashes the window)."""
+    monkeypatch.setattr(sys, "platform", "win32")
+    icon = desktop.icon_path()
+    assert icon is not None and icon.endswith(".ico")
+    assert Path(icon).read_bytes()[:4] == b"\x00\x00\x01\x00"  # ICO header
+
+
+def test_other_systems_window_icon_is_the_png(monkeypatch) -> None:
+    monkeypatch.setattr(sys, "platform", "linux")
+    assert desktop.icon_path().endswith("icon.png")
+
+
+# ---- review fixes: installer scope, second instance, session end, cleanup -----
+
+import http.server  # noqa: E402
+import types  # noqa: E402
+
+ISS = Path(__file__).resolve().parents[3] / "desktop" / "windows" / "bluenode.iss"
+
+
+def test_installer_is_per_user_only() -> None:
+    """'All users' would install into the admin's own profile, unreadable by the other accounts."""
+    iss = ISS.read_text(encoding="utf-8")
+    assert "PrivilegesRequired=lowest" in iss
+    assert "PrivilegesRequiredOverridesAllowed" not in iss
+
+
+def test_lock_holder_port_is_readable(tmp_path: Path) -> None:
+    lock = ProjectLock(tmp_path)
+    assert lock.acquire()
+    try:
+        lock.write_port(18900)
+        assert desktop.running_port(tmp_path) == 18900
+    finally:
+        lock.release()
+    assert desktop.running_port(tmp_path) is None
+
+
+def test_second_instance_asks_the_first_to_show(tmp_path: Path) -> None:
+    hits: list[str] = []
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def do_POST(self):  # noqa: N802
+            hits.append(self.path)
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(b"{}")
+
+        def log_message(self, *_):
+            pass
+
+    srv = http.server.HTTPServer(("127.0.0.1", 0), Handler)
+    import threading
+
+    threading.Thread(target=srv.handle_request, daemon=True).start()
+    lock = ProjectLock(tmp_path)
+    assert lock.acquire()
+    try:
+        lock.write_port(srv.server_address[1])
+        assert desktop.show_running_instance(tmp_path) is True
+    finally:
+        lock.release()
+        srv.server_close()
+    assert hits == ["/api/desktop/show"]
+
+
+def test_second_instance_without_a_running_server(tmp_path: Path) -> None:
+    lock = ProjectLock(tmp_path)
+    assert lock.acquire()
+    try:
+        probe = bind_socket("127.0.0.1", 0)
+        free = probe.getsockname()[1]
+        probe.close()
+        lock.write_port(free)  # nobody listens there
+        assert desktop.show_running_instance(tmp_path) is False
+    finally:
+        lock.release()
+
+
+def test_show_route_calls_back(tmp_path: Path) -> None:
+    from fastapi.testclient import TestClient
+
+    from bluenode.registry import default_registry
+
+    ui = tmp_path / "ui"
+    ui.mkdir()
+    (ui / "index.html").write_text("<!doctype html>", encoding="utf-8")
+    project = tmp_path / "project"
+    project.mkdir()
+    app = create_app(project, ui, default_registry())  # with the UI mounted on "/", as in the app
+    shown: list[bool] = []
+    desktop.add_show_route(app, lambda: shown.append(True))
+    with TestClient(app) as client:
+        assert client.post("/api/desktop/show").status_code == 200
+    assert shown == [True]
+
+
+def test_session_end_quits_on_windows(monkeypatch) -> None:
+    """Windows shutdown / log off: quit cleanly instead of blocking it from the tray."""
+
+    class Event:
+        def __init__(self):
+            self.handlers = []
+
+        def __iadd__(self, handler):
+            self.handlers.append(handler)
+            return self
+
+    system_events = types.SimpleNamespace(SessionEnding=Event())
+    microsoft = types.ModuleType("Microsoft")
+    win32 = types.ModuleType("Microsoft.Win32")
+    win32.SystemEvents = system_events
+    monkeypatch.setitem(sys.modules, "Microsoft", microsoft)
+    monkeypatch.setitem(sys.modules, "Microsoft.Win32", win32)
+    monkeypatch.setattr(sys, "platform", "win32")
+    quit_calls: list[bool] = []
+    assert desktop.quit_on_session_end(lambda: quit_calls.append(True)) is True
+    for handler in system_events.SessionEnding.handlers:
+        handler(None, None)
+    assert quit_calls == [True]
+
+
+def test_session_end_elsewhere_is_a_no_op(monkeypatch) -> None:
+    monkeypatch.setattr(sys, "platform", "linux")
+    assert desktop.quit_on_session_end(lambda: None) is False
+
+
+def _launcher():
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location("bn_launcher", Path(__file__).resolve().parents[3] / "desktop" / "launcher.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)  # __name__ is not "__main__": nothing starts
+    return module
+
+
+@pytest.mark.parametrize(("outcome", "code"), [(lambda: 0, 0), (lambda: 3, 3), (lambda: 1 / 0, 1), (lambda: sys.exit(2), 2)])
+def test_launcher_always_exits_the_process(monkeypatch, outcome, code) -> None:
+    """Whatever main() does — return, raise, sys.exit — the frozen app ends: no thread (a tray icon)
+    can keep a windowless process alive."""
+    launcher = _launcher()
+    exits: list[int] = []
+    monkeypatch.setattr(launcher.os, "_exit", exits.append)
+    launcher.run(outcome)
+    assert exits == [code]

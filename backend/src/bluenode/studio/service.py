@@ -181,7 +181,7 @@ class Studio:
         p = self.path(name)
         if not p.exists():
             raise FileNotFoundError(name)
-        return p.read_text()
+        return p.read_text(encoding="utf-8")
 
     def list(self) -> list[dict[str, Any]]:
         return [
@@ -283,7 +283,7 @@ class Studio:
     def pack_requirements(self, pack: str) -> list[str]:
         """The parsed requirements.txt of an installed pack ([] if it has none). ValueError on a refused line."""
         f = self.pack_path(pack) / deps.REQUIREMENTS_FILE
-        return deps.parse_requirements(f.read_text()) if f.is_file() else []
+        return deps.parse_requirements(f.read_text(encoding="utf-8")) if f.is_file() else []
 
     def pack_paths(self, pack: str, root: Path | None = None) -> list[Path]:
         """What a pack needs on sys.path: its root if it ships a package, its dependencies if installed here."""
@@ -385,7 +385,7 @@ class Studio:
         module.__file__ = str(path)
         sys.modules[mod_name] = module
         try:
-            exec(compile(path.read_text(), str(path), "exec"), module.__dict__)  # noqa: S102
+            exec(compile(path.read_text(encoding="utf-8"), str(path), "exec"), module.__dict__)  # noqa: S102
         except BaseException:
             sys.modules.pop(mod_name, None)
             raise
@@ -420,7 +420,7 @@ class Studio:
         if not p.exists():
             return []
         try:
-            data = yaml.safe_load(p.read_text())
+            data = yaml.safe_load(p.read_text(encoding="utf-8"))
         except yaml.YAMLError:
             log.warning("nodes/%s.tests.yaml is not valid YAML", name)
             return []
@@ -471,7 +471,7 @@ class Studio:
             z.writestr(root + f"src/{pkg}/{name}.py", code)
             cases = self.cases_path(name)
             if cases.exists():
-                z.writestr(root + f"src/{pkg}/{name}.tests.yaml", cases.read_text())
+                z.writestr(root + f"src/{pkg}/{name}.tests.yaml", cases.read_text(encoding="utf-8"))
                 z.writestr(root + f"tests/test_{name}.py", PLUGIN_TEST_TEMPLATE.format(name=name, pkg=pkg))
             readme = f"# {dist}\n\nA BlueNode node, exported from the Node Studio.\n\n```bash\npip install .\n```\n"
             widget = html_widget_of(code)
@@ -537,7 +537,7 @@ _spec = importlib.util.spec_from_file_location("{name}", HERE.parent / "{name}.p
 _module = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(_module)
 CLASSES = {{c.type: c for c in typed(node_classes(_module))}}
-CASES = (yaml.safe_load((HERE.parent / "{name}.tests.yaml").read_text()) or {{}}).get("cases") or []
+CASES = (yaml.safe_load((HERE.parent / "{name}.tests.yaml").read_text(encoding="utf-8")) or {{}}).get("cases") or []
 
 
 def _strip(msg):
