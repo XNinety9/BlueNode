@@ -127,10 +127,13 @@ jobs:
           for _ in $(seq 1 90); do curl -sf http://127.0.0.1:1890/api/info >/dev/null && break; sleep 1; done
           CODE=0; timeout 60 "$BIN" --no-tray "$RUNNER_TEMP/tray" || CODE=$?
           [ "$CODE" = 1 ] || { echo "second instance: exit $CODE, 1 expected"; exit 1; }
-          powershell -NoProfile -Command "(Get-Process -Id $WINPID).CloseMainWindow() | Out-Null"; sleep 5
+          # the window (WebView2) appears after the server: wait for it, then close it as its close button does
+          powershell -NoProfile -Command "\$p = Get-Process -Id $WINPID; for (\$i = 0; \$i -lt 60 -and \$p.MainWindowHandle -eq 0; \$i++) { Start-Sleep 1; \$p.Refresh() }; 'window: ' + \$p.MainWindowTitle; \$p.CloseMainWindow() | Out-Null"
+          hidden=""
+          for _ in $(seq 1 20); do grep -q "keeps running in the tray" "$DATA/bluenode.log" && { hidden=1; break; }; sleep 1; done
+          [ -n "$hidden" ] || { echo "closing the window did not hide it to the tray"; cat "$DATA/bluenode.log"; exit 1; }
           kill -0 "$PID" || { echo "closing the window quit the app: no tray"; cat "$DATA/bluenode.log"; exit 1; }
           curl -sf http://127.0.0.1:1890/api/info >/dev/null || { echo "server gone after the window closed"; exit 1; }
-          grep -q "keeps running in the tray" "$DATA/bluenode.log"
           # installing over a running BlueNode must not half-replace it: Setup closes it, or refuses
           BEFORE=$(sha256sum "$BIN" | cut -d' ' -f1)
           ./"${{ matrix.artifact }}" //VERYSILENT //SUPPRESSMSGBOXES //CURRENTUSER //CLOSEAPPLICATIONS \
