@@ -201,6 +201,9 @@ def add_show_route(app: object, show: Callable[[], None]) -> None:
         return {"ok": True}
 
     app.add_api_route("/api/desktop/show", endpoint, methods=["POST"])  # type: ignore[attr-defined]
+    # before the UI's static files, mounted on "/": they would answer first (405)
+    routes = app.router.routes  # type: ignore[attr-defined]
+    routes.insert(0, routes.pop())
 
 
 def quit_on_session_end(quit_app: Callable[[], None]) -> bool:

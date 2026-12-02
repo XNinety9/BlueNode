@@ -400,7 +400,12 @@ def test_show_route_calls_back(tmp_path: Path) -> None:
 
     from bluenode.registry import default_registry
 
-    app = create_app(tmp_path, None, default_registry())
+    ui = tmp_path / "ui"
+    ui.mkdir()
+    (ui / "index.html").write_text("<!doctype html>", encoding="utf-8")
+    project = tmp_path / "project"
+    project.mkdir()
+    app = create_app(project, ui, default_registry())  # with the UI mounted on "/", as in the app
     shown: list[bool] = []
     desktop.add_show_route(app, lambda: shown.append(True))
     with TestClient(app) as client:
