@@ -375,6 +375,7 @@ def main(argv: list[str] | None = None) -> int:
             return False
 
         window.events.closing += closing
+        window.events.shown += lambda: log.info("window shown")
         on_termination(quit_app)
         storage = data_dir() / "webview"
         storage.mkdir(parents=True, exist_ok=True)
