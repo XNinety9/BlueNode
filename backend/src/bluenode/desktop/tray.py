@@ -1,8 +1,9 @@
 """System tray icon: BlueNode keeps running (flows, hotkeys…) when its window is closed.
 
 Qt's QSystemTrayIcon on Linux (StatusNotifierItem: waybar, KDE, GNOME with the AppIndicator
-extension…), an NSStatusItem on macOS. Both are created on the main thread before the GUI loop
-starts; menu actions run the given callbacks in a helper thread, so they may call pywebview.
+extension…), an NSStatusItem on macOS, a pystray icon (its own thread) on Windows. They are created
+before the GUI loop starts; menu actions run the given callbacks in a helper thread, so they may call
+pywebview.
 """
 
 from __future__ import annotations
@@ -25,6 +26,12 @@ class Tray:
     def __init__(self, handle: Any) -> None:
         self.handle = handle
 
+    def stop(self) -> None:
+        """Remove the icon (pystray runs its own thread; Qt and Cocoa icons go with the GUI loop)."""
+        stop = getattr(self.handle, "stop", None)
+        if callable(stop):
+            stop()
+
 
 def create_tray(gui: str | None, icon: str | None, title: str, on_open: Callable[[], None], on_quit: Callable[[], None]) -> Tray | None:
     """Show the tray icon; None when the platform or desktop has no tray."""
@@ -35,6 +42,8 @@ def create_tray(gui: str | None, icon: str | None, title: str, on_open: Callable
 
         if sys.platform == "darwin":
             return _cocoa_tray(icon, title, on_open, on_quit)
+        if sys.platform == "win32":
+            return _win_tray(icon, title, on_open, on_quit)
     except Exception:
         log.exception("tray icon")
     return None
@@ -77,6 +86,23 @@ def _qt_tray(icon: str | None, title: str, on_open: Callable[[], None], on_quit:
     tray.activated.connect(activated)
     tray.show()
     return Tray((tray, menu))
+
+
+def _win_tray(icon: str | None, title: str, on_open: Callable[[], None], on_quit: Callable[[], None]) -> Tray | None:
+    import pystray
+
+    image = None
+    if icon:
+        from PIL import Image
+
+        image = Image.open(icon)
+    menu = pystray.Menu(
+        pystray.MenuItem("Open BlueNode", _in_thread(on_open), default=True),  # default: a click on the icon
+        pystray.MenuItem("Quit BlueNode", _in_thread(on_quit)),
+    )
+    handle = pystray.Icon("BlueNode", image, title, menu=menu)
+    handle.run_detached()
+    return Tray(handle)
 
 
 def _cocoa_tray(icon: str | None, title: str, on_open: Callable[[], None], on_quit: Callable[[], None]) -> Tray | None:

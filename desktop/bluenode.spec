@@ -23,7 +23,7 @@ hidden = [
 if sys.platform == "darwin":
     hidden += ["webview.platforms.cocoa", *collect_submodules("pynput")]  # pynput picks its backend at runtime
 elif sys.platform == "win32":
-    hidden += ["webview.platforms.edgechromium", "webview.platforms.winforms", *collect_submodules("pynput")]
+    hidden += ["webview.platforms.edgechromium", "webview.platforms.winforms", *collect_submodules("pynput"), "pystray._win32"]
 else:
     hidden += ["webview.platforms.qt", *collect_submodules("dbus_fast")]
 
@@ -49,9 +49,21 @@ a = Analysis(
 )
 
 
+# Linux: the libraries every desktop provides (glibc, GL, X11/xcb, Wayland, ALSA, fontconfig…) come from the
+# user's system, not from the build machine: bundling the build machine's would require its glibc.
+EXCLUDED_SONAMES: set[str] = set()
+if sys.platform == "linux":
+    for line in (ROOT / "desktop" / "linux" / "excludelist.txt").read_text().splitlines():
+        name = line.split("#", 1)[0].strip()
+        if name:
+            EXCLUDED_SONAMES.add(name)
+
+
 def wanted(dest: str) -> bool:
-    """Drop the parts of Qt the app never uses (about 150 MB)."""
+    """Drop the parts of Qt the app never uses (about 150 MB), and on Linux the system's own libraries."""
     d = dest.replace("\\", "/")
+    if d.rsplit("/", 1)[-1] in EXCLUDED_SONAMES:
+        return False
     if d.startswith("PyQt6/Qt6/translations/"):
         return d.endswith("/en-US.pak")  # WebEngine needs its default locale; Qt UI strings are unused
     if d.startswith("PyQt6/Qt6/qml/"):
@@ -89,6 +101,9 @@ exe = EXE(
     exclude_binaries=True,
     name="BlueNode",
     console=False,
+    # Python's UTF-8 mode: files and pipes are UTF-8 by default, as on Linux and macOS (Windows: cp1252),
+    # for packs' code that opens files without an encoding
+    options=[("X utf8_mode=1", None, "OPTION")],
     icon=str(ROOT / "backend" / "src" / "bluenode" / "assets" / "icon.png"),
 )
 coll = COLLECT(exe, a.binaries, a.datas, name="BlueNode")

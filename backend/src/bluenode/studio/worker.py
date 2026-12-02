@@ -272,7 +272,7 @@ def main() -> None:
     req = json.loads(sys.stdin.read())
     # The report is written to a private copy of stdout; fd 1 itself is pointed at stderr so that
     # nothing the user's code writes (print, os.write(1, …), C extensions) can corrupt it.
-    out = os.fdopen(os.dup(1), "w")
+    out = os.fdopen(os.dup(1), "w", encoding="utf-8")
     os.dup2(2, 1)
     sys.stdout = io.StringIO()
     for path in req.get("paths") or []:  # appended: BlueNode's own packages always win

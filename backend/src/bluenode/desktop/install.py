@@ -23,7 +23,14 @@ def xdg_data_home() -> Path:
 
 
 def launch_command() -> list[str]:
-    """How to start this very app again: the frozen binary, or the `bluenode-desktop` script."""
+    """How to start this very app again: the AppImage, the frozen binary, or the `bluenode-desktop` script.
+
+    Inside an AppImage, `sys.executable` lives in a mount that changes at every start: the AppImage's own
+    path is in `$APPIMAGE`.
+    """
+    appimage = os.environ.get("APPIMAGE")
+    if appimage and Path(appimage).is_file():
+        return [appimage]
     if getattr(sys, "frozen", False):
         return [sys.executable]
     script = Path(sys.argv[0]).resolve() if sys.argv and sys.argv[0] else None
@@ -85,10 +92,10 @@ def install_desktop_entry(icon: Path | None, base: Path | None = None) -> Path |
                 shutil.copyfile(icon, target)
             icon_name = APP_ID
         content = desktop_entry(launch_command(), icon_name)
-        if entry.exists() and entry.read_text() == content:
+        if entry.exists() and entry.read_text(encoding="utf-8") == content:
             return None
         entry.parent.mkdir(parents=True, exist_ok=True)
-        entry.write_text(content)
+        entry.write_text(content, encoding="utf-8")
     except OSError as e:
         log.info("could not install the desktop entry: %s", e)
         return None

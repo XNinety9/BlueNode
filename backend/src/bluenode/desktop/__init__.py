@@ -44,6 +44,47 @@ def data_dir() -> Path:
     return base / "bluenode"
 
 
+APP_MUTEX = "BlueNodeDesktop"  # the Windows installer (desktop/windows/bluenode.iss) waits while it exists
+
+
+def hold_app_mutex() -> object | None:
+    """Windows: a named mutex held while the app runs, so the installer asks to close it first."""
+    if sys.platform != "win32":
+        return None
+    import ctypes
+
+    return ctypes.windll.kernel32.CreateMutexW(None, False, APP_MUTEX)  # type: ignore[attr-defined]
+
+
+LOG_FORMAT = "%(asctime)s %(levelname)-7s %(name)s: %(message)s"
+
+
+def configure_logging(level: str, stderr: object | None = sys.stderr, folder: Path | None = None) -> Path | None:
+    """Log to stderr, and to `<folder>/bluenode.log` when there is no console to read it.
+
+    A windowed build has none: PyInstaller sets `sys.stderr` to None on Windows. The frozen Windows app
+    always keeps the file, so its log can be found after a problem. Returns the file, or None.
+    """
+    from logging.handlers import RotatingFileHandler
+
+    root = logging.getLogger()
+    root.setLevel(level.upper())
+    formatter = logging.Formatter(LOG_FORMAT)
+    if stderr is not None:
+        console = logging.StreamHandler(stderr)  # type: ignore[arg-type]
+        console.setFormatter(formatter)
+        root.addHandler(console)
+    if stderr is not None and not (sys.platform == "win32" and getattr(sys, "frozen", False)):
+        return None
+    folder = folder or data_dir()
+    folder.mkdir(parents=True, exist_ok=True)
+    path = folder / "bluenode.log"
+    file = RotatingFileHandler(path, maxBytes=2_000_000, backupCount=3, encoding="utf-8")
+    file.setFormatter(formatter)
+    root.addHandler(file)
+    return path
+
+
 def bind_socket(host: str, preferred: int, tries: int = PORT_TRIES) -> socket.socket:
     """Bind a listening socket on the first free port from `preferred`, else any free port.
 
@@ -75,7 +116,7 @@ class ProjectLock:
 
     def acquire(self) -> bool:
         for _ in range(5):
-            f = self.path.open("a+")
+            f = self.path.open("a+", encoding="utf-8")
             try:
                 if sys.platform == "win32":
                     import msvcrt
@@ -97,9 +138,19 @@ class ProjectLock:
             f.close()
         return False
 
+    def write_port(self, port: int) -> None:
+        """Note the running server's port next to the lock, for a second start to find it (`.bluenode.port`,
+        removed with the lock). Not in the lock file itself: on Windows its locked byte is unreadable."""
+        if self._file is None:
+            return
+        with suppress(OSError):
+            (self.path.parent / ".bluenode.port").write_text(str(port), encoding="utf-8")
+
     def release(self) -> None:
         if self._file is None:
             return
+        with suppress(OSError):
+            (self.path.parent / ".bluenode.port").unlink()
         # removed while still locked: nobody can lock this file again after we let it go
         with suppress(OSError):
             self.path.unlink()
@@ -115,6 +166,79 @@ class ProjectLock:
                 fcntl.flock(self._file.fileno(), fcntl.LOCK_UN)
         self._file.close()
         self._file = None
+
+
+def running_port(project: Path) -> int | None:
+    """The port of the BlueNode that holds the project's lock, or None."""
+    try:
+        return int((project / ".bluenode.port").read_text(encoding="utf-8").strip())
+    except (OSError, ValueError):
+        return None
+
+
+def show_running_instance(project: Path, timeout: float = 3) -> bool:
+    """Ask the BlueNode already running on `project` to show its window; True when it did."""
+    import urllib.request
+
+    port = running_port(project)
+    if port is None:
+        log.info("no port noted for the running BlueNode")
+        return False
+    request = urllib.request.Request(f"http://127.0.0.1:{port}/api/desktop/show", data=b"", method="POST")
+    try:
+        with urllib.request.urlopen(request, timeout=timeout) as r:
+            return r.status == 200
+    except OSError as e:
+        log.info("the running BlueNode (port %s) did not answer: %s", port, e)
+        return False
+
+
+def add_show_route(app: object, show: Callable[[], None]) -> None:
+    """`POST /api/desktop/show`: a second start of the app brings this one's window back."""
+
+    def endpoint() -> dict[str, bool]:
+        show()
+        return {"ok": True}
+
+    app.add_api_route("/api/desktop/show", endpoint, methods=["POST"])  # type: ignore[attr-defined]
+    # before the UI's static files, mounted on "/": they would answer first (405)
+    routes = app.router.routes  # type: ignore[attr-defined]
+    routes.insert(0, routes.pop())
+
+
+def quit_on_session_end(quit_app: Callable[[], None]) -> bool:
+    """Windows: quit cleanly when the user logs off or shuts down, instead of blocking it from the tray.
+
+    Closing the window only hides it while there is a tray icon, and Windows asks the same window to
+    close at shutdown: without this, it reports that BlueNode prevents the shutdown, then kills it.
+    """
+    if sys.platform != "win32":
+        return False
+    try:
+        with suppress(ImportError):
+            import clr  # noqa: F401 - pythonnet, loaded by pywebview's WinForms backend
+        from Microsoft.Win32 import SystemEvents  # type: ignore[import-not-found]
+
+        SystemEvents.SessionEnding += lambda _sender, _args: quit_app()
+        return True
+    except Exception:  # noqa: BLE001 - the app still works, only a shutdown is not clean
+        log.exception("session end watch")
+        return False
+
+
+def _already_running(project: Path) -> None:
+    """A second start on a project: bring the running one's window back, or say why nothing happens."""
+    if show_running_instance(project):
+        log.info("BlueNode already runs on %s: its window is shown", project)
+        return
+    message = f"BlueNode is already running on {project}."
+    log.warning(message)
+    if sys.stderr is not None:
+        print(message, file=sys.stderr)
+    if sys.platform == "win32":
+        import ctypes
+
+        ctypes.windll.user32.MessageBoxW(None, message, "BlueNode", 0x40)  # type: ignore[attr-defined]
 
 
 def _same_file(f: IO[str], path: Path) -> bool:
@@ -238,10 +362,15 @@ def main(argv: list[str] | None = None) -> int:
     )
     args = parser.parse_args(argv)
 
-    logging.basicConfig(
-        level=args.log_level.upper(),
-        format="%(asctime)s %(levelname)-7s %(name)s: %(message)s",
-    )
+    log_file = configure_logging(args.log_level)
+    if log_file:
+        log.info("log file: %s", log_file)
+    app_mutex = hold_app_mutex()  # noqa: F841 - kept until the process exits
+    if sys.platform == "linux":
+        from .sandbox import apply_sandbox_policy
+
+        if apply_sandbox_policy():  # before Qt WebEngine is imported
+            log.info("Chromium sandbox off: this system blocks unprivileged user namespaces")
 
     try:
         import webview
@@ -272,9 +401,10 @@ def main(argv: list[str] | None = None) -> int:
 
     lock = ProjectLock(project)
     if not lock.acquire():
-        print(f"BlueNode is already running on {project}", file=sys.stderr)
+        _already_running(project)
         return 1
 
+    tray = None
     try:
         os.chdir(
             project
@@ -287,8 +417,12 @@ def main(argv: list[str] | None = None) -> int:
 
         desktop_system.DIALOGS = PywebviewDialogs()  # the Ask node's windows
         sock = bind_socket("0.0.0.0" if args.lan else "127.0.0.1", args.port)
-        server = EmbeddedServer(create_app(project, ui.resolve(), registry), sock)
+        app = create_app(project, ui.resolve(), registry)
+        show_hook: list[Callable[[], None]] = [lambda: None]  # set once the window exists
+        add_show_route(app, lambda: show_hook[0]())
+        server = EmbeddedServer(app, sock)
         server.start()
+        lock.write_port(server.port)
         url = f"http://127.0.0.1:{server.port}/"
         log.info("project %s — %s", project, url)
 
@@ -314,6 +448,8 @@ def main(argv: list[str] | None = None) -> int:
             window.show()
             window.restore()
 
+        show_hook[0] = show_window
+        quit_on_session_end(quit_app)
         tray = None
         if not args.no_tray:
             if gui == "qt":  # kept referenced: a QApplication without a Python reference is destroyed
@@ -329,6 +465,7 @@ def main(argv: list[str] | None = None) -> int:
             return False
 
         window.events.closing += closing
+        window.events.shown += lambda: log.info("window shown")
         on_termination(quit_app)
         storage = data_dir() / "webview"
         storage.mkdir(parents=True, exist_ok=True)
@@ -340,6 +477,8 @@ def main(argv: list[str] | None = None) -> int:
             icon=icon_path(),
         )
         log.info("window closed, stopping flows")
+        if tray is not None:
+            tray.stop()
         tray = None
         server.stop()
         log.info(
@@ -348,6 +487,8 @@ def main(argv: list[str] | None = None) -> int:
             else "flows did not stop in time"
         )
     finally:
+        if tray is not None:  # also after an error: pystray's thread would keep the process alive
+            tray.stop()
         lock.release()
     return 0
 
@@ -367,6 +508,7 @@ def bundled_ui_dir() -> Path | None:
 
 def icon_path() -> str | None:
     base = Path(getattr(sys, "_MEIPASS", Path(__file__).parents[1]))
-    icon = base / "assets" / "icon.png"
+    # WinForms (the Windows window) only takes .ico; the PNG everywhere else
+    icon = base / "assets" / ("icon.ico" if sys.platform == "win32" else "icon.png")
     return str(icon) if icon.exists() else None
 

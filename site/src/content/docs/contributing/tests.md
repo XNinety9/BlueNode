@@ -41,6 +41,23 @@ The project is generated: add a case to `backend/scripts/node_tests/cases.py`, t
 
 ## The desktop app
 
+Run it from the repository:
+
+```bash
+cd frontend && npm run build && cd ..
+cd backend && uv sync --extra desktop
+uv run bluenode-desktop            # your own project, in your user data folder
+uv run bluenode-desktop ~/my-home  # or any project folder
+```
+
+The Linux release is built in Ubuntu 22.04 so that it runs on older systems; build it the same way from any
+machine with Docker:
+
+```bash
+docker run --rm -v "$PWD":/src:ro -v /tmp/bn-linux:/out -e OWNER="$(id -u):$(id -g)" \
+  ubuntu:22.04 bash /src/desktop/linux/build-in-container.sh
+```
+
 A standalone build — one folder, no Python needed on the target:
 
 ```bash
