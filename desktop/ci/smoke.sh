@@ -38,7 +38,7 @@ echo "desktop node types: $desktop"
 if [ -n "${winpid:-}" ]; then
   # close the main window, as a click on its close button does (taskkill without /F cannot: the app
   # has no console); with --no-tray the app quits
-  powershell -NoProfile -Command "(Get-Process -Id $winpid).CloseMainWindow() | Out-Null"
+  "$(command -v python || command -v python3)" "$(dirname "$0")/close_window.py" "$winpid" 60
 else
   kill -TERM "$pid"
 fi
