@@ -5,14 +5,31 @@ import multiprocessing
 import os
 import sys
 
-from bluenode.desktop import main
+
+def run(entry) -> None:
+    """Run the app, then end the process whatever happened.
+
+    Everything is saved and the project lock released when `entry` returns or raises. Leave right away:
+    tearing down Qt WebEngine at interpreter exit can hang (seen on Fedora), and a thread such as the
+    Windows tray icon's would keep a windowless process alive after an error.
+    """
+    code = 1
+    try:
+        code = entry()
+    except SystemExit as e:
+        code = e.code if isinstance(e.code, int) else (0 if e.code is None else 1)
+    except BaseException:  # noqa: BLE001 - reported, then the process ends
+        logging.getLogger("bluenode.desktop").exception("BlueNode stopped on an error")
+    finally:
+        logging.shutdown()
+        for stream in (sys.stdout, sys.stderr):
+            if stream is not None:
+                stream.flush()
+        os._exit(code if isinstance(code, int) else 0)
+
 
 if __name__ == "__main__":
     multiprocessing.freeze_support()
-    code = main()
-    # Everything is saved and the project lock released. Leave now: tearing down Qt WebEngine at
-    # interpreter exit can hang (seen on Fedora), which would leave a process with no window behind.
-    logging.shutdown()
-    sys.stdout and sys.stdout.flush()
-    sys.stderr and sys.stderr.flush()
-    os._exit(code)
+    from bluenode.desktop import main
+
+    run(main)

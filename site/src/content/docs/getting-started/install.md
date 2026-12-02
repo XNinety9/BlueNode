@@ -103,8 +103,10 @@ The first time, your system warns about an unknown publisher. **Windows**: *More
 - **The log**, when you need it: on Windows, `bluenode.log` in `%APPDATA%\BlueNode`; on Linux and macOS,
   start the app from a terminal and it prints its log there (`./BlueNode-x86_64.AppImage`,
   `/Applications/BlueNode.app/Contents/MacOS/BlueNode`).
-- **Ubuntu 24.04 and later** block what the web engine's sandbox needs inside an AppImage: BlueNode sees it
-  and turns that sandbox off (it says so in the log). Elsewhere the sandbox stays on.
+- **Some Linux systems** — Ubuntu 24.04 and later, kernels with user namespaces turned off — block what the web
+  engine's sandbox needs inside an AppImage: BlueNode sees it and turns that sandbox off (it says so in the
+  log). Elsewhere the sandbox stays on.
+- **Starting BlueNode again** while it runs (from the menu, or the AppImage once more) brings its window back.
 - **Windows** needs the Microsoft Edge WebView2 Runtime, which Windows 10 and 11 have; the installer tells
   you if it is missing.
 

@@ -326,3 +326,133 @@ def test_windows_window_icon_is_an_ico(monkeypatch) -> None:
 def test_other_systems_window_icon_is_the_png(monkeypatch) -> None:
     monkeypatch.setattr(sys, "platform", "linux")
     assert desktop.icon_path().endswith("icon.png")
+
+
+# ---- review fixes: installer scope, second instance, session end, cleanup -----
+
+import http.server  # noqa: E402
+import types  # noqa: E402
+
+ISS = Path(__file__).resolve().parents[3] / "desktop" / "windows" / "bluenode.iss"
+
+
+def test_installer_is_per_user_only() -> None:
+    """'All users' would install into the admin's own profile, unreadable by the other accounts."""
+    iss = ISS.read_text(encoding="utf-8")
+    assert "PrivilegesRequired=lowest" in iss
+    assert "PrivilegesRequiredOverridesAllowed" not in iss
+
+
+def test_lock_holder_port_is_readable(tmp_path: Path) -> None:
+    lock = ProjectLock(tmp_path)
+    assert lock.acquire()
+    try:
+        lock.write_port(18900)
+        assert desktop.running_port(tmp_path) == 18900
+    finally:
+        lock.release()
+    assert desktop.running_port(tmp_path) is None
+
+
+def test_second_instance_asks_the_first_to_show(tmp_path: Path) -> None:
+    hits: list[str] = []
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def do_POST(self):  # noqa: N802
+            hits.append(self.path)
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(b"{}")
+
+        def log_message(self, *_):
+            pass
+
+    srv = http.server.HTTPServer(("127.0.0.1", 0), Handler)
+    import threading
+
+    threading.Thread(target=srv.handle_request, daemon=True).start()
+    lock = ProjectLock(tmp_path)
+    assert lock.acquire()
+    try:
+        lock.write_port(srv.server_address[1])
+        assert desktop.show_running_instance(tmp_path) is True
+    finally:
+        lock.release()
+        srv.server_close()
+    assert hits == ["/api/desktop/show"]
+
+
+def test_second_instance_without_a_running_server(tmp_path: Path) -> None:
+    lock = ProjectLock(tmp_path)
+    assert lock.acquire()
+    try:
+        probe = bind_socket("127.0.0.1", 0)
+        free = probe.getsockname()[1]
+        probe.close()
+        lock.write_port(free)  # nobody listens there
+        assert desktop.show_running_instance(tmp_path) is False
+    finally:
+        lock.release()
+
+
+def test_show_route_calls_back(tmp_path: Path) -> None:
+    from fastapi.testclient import TestClient
+
+    from bluenode.registry import default_registry
+
+    app = create_app(tmp_path, None, default_registry())
+    shown: list[bool] = []
+    desktop.add_show_route(app, lambda: shown.append(True))
+    with TestClient(app) as client:
+        assert client.post("/api/desktop/show").status_code == 200
+    assert shown == [True]
+
+
+def test_session_end_quits_on_windows(monkeypatch) -> None:
+    """Windows shutdown / log off: quit cleanly instead of blocking it from the tray."""
+
+    class Event:
+        def __init__(self):
+            self.handlers = []
+
+        def __iadd__(self, handler):
+            self.handlers.append(handler)
+            return self
+
+    system_events = types.SimpleNamespace(SessionEnding=Event())
+    microsoft = types.ModuleType("Microsoft")
+    win32 = types.ModuleType("Microsoft.Win32")
+    win32.SystemEvents = system_events
+    monkeypatch.setitem(sys.modules, "Microsoft", microsoft)
+    monkeypatch.setitem(sys.modules, "Microsoft.Win32", win32)
+    monkeypatch.setattr(sys, "platform", "win32")
+    quit_calls: list[bool] = []
+    assert desktop.quit_on_session_end(lambda: quit_calls.append(True)) is True
+    for handler in system_events.SessionEnding.handlers:
+        handler(None, None)
+    assert quit_calls == [True]
+
+
+def test_session_end_elsewhere_is_a_no_op(monkeypatch) -> None:
+    monkeypatch.setattr(sys, "platform", "linux")
+    assert desktop.quit_on_session_end(lambda: None) is False
+
+
+def _launcher():
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location("bn_launcher", Path(__file__).resolve().parents[3] / "desktop" / "launcher.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)  # __name__ is not "__main__": nothing starts
+    return module
+
+
+@pytest.mark.parametrize(("outcome", "code"), [(lambda: 0, 0), (lambda: 3, 3), (lambda: 1 / 0, 1), (lambda: sys.exit(2), 2)])
+def test_launcher_always_exits_the_process(monkeypatch, outcome, code) -> None:
+    """Whatever main() does — return, raise, sys.exit — the frozen app ends: no thread (a tray icon)
+    can keep a windowless process alive."""
+    launcher = _launcher()
+    exits: list[int] = []
+    monkeypatch.setattr(launcher.os, "_exit", exits.append)
+    launcher.run(outcome)
+    assert exits == [code]

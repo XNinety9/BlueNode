@@ -138,6 +138,17 @@ class ProjectLock:
             f.close()
         return False
 
+    def write_port(self, port: int) -> None:
+        """Note the running server's port in the lock file, for a second instance to find it.
+
+        After one leading space: on Windows the first byte is the locked region, unreadable by others.
+        """
+        if self._file is None:
+            return
+        self._file.truncate(0)
+        self._file.write(f" {port}\n")
+        self._file.flush()
+
     def release(self) -> None:
         if self._file is None:
             return
@@ -156,6 +167,76 @@ class ProjectLock:
                 fcntl.flock(self._file.fileno(), fcntl.LOCK_UN)
         self._file.close()
         self._file = None
+
+
+def running_port(project: Path) -> int | None:
+    """The port of the BlueNode that holds the project's lock, or None."""
+    try:
+        with (project / ".bluenode.lock").open(encoding="utf-8") as f:
+            f.seek(1)
+            return int(f.read().strip())
+    except (OSError, ValueError):
+        return None
+
+
+def show_running_instance(project: Path, timeout: float = 3) -> bool:
+    """Ask the BlueNode already running on `project` to show its window; True when it did."""
+    import urllib.request
+
+    port = running_port(project)
+    if port is None:
+        return False
+    request = urllib.request.Request(f"http://127.0.0.1:{port}/api/desktop/show", data=b"", method="POST")
+    try:
+        with urllib.request.urlopen(request, timeout=timeout) as r:
+            return r.status == 200
+    except OSError:
+        return False
+
+
+def add_show_route(app: object, show: Callable[[], None]) -> None:
+    """`POST /api/desktop/show`: a second start of the app brings this one's window back."""
+
+    def endpoint() -> dict[str, bool]:
+        show()
+        return {"ok": True}
+
+    app.add_api_route("/api/desktop/show", endpoint, methods=["POST"])  # type: ignore[attr-defined]
+
+
+def quit_on_session_end(quit_app: Callable[[], None]) -> bool:
+    """Windows: quit cleanly when the user logs off or shuts down, instead of blocking it from the tray.
+
+    Closing the window only hides it while there is a tray icon, and Windows asks the same window to
+    close at shutdown: without this, it reports that BlueNode prevents the shutdown, then kills it.
+    """
+    if sys.platform != "win32":
+        return False
+    try:
+        with suppress(ImportError):
+            import clr  # noqa: F401 - pythonnet, loaded by pywebview's WinForms backend
+        from Microsoft.Win32 import SystemEvents  # type: ignore[import-not-found]
+
+        SystemEvents.SessionEnding += lambda _sender, _args: quit_app()
+        return True
+    except Exception:  # noqa: BLE001 - the app still works, only a shutdown is not clean
+        log.exception("session end watch")
+        return False
+
+
+def _already_running(project: Path) -> None:
+    """A second start on a project: bring the running one's window back, or say why nothing happens."""
+    if show_running_instance(project):
+        log.info("BlueNode already runs on %s: its window is shown", project)
+        return
+    message = f"BlueNode is already running on {project}."
+    log.warning(message)
+    if sys.stderr is not None:
+        print(message, file=sys.stderr)
+    if sys.platform == "win32":
+        import ctypes
+
+        ctypes.windll.user32.MessageBoxW(None, message, "BlueNode", 0x40)  # type: ignore[attr-defined]
 
 
 def _same_file(f: IO[str], path: Path) -> bool:
@@ -318,9 +399,10 @@ def main(argv: list[str] | None = None) -> int:
 
     lock = ProjectLock(project)
     if not lock.acquire():
-        print(f"BlueNode is already running on {project}", file=sys.stderr)
+        _already_running(project)
         return 1
 
+    tray = None
     try:
         os.chdir(
             project
@@ -333,8 +415,12 @@ def main(argv: list[str] | None = None) -> int:
 
         desktop_system.DIALOGS = PywebviewDialogs()  # the Ask node's windows
         sock = bind_socket("0.0.0.0" if args.lan else "127.0.0.1", args.port)
-        server = EmbeddedServer(create_app(project, ui.resolve(), registry), sock)
+        app = create_app(project, ui.resolve(), registry)
+        show_hook: list[Callable[[], None]] = [lambda: None]  # set once the window exists
+        add_show_route(app, lambda: show_hook[0]())
+        server = EmbeddedServer(app, sock)
         server.start()
+        lock.write_port(server.port)
         url = f"http://127.0.0.1:{server.port}/"
         log.info("project %s — %s", project, url)
 
@@ -360,6 +446,8 @@ def main(argv: list[str] | None = None) -> int:
             window.show()
             window.restore()
 
+        show_hook[0] = show_window
+        quit_on_session_end(quit_app)
         tray = None
         if not args.no_tray:
             if gui == "qt":  # kept referenced: a QApplication without a Python reference is destroyed
@@ -397,6 +485,8 @@ def main(argv: list[str] | None = None) -> int:
             else "flows did not stop in time"
         )
     finally:
+        if tray is not None:  # also after an error: pystray's thread would keep the process alive
+            tray.stop()
         lock.release()
     return 0
 

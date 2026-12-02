@@ -21,7 +21,6 @@ DefaultDirName={localappdata}\Programs\BlueNode
 DefaultGroupName=BlueNode
 DisableProgramGroupPage=yes
 PrivilegesRequired=lowest
-PrivilegesRequiredOverridesAllowed=dialog
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 OutputDir=..\..\dist
